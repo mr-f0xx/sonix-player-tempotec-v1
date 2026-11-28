@@ -2100,8 +2100,29 @@ static void sheet_glass_ground_apply(void) {
 	}
 }
 
+// The back of the record -- the track list shown when an album is opened --
+// must read as a solid panel, not a window onto the crate. Under Liquid Glass
+// the shared card style is a 10% frost and the veil a 60% wash, so the sleeves
+// beside it showed straight through the list. Ground the veil in the opaque
+// screen colour and give the card the same opaque frosted treatment as a
+// dialog. Other themes keep the translucent-over-opaque look they always had.
+static void back_glass_apply(void) {
+	if (!back_veil || !back_card) {
+		return;
+	}
+	if (theme_is_liquid_glass()) {
+		lv_obj_set_style_bg_opa(back_veil, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(back_veil, theme()->screen_bg, 0);
+	} else {
+		lv_obj_set_style_bg_opa(back_veil, LV_OPA_60, 0);
+		lv_obj_set_style_bg_color(back_veil, lv_color_black(), 0);
+	}
+	theme_glass_dialog(back_card);
+}
+
 static void refresh_theme(void) {
 	sheet_glass_ground_apply();
+	back_glass_apply();
 	if (title_label) {
 		lv_obj_set_style_text_color(title_label, theme()->text_primary, 0);
 	}
