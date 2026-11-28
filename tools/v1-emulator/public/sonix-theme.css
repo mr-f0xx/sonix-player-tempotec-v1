@@ -137,6 +137,39 @@ body::after {
 	letter-spacing: 0.045em;
 }
 
+/* Warm the firmware drop target and telemetry chrome to match the showcase. */
+.build-dropzone {
+	border-color: rgba(255, 176, 0, 0.38);
+	background: rgba(255, 176, 0, 0.06);
+}
+
+.build-dropzone.dragover {
+	border-color: var(--accent-bright);
+	background: rgba(255, 176, 0, 0.18);
+}
+
+.telemetry-strip {
+	background: rgba(23, 18, 8, 0.85);
+}
+
+/* Match the mobile navigation bar and selected tab to the amber theme. */
+.mobile-nav {
+	background: linear-gradient(180deg, #171208 0%, #0e0b06 100%);
+	border-top-color: var(--border-subtle);
+}
+
+.mobile-nav-btn.active {
+	background: var(--accent-soft);
+}
+
+/* Phones always use real size; keep the desktop scale controls unchanged. */
+@media (max-width: 768px) {
+	.topbar-actions .segmented,
+	.real-size-note-fit {
+		display: none;
+	}
+}
+
 /* The physical V1 mockup keeps its realistic hardware colours. */
 
 /* Warm the remaining workbench controls and log stream that still used blue. */

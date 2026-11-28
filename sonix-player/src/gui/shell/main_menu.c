@@ -129,6 +129,14 @@ static void set_label_if_changed(lv_obj_t *label, const char *text) {
 	}
 }
 
+// The home tagline and the live artist line wear the accent when Liquid Glass
+// has Dynamic tint on -- the same opt-in tint the frost and rims borrow (see
+// glass_tint_on in theme.c). Off, or on any other theme, both keep the dim
+// secondary ink, so the default home is unchanged.
+static lv_color_t home_tinted_ink(void) {
+	return (theme_is_liquid_glass() && theme_dynamic_tint()) ? theme()->accent : theme()->text_secondary;
+}
+
 // The V1 home's title and tagline. OLED leaves both out: its grid starts right
 // under the status bar, and the six cards share the height the header took.
 #define HOME_HEADER_HEIGHT 62
@@ -136,6 +144,10 @@ static void set_label_if_changed(lv_obj_t *label, const char *text) {
 static bool home_header_shown(void) { return !theme_is_oled(); }
 
 bool main_menu_icons_only(void) { return config_get_bool("ui", "main_menu_icons_only", false); }
+int main_menu_icon_scale(void) {
+ int value = config_get_int("ui", "main_menu_icon_scale", 100);
+ return LV_MAX(60, LV_MIN(110, value));
+}
 
 // Whether the EPUB shelf (Books) takes the Audiobooks slot on the home screen.
 // Only while the books module is on: with it switched off the shelf was never
@@ -212,6 +224,7 @@ static void main_menu_refresh_tiles(void) {
 			if (theme_is_oled()) {
 				icon_size = LV_MAX(1, icon_size * 4 / 5);
 			}
+			icon_size = LV_MAX(1, (icon_size * main_menu_icon_scale() + 50) / 100);
 			// A further 5% reduction in every theme, rounded to the nearest
 			// display pixel so compact glyphs do not shrink by a full extra pixel.
 			icon_size = LV_MAX(1, (icon_size * 95 + 50) / 100);
@@ -234,6 +247,8 @@ static void main_menu_refresh_tiles(void) {
 		gridpage_set_tile_label_hidden(menu_grid, i, icons_only);
 		if (tokyo) {
 			// Keep the decorative left-column glow only in the labeled layout.
+			// Liquid Glass suppresses it inside gridpage_set_tile_icon_style,
+			// where the tinted glyph becomes an iOS-style app badge instead.
 			bool glow = !icons_only && compact && (i % 2 == 0);
 			gridpage_set_tile_icon_style(menu_grid, i, source, icon_size, true,
 										 theme_semantic_color(TOKYO_MENU_TONES[i]), glow);
@@ -244,7 +259,7 @@ static void main_menu_refresh_tiles(void) {
 		gridpage_set_tile_orientation(menu_grid, i, horizontal);
 
 		lv_obj_set_style_border_width(tile, 0, 0);
-		if (tokyo) {
+		if (tokyo && !theme_is_liquid_glass()) {
 			lv_obj_set_style_outline_width(tile, 0, 0);
 		} else {
 			lv_obj_remove_local_style_prop(tile, LV_STYLE_OUTLINE_WIDTH, 0);
@@ -398,6 +413,10 @@ static void main_menu_refresh_now_playing(void) {
 	}
 	set_label_if_changed(mini_player_title, title ? title : "");
 	set_label_if_changed(mini_player_subtitle, artist);
+	// The artist line takes the accent under Liquid Glass + Dynamic tint; the
+	// title above it keeps the primary ink. Refreshed here so it follows both
+	// the live track and a theme/tint change (refresh_theme calls this too).
+	lv_obj_set_style_text_color(mini_player_subtitle, home_tinted_ink(), 0);
 	main_menu_layout_strip_text(loaded);
 }
 
@@ -427,6 +446,9 @@ static void main_menu_refresh_theme(void) {
 	if (prototype_layout) {
 		lv_obj_set_hidden(home_header, !home_header_shown());
 		lv_obj_set_hidden(home_note, !home_header_shown());
+		// "Your music, ready when you are." follows the accent under Liquid
+		// Glass + Dynamic tint, like the live artist line; dim otherwise.
+		lv_obj_set_style_text_color(home_note, home_tinted_ink(), 0);
 		lv_obj_set_hidden(mini_player, false);
 
 		// Status bar: y=0..24. The bold 36 px title row and single-line note
@@ -444,6 +466,8 @@ static void main_menu_refresh_theme(void) {
 		lv_obj_set_style_bg_color(mini_player, strip_fill, 0);
 		lv_obj_set_style_bg_opa(mini_player, LV_OPA_COVER, 0);
 		mini_player_clear_edge();
+		// The live strip is a clear glass pane like the tiles, not a solid bar.
+		theme_glass_pane(mini_player);
 		main_menu_layout_tokyo_home(true);
 	} else {
 		lv_obj_set_hidden(home_header, true);
@@ -470,6 +494,14 @@ void main_menu_set_icons_only(bool enabled) {
 	config_set_bool("ui", "main_menu_icons_only", enabled);
 	config_save();
 	main_menu_refresh_theme();
+}
+
+void main_menu_set_icon_scale(int percent) {
+ percent = LV_MAX(60, LV_MIN(110, percent));
+ if (main_menu_icon_scale() == percent) return;
+ config_set_int("ui", "main_menu_icon_scale", percent);
+ config_save();
+ main_menu_refresh_theme();
 }
 
 void main_menu_init(gui_config_t *cfg) {

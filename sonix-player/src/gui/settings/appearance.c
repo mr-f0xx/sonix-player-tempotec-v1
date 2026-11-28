@@ -20,6 +20,8 @@
 #include "src/gui/shell/toast.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/settings/bootpicpage.h"
+#include "src/gui/settings/glassbgpage.h"
+#include "src/gui/shell/glassbg.h"
 #include "src/gui/settings/iconsetpage.h"
 #include "src/gui/settings/themefilepage.h"
 #include "src/system/core/config.h"
@@ -48,7 +50,15 @@ static lv_obj_t *custom_accent_swatch;
 static lv_obj_t *custom_accent_hex;
 static bool appearance_compact;
 static lv_obj_t *tint_toggle;
+static lv_obj_t *borders_card, *borders_toggle, *borders_note;
+// Liquid Glass only: the background picture row, its dim slider and the note
+// under it. Hidden on every other theme (appearance_preview_refresh).
+static lv_obj_t *glass_bg_card, *glass_bg_value;
+static lv_obj_t *glass_dim_card, *glass_dim_value, *glass_dim_slider;
+static lv_obj_t *glass_dim_note;
+static lv_obj_t *glass_artwork_card, *glass_artwork_toggle, *glass_artwork_note;
 static lv_obj_t *main_menu_icons_toggle;
+static lv_obj_t *main_menu_icons_card, *main_menu_icon_scale_value, *main_menu_icon_scale_slider;
 static lv_obj_t *main_menu_books_toggle;
 static lv_obj_t *main_menu_browse_toggle;
 static lv_obj_t *stock_gestures_toggle;
@@ -65,6 +75,7 @@ static lv_obj_t *theme_palette_swatches[8];
 static lv_obj_t *function_glyph_card;
 static lv_obj_t *function_glyph_icons[4];
 static void appearance_preview_refresh(void);
+static void glass_bg_show(void);
 // The status bar draws the battery either way; this setting is only about the
 // number beside it, and is on by default.
 static void battery_percent_cb(lv_event_t *e) {
@@ -107,9 +118,31 @@ static void dynamic_tint_cb(lv_event_t *e) {
 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
 }
 
+// Hide borders: the borderless glass, every rim in the theme at once.
+// theme_set_glass_borders_hidden repaints the interface itself, this page included.
+static void hide_borders_cb(lv_event_t *e) {
+	(void)e;
+	theme_set_glass_borders_hidden(lv_obj_has_state(borders_toggle, LV_STATE_CHECKED));
+}
+
 static void main_menu_icons_cb(lv_event_t *e) {
 	(void)e;
-	main_menu_set_icons_only(lv_obj_has_state(main_menu_icons_toggle, LV_STATE_CHECKED));
+	bool enabled = lv_obj_has_state(main_menu_icons_toggle, LV_STATE_CHECKED);
+	main_menu_set_icons_only(enabled);
+	settingsrow_toggle_slider_expanded(main_menu_icons_card, enabled);
+}
+
+#define MAIN_MENU_ICON_SCALE_MIN 60
+#define MAIN_MENU_ICON_SCALE_MAX 110
+#define MAIN_MENU_ICON_SCALE_STEP 5
+#define MAIN_MENU_ICON_SCALE_STEPS (((MAIN_MENU_ICON_SCALE_MAX - MAIN_MENU_ICON_SCALE_MIN) / MAIN_MENU_ICON_SCALE_STEP) + 1)
+static void main_menu_icon_scale_show(void) {
+ lv_label_set_text_fmt(main_menu_icon_scale_value, "%d%%", main_menu_icon_scale());
+}
+static void main_menu_icon_scale_cb(lv_event_t *e) {
+ (void)e;
+ main_menu_set_icon_scale(MAIN_MENU_ICON_SCALE_MIN + (int)lv_slider_get_value(main_menu_icon_scale_slider) * MAIN_MENU_ICON_SCALE_STEP);
+ main_menu_icon_scale_show();
 }
 
 // Which edge each sheet is pulled from (see gestures.h). Nothing is rebuilt here:
@@ -277,7 +310,20 @@ static void refresh_buttons(void) {
 			lv_obj_set_style_text_color(label, theme()->text_primary, 0);
 			lv_obj_set_style_border_width(button, 0, 0);
 		}
-		lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+		// Liquid Glass draws its pills as glass too: the chosen one the accent
+		// as a tinted pane, the rest the dark panel ground, both semi-transparent
+		// with light ink -- the same treatment the Settings and Gearboy pills
+		// wear. The outlined branch above mixes the accent toward the surface,
+		// which is white in glass, so it left a near-white slab with a bright
+		// accent border; use the accent itself and drop that border here.
+		if (theme_is_liquid_glass()) {
+			lv_obj_set_style_bg_color(button, active ? theme()->accent : theme()->panel, 0);
+			lv_obj_set_style_bg_opa(button, active ? THEME_GLASS_ACCENT_OPA : THEME_GLASS_PANEL_OPA, 0);
+			lv_obj_set_style_text_color(label, active ? theme_on_accent() : theme()->text_primary, 0);
+			lv_obj_set_style_border_width(button, 0, 0);
+		} else {
+			lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+		}
 	}
 }
 
@@ -316,7 +362,15 @@ static void refresh_accent_buttons(void) {
 		char hex[16];
 		snprintf(hex, sizeof(hex), "#%02X%02X%02X", c.red, c.green, c.blue);
 		lv_label_set_text(custom_accent_hex, hex);
-		if (is_custom) {
+		if (theme_is_liquid_glass()) {
+			// The row blends into the Accent colour card like the colour circles:
+			// no selection box and no glass rim (the shared card style would
+			// otherwise outline it), resting or pressed. The swatch and the hex
+			// value still name the chosen colour.
+			lv_obj_set_style_border_width(btn_custom_accent, 0, 0);
+			lv_obj_set_style_outline_width(btn_custom_accent, 0, 0);
+			lv_obj_set_style_outline_width(btn_custom_accent, 0, LV_STATE_PRESSED);
+		} else if (is_custom) {
 			lv_obj_set_style_border_width(btn_custom_accent, 2, 0);
 			lv_obj_set_style_border_color(btn_custom_accent, theme()->text_primary, 0);
 			lv_obj_set_style_border_opa(btn_custom_accent, LV_OPA_COVER, 0);
@@ -604,13 +658,9 @@ static void refresh_clock_buttons(void) {
 		if (!btn_clock[i]) {
 			continue;
 		}
-		if (i == active) {
-			lv_obj_set_style_bg_color(btn_clock[i], theme()->accent, 0);
-			lv_obj_set_style_text_color(lv_obj_get_child(btn_clock[i], 0), theme_on_accent(), 0);
-		} else {
-			lv_obj_set_style_bg_color(btn_clock[i], theme()->surface_pressed, 0);
-			lv_obj_set_style_text_color(lv_obj_get_child(btn_clock[i], 0), theme()->text_primary, 0);
-		}
+		// Same pill treatment as every other choice row: dark glass under
+		// Liquid Glass (never a solid white blob), accent on the active one.
+		settingsrow_pill_active(btn_clock[i], i == active);
 	}
 }
 
@@ -715,10 +765,10 @@ static void refresh_boot_buttons(void) {
 		if (!btn_boot[i]) {
 			continue;
 		}
-		bool on = i == choice;
-		lv_obj_set_style_bg_color(btn_boot[i], on ? theme()->accent : theme()->surface_pressed, 0);
-		lv_obj_set_style_text_color(lv_obj_get_child(btn_boot[i], 0),
-									on ? theme_on_accent() : theme()->text_primary, 0);
+		// Same pill treatment as every other choice row: dark glass under
+		// Liquid Glass (a white frost would hide the white label), accent on
+		// the active one.
+		settingsrow_pill_active(btn_boot[i], i == choice);
 	}
 }
 
@@ -771,6 +821,9 @@ static void card_rows_refresh_cb(lv_event_t *e) {
 	(void)e;
 	refresh_custom_theme_value();
 	refresh_iconset_value();
+	// Re-set the background name now the row has its width, so a long file
+	// name ellipsizes into the value column instead of running over the name.
+	glass_bg_show();
 }
 
 static void boot_light_show(void);
@@ -809,6 +862,65 @@ static void boot_light_released_cb(lv_event_t *e) {
 	int light = BOOTLOGO_LIGHT_MIN + (int)lv_slider_get_value(boot_light_slider) * BOOTLOGO_LIGHT_STEP;
 	theme_set_boot_brightness(light);
 	boot_light_show();
+}
+
+// ---------------------------------------------------------------------------
+// The Liquid Glass background: which picture from the card, and how dark it
+// sits behind the glass. Both rows exist only under Liquid Glass; every other
+// theme is opaque and has no wallpaper to choose or dim.
+// ---------------------------------------------------------------------------
+
+#define GLASS_DIM_STEP 5
+#define GLASS_DIM_COUNT (GLASSBG_DIM_MAX / GLASS_DIM_STEP + 1)
+
+static void glass_bg_show(void) {
+	if (!glass_bg_value) {
+		return;
+	}
+	const char *name = glassbg_current_name();
+	lv_label_set_text(glass_bg_value, name[0] ? name : tr("glassbg_default"));
+	// A file name from the card can be long: keep it inside the value column,
+	// ellipsized, so it never runs back over the row's name. The width is only
+	// known once the row has been laid out (the screen-loaded refresh).
+	lv_obj_t *row = lv_obj_get_parent(glass_bg_value);
+	int32_t w = lv_obj_get_content_width(row);
+	if (w > 0) {
+		lv_label_set_long_mode(glass_bg_value, LV_LABEL_LONG_DOT);
+		lv_obj_set_width(glass_bg_value, w * 55 / 100);
+		lv_obj_align(glass_bg_value, LV_ALIGN_RIGHT_MID, 0, 0);
+	}
+}
+
+static void glass_dim_show(void) {
+	if (glass_dim_value) {
+		lv_label_set_text_fmt(glass_dim_value, "%d%%", glassbg_dim_percent());
+	}
+	if (glass_dim_slider) {
+		lv_slider_set_value(glass_dim_slider, glassbg_dim_percent() / GLASS_DIM_STEP, LV_ANIM_OFF);
+	}
+}
+
+// The label and the backdrop follow the finger; the flash write waits for it
+// to lift -- the same bargain the boot brightness slider makes, since a drag
+// fires VALUE_CHANGED many times and NAND has a finite number of erase cycles.
+static void glass_dim_changed_cb(lv_event_t *e) {
+	(void)e;
+	int dim = (int)lv_slider_get_value(glass_dim_slider) * GLASS_DIM_STEP;
+	lv_label_set_text_fmt(glass_dim_value, "%d%%", dim);
+	glassbg_preview_dim(dim);
+}
+
+static void glass_dim_released_cb(lv_event_t *e) {
+	(void)e;
+	glassbg_set_dim((int)lv_slider_get_value(glass_dim_slider) * GLASS_DIM_STEP);
+	glass_dim_show();
+}
+
+// Blurred artwork instead of the wallpaper: glassbg owns the choice and the
+// fallback; the player builds the blur from the sleeve on hand and repaints.
+static void glass_artwork_cb(lv_event_t *e) {
+	(void)e;
+	glassbg_set_artwork(lv_obj_has_state(glass_artwork_toggle, LV_STATE_CHECKED));
 }
 
 // The four names are not translated, the way a font's name is not: they are
@@ -878,17 +990,47 @@ static void appearance_preview_refresh(void) {
 	bool tokyo = theme_is_tokyo_night();
 	bool amber = theme_is_amber_on_black();
 	bool oled = theme_is_oled();
-	bool show = bp_is_tempotec_v1() && (tokyo || amber || oled);
+	bool glass = theme_is_liquid_glass();
+	bool show = bp_is_tempotec_v1() && (tokyo || amber || oled || glass);
 	if (theme_palette_card) {
 		lv_obj_set_hidden(theme_palette_card, !show);
 	}
 	if (theme_palette_title) {
-		const char *title = amber ? "appearance_amber_palette" : oled ? "appearance_oled_palette" : "appearance_tokyo_palette";
+		const char *title = amber ? "appearance_amber_palette"
+							: oled ? "appearance_oled_palette"
+							: glass ? "appearance_glass_palette"
+									: "appearance_tokyo_palette";
 		lv_label_set_text(theme_palette_title, tr(title));
 	}
 	if (function_glyph_card) {
 		lv_obj_set_hidden(function_glyph_card, !show);
 	}
+
+	// The background picture and its dim are Liquid Glass alone: the other
+	// themes paint opaque pages with no wallpaper behind them.
+	if (glass_bg_card) {
+		lv_obj_set_hidden(glass_bg_card, !glass);
+	}
+	if (glass_dim_card) {
+		lv_obj_set_hidden(glass_dim_card, !glass);
+	}
+	if (glass_dim_note) {
+		lv_obj_set_hidden(glass_dim_note, !glass);
+	}
+	if (glass_artwork_card) {
+		lv_obj_set_hidden(glass_artwork_card, !glass);
+	}
+	if (glass_artwork_note) {
+		lv_obj_set_hidden(glass_artwork_note, !glass);
+	}
+	if (borders_card) {
+		lv_obj_set_hidden(borders_card, !glass);
+	}
+	if (borders_note) {
+		lv_obj_set_hidden(borders_note, !glass);
+	}
+	glass_bg_show();
+	glass_dim_show();
 
 	// Tokyo Night keeps its semantic hues. Amber on Black shows the distinct
 	// dark track, subdued star, playback, artist and cream-title colors from
@@ -1047,6 +1189,8 @@ void appearance_init(gui_config_t *cfg) {
 	theme_buttons[THEME_KIND_AMBER_ON_BLACK] = make_theme_choice(row,
 		compact ? "appearance_amber_short" : "appearance_amber_on_black", THEME_KIND_AMBER_ON_BLACK, compact);
 	theme_buttons[THEME_KIND_OLED] = make_theme_choice(row, "appearance_oled", THEME_KIND_OLED, compact);
+	theme_buttons[THEME_KIND_LIQUID_GLASS] =
+		make_theme_choice(row, "appearance_liquid_glass", THEME_KIND_LIQUID_GLASS, compact);
 	theme_buttons[THEME_KIND_CUSTOM] = make_theme_choice(row, "appearance_custom", THEME_KIND_CUSTOM, compact);
 
 	// Which Themes/*.ini file Custom wears, the way Boot picture names its
@@ -1166,16 +1310,61 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(tint_note, &font_ui_22, 0);
 	lv_label_set_text(tint_note, tr("appearance_dynamic_tint_note"));
 
-	settingsrow_toggle(container, "appearance_main_menu_icons_only", &main_menu_icons_toggle, main_menu_icons_cb);
-	if (main_menu_icons_only()) {
-		lv_obj_add_state(main_menu_icons_toggle, LV_STATE_CHECKED);
+	// The borderless glass: one opt-in that takes every specular rim out of
+	// the theme while the frost stays. Liquid Glass alone, like the wallpaper
+	// rows below it.
+	borders_card = settingsrow_toggle(container, "appearance_hide_borders", &borders_toggle, hide_borders_cb);
+	if (theme_glass_borders_hidden()) {
+		lv_obj_add_state(borders_toggle, LV_STATE_CHECKED);
 	}
-	lv_obj_t *menu_note = lv_label_create(container);
-	lv_label_set_long_mode(menu_note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(menu_note, lv_pct(100));
-	lv_obj_add_style(menu_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(menu_note, &font_ui_22, 0);
-	lv_label_set_text(menu_note, tr("appearance_main_menu_icons_only_note"));
+
+	borders_note = lv_label_create(container);
+	lv_label_set_long_mode(borders_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(borders_note, lv_pct(100));
+	lv_obj_add_style(borders_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(borders_note, &font_ui_22, 0);
+	lv_label_set_text(borders_note, tr("appearance_hide_borders_note"));
+
+	// The background the glass sits on: the supplied art, or a picture from
+	// the card's Wallpaper folder, shown on every glass surface at once. Its
+	// own row rather than a pill: the name is a file name from the card.
+	glass_bg_card = settingsrow_add(container, "appearance_glass_background", &glass_bg_value,
+									switch_screen_cb, glassbgpage_screen);
+
+	// How dark that background sits behind the glass -- darker to the right,
+	// lighter to the left, the whole interface following the one knob.
+	glass_dim_card = settingsrow_slider(container, "appearance_glass_dim", GLASS_DIM_COUNT,
+										&glass_dim_value, &glass_dim_slider, glass_dim_changed_cb);
+	lv_obj_add_event_cb(glass_dim_slider, glass_dim_released_cb, LV_EVENT_RELEASED, NULL);
+
+	glass_dim_note = lv_label_create(container);
+	lv_label_set_long_mode(glass_dim_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(glass_dim_note, lv_pct(100));
+	lv_obj_add_style(glass_dim_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(glass_dim_note, &font_ui_22, 0);
+	lv_label_set_text(glass_dim_note, tr("appearance_glass_dim_note"));
+
+	// The blurred-artwork background: the current album's cover, blurred, behind
+	// the menus and lists in place of the wallpaper. Liquid Glass alone, like the
+	// wallpaper rows above it; the same dim knob darkens it too.
+	glass_artwork_card = settingsrow_toggle(container, "appearance_glass_artwork", &glass_artwork_toggle, glass_artwork_cb);
+	if (glassbg_artwork_enabled()) {
+		lv_obj_add_state(glass_artwork_toggle, LV_STATE_CHECKED);
+	}
+	glass_artwork_note = lv_label_create(container);
+	lv_label_set_long_mode(glass_artwork_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(glass_artwork_note, lv_pct(100));
+	lv_obj_add_style(glass_artwork_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(glass_artwork_note, &font_ui_22, 0);
+	lv_label_set_text(glass_artwork_note, tr("appearance_glass_artwork_note"));
+
+	main_menu_icons_card = settingsrow_toggle_slider(container, "appearance_main_menu_icons_only", MAIN_MENU_ICON_SCALE_STEPS,
+									 &main_menu_icons_toggle, &main_menu_icon_scale_value, &main_menu_icon_scale_slider,
+									 main_menu_icons_cb, main_menu_icon_scale_cb);
+	lv_slider_set_value(main_menu_icon_scale_slider, (main_menu_icon_scale() - MAIN_MENU_ICON_SCALE_MIN) / MAIN_MENU_ICON_SCALE_STEP, LV_ANIM_OFF);
+	main_menu_icon_scale_show();
+	settingsrow_toggle_slider_expanded(main_menu_icons_card, main_menu_icons_only());
+	if (main_menu_icons_only()) lv_obj_add_state(main_menu_icons_toggle, LV_STATE_CHECKED);
 
 	// The two sheets, and which edge each is pulled from. Classic -- the control
 	// centre from the status bar, Cover Flow up from the main menu -- is what this
@@ -1361,6 +1550,8 @@ void appearance_init(gui_config_t *cfg) {
 	refresh_text_size_pills();
 	refresh_custom_theme_value();
 	refresh_iconset_value();
+	glass_bg_show();
+	glass_dim_show();
 	theme_register_refresh(refresh_buttons);
 	theme_register_refresh(refresh_boot_buttons);
 	theme_register_refresh(refresh_text_size_pills);

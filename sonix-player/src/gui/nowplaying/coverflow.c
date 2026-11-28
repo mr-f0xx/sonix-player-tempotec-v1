@@ -2074,7 +2074,55 @@ void coverflow_attach_edge(lv_obj_t *target, gui_config_t *cfg) {
 // thrown away and asked for again, which is a handful of reads from the
 // thumbnail database and happens when somebody changes the theme, not while
 // anything is moving.
+// Liquid Glass: the crate is a sheet over the live page, and the shared screen
+// style is zero-opacity under glass -- the menu, its mini-player and the
+// wallpaper all read straight through the records, which is the see-through
+// mess the crate used to open into. Ground the sheet in an opaque dark frost
+// of its own: the panel lifted a touch at the top, fading to the screen ground
+// at the foot, the same curved-glass light the cards wear. No wallpaper here
+// on purpose -- the records are the picture, and they sit in a quiet dark room
+// instead of on top of the busy page behind. Other themes keep the shared
+// opaque screen style untouched.
+static void sheet_glass_ground_apply(void) {
+	if (!sheet) {
+		return;
+	}
+	if (theme_is_liquid_glass()) {
+		lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(sheet, lv_color_mix(lv_color_white(), theme()->panel, 16), 0);
+		lv_obj_set_style_bg_grad_color(sheet, theme()->screen_bg, 0);
+		lv_obj_set_style_bg_grad_dir(sheet, LV_GRAD_DIR_VER, 0);
+	} else {
+		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_OPA, 0);
+		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_COLOR, 0);
+		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_GRAD_COLOR, 0);
+		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_GRAD_DIR, 0);
+	}
+}
+
+// The back of the record -- the track list shown when an album is opened --
+// must read as a solid panel, not a window onto the crate. Under Liquid Glass
+// the shared card style is a 10% frost and the veil a 60% wash, so the sleeves
+// beside it showed straight through the list. Ground the veil in the opaque
+// screen colour and give the card the same opaque frosted treatment as a
+// dialog. Other themes keep the translucent-over-opaque look they always had.
+static void back_glass_apply(void) {
+	if (!back_veil || !back_card) {
+		return;
+	}
+	if (theme_is_liquid_glass()) {
+		lv_obj_set_style_bg_opa(back_veil, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(back_veil, theme()->screen_bg, 0);
+	} else {
+		lv_obj_set_style_bg_opa(back_veil, LV_OPA_60, 0);
+		lv_obj_set_style_bg_color(back_veil, lv_color_black(), 0);
+	}
+	theme_glass_dialog(back_card);
+}
+
 static void refresh_theme(void) {
+	sheet_glass_ground_apply();
+	back_glass_apply();
 	if (title_label) {
 		lv_obj_set_style_text_color(title_label, theme()->text_primary, 0);
 	}
