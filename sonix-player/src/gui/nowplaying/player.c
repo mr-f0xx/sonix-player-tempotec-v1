@@ -28,6 +28,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/board_profile.h"
 #include "src/gui/shell/confirm.h"
+#include "src/gui/shell/glassbg.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/popover.h"
@@ -1436,10 +1437,12 @@ static void set_over_cover(bool on) {
 		} else if (over) {
 			lv_obj_set_style_image_recolor(icon_objs[i], lv_color_white(), 0);
 			lv_obj_set_style_image_recolor_opa(icon_objs[i], LV_OPA_COVER, 0);
-		} else if (theme_uses_function_glyphs()) {
+		} else if (theme_uses_function_glyphs() && !theme_is_liquid_glass()) {
 			lv_obj_set_style_image_recolor(icon_objs[i], theme_semantic_color(THEME_SEMANTIC_CYAN), 0);
 			lv_obj_set_style_image_recolor_opa(icon_objs[i], LV_OPA_COVER, 0);
 		} else {
+			// Liquid Glass keeps the deck's default icon colouring: the player
+			// is left exactly as it is under the standard themes.
 			lv_obj_remove_local_style_prop(icon_objs[i], LV_STYLE_IMAGE_RECOLOR, 0);
 			lv_obj_remove_local_style_prop(icon_objs[i], LV_STYLE_IMAGE_RECOLOR_OPA, 0);
 		}
@@ -3342,6 +3345,81 @@ static void lyrics_bg_prepare(void) {
 
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_bg_worker, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		cover_free(&job->src);
+		free(job);
+	}
+}
+
+// The Liquid Glass background option: the menus and lists sit on the playing
+// track's cover, blurred to the panel, instead of the wallpaper. Built off the
+// interface thread from a copy of the sleeve on hand, exactly like the words'
+// background above, and handed to glassbg -- which owns the choice, the dim and
+// the fallback to the wallpaper when no track or no cover is up.
+typedef struct {
+	unsigned generation;
+	int w, h; // the panel
+	cover_image_t src;
+	cover_image_t out;
+} glass_artwork_job_t;
+
+static unsigned glass_artwork_generation;
+static int glass_artwork_last_mode = -1;
+static int glass_artwork_last_glass = -1;
+
+static void glass_artwork_arrived(void *user) {
+	glass_artwork_job_t *job = user;
+	if (job->generation == glass_artwork_generation && job->out.pixels &&
+		glassbg_artwork_enabled() && theme_is_liquid_glass()) {
+		// Ownership of the buffer moves to glassbg; the descriptor it builds
+		// points at the same pixels, so nothing here is freed.
+		glassbg_install_artwork(job->out.pixels, job->w, job->h);
+		job->out.pixels = NULL;
+	}
+	cover_free(&job->out);
+	free(job);
+}
+
+static void *glass_artwork_worker(void *arg) {
+	glass_artwork_job_t *job = arg;
+	cover_blur_glass(&job->src, job->w, job->h, &job->out);
+	cover_free(&job->src);
+	if (!gui_post(glass_artwork_arrived, job)) {
+		cover_free(&job->out);
+		free(job);
+	}
+	return NULL;
+}
+
+// Rebuild the background for the cover on hand now, or drop it back to the
+// wallpaper. Called when a cover lands or goes away, and when the option or the
+// theme changes -- not on a dim drag, which leaves the picture itself alone.
+static void glass_artwork_rebuild(void) {
+	glass_artwork_generation++;
+	if (!glassbg_artwork_enabled() || !theme_is_liquid_glass() || !current_cover.pixels) {
+		glassbg_clear_artwork();
+		return;
+	}
+	glass_artwork_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	size_t size = current_cover.dsc.data_size;
+	job->src = current_cover;
+	job->src.pixels = malloc(size);
+	if (!job->src.pixels) {
+		free(job);
+		return;
+	}
+	memcpy(job->src.pixels, current_cover.pixels, size);
+	job->src.dsc.data = job->src.pixels;
+	job->generation = glass_artwork_generation;
+	job->w = (int)lv_obj_get_width(player_screen);
+	job->h = (int)lv_obj_get_height(player_screen);
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, glass_artwork_worker, job) == 0) {
 		pthread_detach(thread);
 	} else {
 		cover_free(&job->src);
@@ -5364,6 +5442,10 @@ static void apply_cover_result(void) {
 	}
 	// No artwork: the placeholder is already showing.
 
+	// The glass background follows the sleeve that just landed (or goes back to
+	// the wallpaper when there is none), whether or not the player is up.
+	glass_artwork_rebuild();
+
 	prefetch_next_cover();
 }
 
@@ -5408,14 +5490,41 @@ static void update_repeat_button(void);
 // but its default focus outline or shadow can still show as a grey one-pixel
 // seam along the bottom in Amber on Black.
 static void player_clear_footer_edge(void) {
-	if (!player_menu) {
+	if (player_menu) {
+		lv_obj_set_style_border_width(player_menu, 0, 0);
+		lv_obj_set_style_border_opa(player_menu, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_outline_width(player_menu, 0, 0);
+		lv_obj_set_style_outline_opa(player_menu, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_shadow_width(player_menu, 0, 0);
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_GRAD_DIR, 0);
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_GRAD_COLOR, 0);
+	}
+	// The deck and the sleeve box must not wear the Liquid Glass specular rim
+	// or gradient: the player keeps its own look, never the menu's glass edge.
+	if (cover_panel) {
+		lv_obj_set_style_outline_width(cover_panel, 0, 0);
+		lv_obj_set_style_outline_opa(cover_panel, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_width(cover_panel, 0, 0);
+		lv_obj_set_style_shadow_width(cover_panel, 0, 0);
+	}
+}
+
+// Liquid Glass makes the shared screen style transparent so menus read as
+// glass over the wallpaper. The Now Playing deck must NOT be see-through (it
+// is a sheet over the live page), so keep its ground opaque exactly as the
+// default theme's is. This only restores opacity -- it changes no layout,
+// colour scheme or artwork treatment; the player is otherwise untouched.
+static void player_glass_ground_apply(void) {
+	if (!player_screen) {
 		return;
 	}
-	lv_obj_set_style_border_width(player_menu, 0, 0);
-	lv_obj_set_style_border_opa(player_menu, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_outline_width(player_menu, 0, 0);
-	lv_obj_set_style_outline_opa(player_menu, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_shadow_width(player_menu, 0, 0);
+	if (theme_is_liquid_glass()) {
+		lv_obj_set_style_bg_opa(player_screen, LV_OPA_COVER, 0);
+		lv_obj_set_style_bg_color(player_screen, theme()->screen_bg, 0);
+	} else {
+		lv_obj_remove_local_style_prop(player_screen, LV_STYLE_BG_OPA, 0);
+		lv_obj_remove_local_style_prop(player_screen, LV_STYLE_BG_COLOR, 0);
+	}
 }
 
 // Repaints the bits that are coloured by hand, and rebuilds the blurred
@@ -5425,8 +5534,22 @@ static void player_refresh_theme(void) {
 	if (!cover_panel)
 		return;
 
+	player_glass_ground_apply();
+
+	// The blurred-artwork background follows the option and the theme, not the
+	// dim slider: rebuild only when one of those two has actually moved, so a
+	// dim drag never costs a blur.
+	int ga_mode = glassbg_artwork_enabled() ? 1 : 0;
+	int ga_glass = theme_is_liquid_glass() ? 1 : 0;
+	if (ga_mode != glass_artwork_last_mode || ga_glass != glass_artwork_last_glass) {
+		glass_artwork_last_mode = ga_mode;
+		glass_artwork_last_glass = ga_glass;
+		glass_artwork_rebuild();
+	}
 	bool mono = theme_is_monochrome();
-	if (mono) {
+	// Liquid Glass leaves the player's own layout alone: strip the menu's glass
+	// rim/gradient from the deck so no white edge lines appear over the artwork.
+	if (mono || theme_is_liquid_glass()) {
 		player_clear_footer_edge();
 	}
 	lv_color_t progress_rest = lv_color_make(255, 255, 255);
@@ -8460,6 +8583,7 @@ void player_init(gui_config_t *cfg) {
 	coverloader_start();
 
 	lv_obj_add_style(player_screen, &theme_style_screen, 0);
+	player_glass_ground_apply();
 
 	// The player is a panel parked just off the right edge (see player.h).
 	sheet_width = (int)cfg->screen_width;
@@ -8558,7 +8682,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(player_menu, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(player_menu, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_border_width(player_menu, 0, 0);
-	if (theme_is_monochrome()) {
+	if (theme_is_monochrome() || theme_is_liquid_glass()) {
 		player_clear_footer_edge();
 	}
 	lv_obj_set_style_radius(player_menu, 0, 0);

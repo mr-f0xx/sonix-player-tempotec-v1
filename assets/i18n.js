@@ -218,6 +218,61 @@
     },
   };
 
+  const downloadCopy = {
+    it: ['download del firmware', 'Release GitHub · download, non persone uniche'],
+    de: ['Firmware-Downloads', 'GitHub-Releases · Downloads, keine einzelnen Personen'],
+    es: ['descargas del firmware', 'Versiones de GitHub · descargas, no personas únicas'],
+    fr: ['téléchargements du firmware', 'Versions GitHub · téléchargements, pas personnes uniques'],
+    nl: ['firmwaredownloads', 'GitHub-releases · downloads, geen unieke personen'],
+    pl: ['pobrań firmware', 'Wydania GitHub · pobrania, nie unikalne osoby'],
+    'pt-BR': ['downloads do firmware', 'Versões do GitHub · downloads, não pessoas únicas'],
+    uk: ['завантажень прошивки', 'Релізи GitHub · завантаження, а не кількість людей'],
+    ru: ['загрузок прошивки', 'Релизы GitHub · загрузки, а не число людей'],
+    ja: ['ファームウェアのダウンロード', 'GitHubリリース · ダウンロード数（人数ではありません）'],
+  };
+  for (const [lang, [label, scope]] of Object.entries(downloadCopy)) {
+    STRINGS[lang].firmware_downloads = label;
+    STRINGS[lang].download_count_scope = scope;
+  }
+
+  const downloadAsOf = { it: 'al', de: 'Stand', es: 'a fecha de', fr: 'au', nl: 'per', pl: 'stan na', 'pt-BR': 'em', uk: 'станом на', ru: 'на', ja: '時点' };
+  for (const [lang, label] of Object.entries(downloadAsOf)) STRINGS[lang].download_count_as_of = label;
+
+  // Keep the support message consistent with the English copy in every language.
+  const donationCopy = {
+    it: ["Se apprezzi il mio lavoro, puoi offrirmi un caffè o una birra, se ti senti generoso! Ma non è affatto obbligatorio.", "Se preferisci offrirmi un caffè o una birra tramite Revolut, eccoci qui!"],
+    de: ['Wenn dir meine Arbeit gefällt, kannst du mir einen Kaffee oder ein Bier ausgeben, wenn du großzügig sein möchtest! Das ist aber keineswegs Pflicht.', 'Wenn du mir lieber über Revolut einen Kaffee oder ein Bier ausgeben möchtest, hier entlang!'],
+    es: ['Si aprecias mi trabajo, puedes invitarme a un café o una cerveza si te sientes generoso. ¡Pero no es obligatorio en absoluto!', 'Si prefieres invitarme a un café o una cerveza por Revolut, ¡adelante!'],
+    fr: ["Si vous appréciez mon travail, vous pouvez m'offrir un café ou une bière si vous vous sentez généreux ! Mais ce n'est absolument pas obligatoire.", "Si vous préférez m'offrir un café ou une bière via Revolut, c'est par ici !"],
+    nl: ['Als je mijn werk waardeert, kun je me een koffie of een biertje aanbieden als je vrijgevig bent! Maar het is zeker niet verplicht.', 'Geef je me liever een koffie of een biertje via Revolut? Dat kan hier!'],
+    pl: ['Jeśli doceniasz moją pracę, możesz postawić mi kawę lub piwo, jeśli masz ochotę! Ale absolutnie nie jest to obowiązkowe.', 'Jeśli wolisz postawić mi kawę lub piwo przez Revolut, zapraszam!'],
+    'pt-BR': ['Se você gosta do meu trabalho, pode me pagar um café ou uma cerveja, se estiver se sentindo generoso! Mas isso não é obrigatório.', 'Se preferir me pagar um café ou uma cerveja pelo Revolut, é por aqui!'],
+    uk: ['Якщо вам подобається моя робота, можете пригостити мене кавою або пивом, якщо маєте бажання! Але це зовсім не обов’язково.', 'Якщо ви бажаєте пригостити мене кавою або пивом через Revolut, вам сюди!'],
+    ru: ['Если вам нравится моя работа, можете угостить меня кофе или пивом, если захотите! Но это совершенно необязательно.', 'Если вы предпочитаете угостить меня кофе или пивом через Revolut, вам сюда!'],
+    ja: ['私の作品を気に入っていただけたら、よろしければコーヒーやビールをおごってください！もちろん、決して必須ではありません。', 'Revolutでコーヒーやビールをおごっていただける場合はこちらからどうぞ！'],
+  };
+  for (const [lang, [kofi, revolut]] of Object.entries(donationCopy)) {
+    STRINGS[lang].d_kofi_d = kofi;
+    STRINGS[lang].d_rev_d = revolut;
+  }
+
+  const releaseCopy = {
+    it: ['CHANGELOG COMPLETO', 'DOWNLOAD ULTIMO FIRMWARE'],
+    de: ['VOLLSTÄNDIGES CHANGELOG', 'DOWNLOADS DER NEUESTEN FIRMWARE'],
+    es: ['REGISTRO DE CAMBIOS COMPLETO', 'DESCARGAS DEL ÚLTIMO FIRMWARE'],
+    fr: ['JOURNAL DES MODIFICATIONS COMPLET', 'TÉLÉCHARGEMENTS DE LA DERNIÈRE VERSION'],
+    nl: ['VOLLEDIGE WIJZIGINGENLIJST', 'DOWNLOADS NIEUWSTE FIRMWARE'],
+    pl: ['PEŁNA LISTA ZMIAN', 'POBRANIA NAJNOWSZEGO FIRMWARE'],
+    'pt-BR': ['LISTA COMPLETA DE ALTERAÇÕES', 'DOWNLOADS DO FIRMWARE MAIS RECENTE'],
+    uk: ['ПОВНИЙ СПИСОК ЗМІН', 'ЗАВАНТАЖЕННЯ ОСТАННЬОЇ ПРОШИВКИ'],
+    ru: ['ПОЛНЫЙ СПИСОК ИЗМЕНЕНИЙ', 'ЗАГРУЗКИ ПОСЛЕДНЕЙ ПРОШИВКИ'],
+    ja: ['変更履歴の全文', '最新ファームウェアのダウンロード数'],
+  };
+  for (const [lang, [changelog, downloads]] of Object.entries(releaseCopy)) {
+    STRINGS[lang].show_changelog = changelog;
+    STRINGS[lang].latest_downloads = downloads;
+  }
+
   const EXTRA = window.SONIX_I18N_EXTRA;
   if (EXTRA) {
     (EXTRA.keys || []).forEach((key, index) => {
@@ -230,6 +285,7 @@
 
   const DYNAMIC_EN = {
     btn_download: 'DOWNLOAD FIRMWARE',
+    download_count_as_of: 'as of',
     nav_menu: 'MENU',
     nav_close: 'CLOSE',
     rel_unavailable: 'Release unavailable',
