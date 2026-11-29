@@ -2077,21 +2077,21 @@ void coverflow_attach_edge(lv_obj_t *target, gui_config_t *cfg) {
 // Liquid Glass: the crate is a sheet over the live page, and the shared screen
 // style is zero-opacity under glass -- the menu, its mini-player and the
 // wallpaper all read straight through the records, which is the see-through
-// mess the crate used to open into. Ground the sheet in an opaque dark frost
-// of its own: the panel lifted a touch at the top, fading to the screen ground
-// at the foot, the same curved-glass light the cards wear. No wallpaper here
-// on purpose -- the records are the picture, and they sit in a quiet dark room
-// instead of on top of the busy page behind. Other themes keep the shared
-// opaque screen style untouched.
+// mess the crate used to open into. Ground the sheet in a uniform opaque dark
+// room (no vertical gradient, which bands across the 320 px RGB565 panel).
+// No wallpaper here on purpose -- the records are the picture, and they sit
+// in a quiet dark room instead of on top of the busy page behind. Other
+// themes keep the shared opaque screen style untouched.
 static void sheet_glass_ground_apply(void) {
 	if (!sheet) {
 		return;
 	}
 	if (theme_is_liquid_glass()) {
+		lv_color_t ground = theme_dynamic_tint() ? theme()->screen_bg : lv_color_make(16, 16, 16);
 		lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
-		lv_obj_set_style_bg_color(sheet, lv_color_mix(lv_color_white(), theme()->panel, 16), 0);
-		lv_obj_set_style_bg_grad_color(sheet, theme()->screen_bg, 0);
-		lv_obj_set_style_bg_grad_dir(sheet, LV_GRAD_DIR_VER, 0);
+		lv_obj_set_style_bg_color(sheet, ground, 0);
+		lv_obj_set_style_bg_grad_color(sheet, ground, 0);
+		lv_obj_set_style_bg_grad_dir(sheet, LV_GRAD_DIR_NONE, 0);
 	} else {
 		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_OPA, 0);
 		lv_obj_remove_local_style_prop(sheet, LV_STYLE_BG_COLOR, 0);
@@ -2118,6 +2118,11 @@ static void back_glass_apply(void) {
 		lv_obj_set_style_bg_color(back_veil, lv_color_black(), 0);
 	}
 	theme_glass_dialog(back_card);
+	// theme_glass_dialog removes the local border_width on flat themes, which
+	// uncovers LVGL's default card border; restore the edge-free look here.
+	if (!theme_is_liquid_glass()) {
+		lv_obj_set_style_border_width(back_card, 0, 0);
+	}
 }
 
 static void refresh_theme(void) {

@@ -64,6 +64,14 @@ void bootlogo_set(int choice, bool dark) {
 }
 bool bootpic_present(void) { return false; }
 
+static uint16_t framebuffer[240 * 320];
+
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+	(void)area;
+	(void)px_map;
+	lv_display_flush_ready(disp);
+}
+
 // --- helpers ----------------------------------------------------------------
 // The backdrop owns a single image on the bottom layer: the constant wallpaper.
 static lv_obj_t *glass_wallpaper(void) {
@@ -134,7 +142,10 @@ int main(void) {
 
 	lv_init();
 	font_ui_14 = lv_font_montserrat_14;
-	lv_display_create(240, 320);
+	lv_display_t *disp = lv_display_create(240, 320);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+	lv_display_set_buffers(disp, framebuffer, NULL, sizeof(framebuffer), LV_DISPLAY_RENDER_MODE_DIRECT);
+	lv_display_set_flush_cb(disp, flush_cb);
 	theme_init();
 	glassbg_init();
 	glass_init();
@@ -357,6 +368,52 @@ int main(void) {
 	assert(config_init(config));
 	glassbg_init();
 	assert(!glassbg_artwork_enabled());
+
+	// --- Opaque glass dialog: uniform RGB565 fill (no vertical banding) -----
+	// Callers attach theme_style_card (which carries a vertical gradient under
+	// Liquid Glass); theme_glass_dialog must override it to LV_GRAD_DIR_NONE
+	// and render every row of a tall card as one RGB565 colour, with R5 = G6/2
+	// = B5 in clear glass so the V1 panel never tints green or magenta.
+	theme_set_kind(THEME_KIND_LIQUID_GLASS);
+	theme_set_dynamic_tint(false);
+	lv_obj_t *card = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(card);
+	lv_obj_add_style(card, &theme_style_card, 0);
+	lv_obj_set_size(card, 216, 268);
+	lv_obj_set_style_radius(card, 14, 0);
+	lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
+	theme_glass_dialog(card);
+	assert(lv_obj_get_style_bg_grad_dir(card, LV_PART_MAIN) == LV_GRAD_DIR_NONE);
+	lv_refr_now(disp);
+	uint16_t expected_clear = ((40 >> 3) << 11) | ((40 >> 2) << 5) | (40 >> 3);
+	// Check the full vertical span at centre x and the interior box clear of r=14 corners.
+	for (int y = 26 + 2; y < 26 + 268 - 2; y++) {
+		assert(framebuffer[y * 240 + 120] == expected_clear);
+	}
+	for (int y = 26 + 15; y < 26 + 268 - 15; y++) {
+		for (int x = 12 + 15; x < 12 + 216 - 15; x++) {
+			uint16_t px_val = framebuffer[y * 240 + x];
+			assert(px_val == expected_clear);
+		}
+	}
+	// Dynamic tint stays band-free too: every interior pixel matches the first.
+	theme_set_accent(8);
+	theme_set_dynamic_tint(true);
+	theme_glass_dialog(card);
+	assert(lv_obj_get_style_bg_grad_dir(card, LV_PART_MAIN) == LV_GRAD_DIR_NONE);
+	lv_refr_now(disp);
+	uint16_t first_tint = framebuffer[(26 + 15) * 240 + (12 + 15)];
+	assert(first_tint != expected_clear);
+	for (int y = 26 + 2; y < 26 + 268 - 2; y++) {
+		assert(framebuffer[y * 240 + 120] == first_tint);
+	}
+	for (int y = 26 + 15; y < 26 + 268 - 15; y++) {
+		for (int x = 12 + 15; x < 12 + 216 - 15; x++) {
+			assert(framebuffer[y * 240 + x] == first_tint);
+		}
+	}
+	theme_set_dynamic_tint(false);
+	lv_obj_delete(card);
 
 	printf("PASS liquid-glass theme and constant backdrop\n");
 	return 0;

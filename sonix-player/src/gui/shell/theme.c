@@ -1007,22 +1007,29 @@ void theme_glass_page_ground(lv_obj_t *obj) {
 	}
 }
 
-// Dialogs (confirm, the update card, popovers) must NOT be see-through: a clear
-// 10% card would let the page behind read straight through the choices. Under
-// Liquid Glass they get an opaque frosted ground (a dark lift of the panel)
-// while keeping the shared specular rim and radius, so they read as a solid
-// glass alert. Other themes keep the shared opaque card untouched.
+// Dialogs (confirm, the update card, popovers, Cover Flow's track list) must
+// NOT be see-through: a clear 10% card would let the page behind read straight
+// through the choices. Under Liquid Glass they get an opaque frosted ground
+// (a uniform dark lift of the panel, without a vertical gradient: across tall
+// cards a shallow dark ramp on the RGB565 panel crosses 5-bit red/blue and
+// 6-bit green steps on different rows and bands into green and magenta
+// stripes) while keeping the shared specular rim and radius, so they read as a
+// solid glass alert. Other themes keep the shared opaque card untouched.
 void theme_glass_dialog(lv_obj_t *obj) {
 	if (!obj) {
 		return;
 	}
 	if (theme_is_liquid_glass()) {
+		// Clear glass uses an exact multiple of eight so every channel lands on
+		// the same RGB565 step; dynamic tint keeps the accent's hue uniformly.
+		lv_color_t fill = glass_tint_on()
+							  ? lv_color_mix(theme_glass_frost(), active->panel, 16)
+							  : lv_color_make(40, 40, 40);
 		lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-		// A dark frost (a slight lift of the panel), not a white one: the alert
-		// belongs to the dark glass theme and its white type must read on it.
-		lv_obj_set_style_bg_color(obj, lv_color_mix(lv_color_white(), active->panel, 30), 0);
-		lv_obj_set_style_bg_grad_color(obj, active->panel, 0);
-		lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_VER, 0);
+		lv_obj_set_style_bg_color(obj, fill, 0);
+		lv_obj_set_style_bg_grad_color(obj, fill, 0);
+		// Override theme_style_card's vertical gradient so it never bleeds in.
+		lv_obj_set_style_bg_grad_dir(obj, LV_GRAD_DIR_NONE, 0);
 		// The specular rim as a border (inside the card), so its rounded corners
 		// stay whole -- an outline's corner arcs clip at the card's radius.
 		lv_obj_set_style_border_width(obj, glass_hide_borders ? 0 : 1, 0);
