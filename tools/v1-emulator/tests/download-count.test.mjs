@@ -4,8 +4,11 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../../../assets/download-count.js', import.meta.url), 'utf8');
+// The badge always runs behind the shared API cache; the harness loads both,
+// exactly as index.html does.
+const cacheSource = await readFile(new URL('../../../assets/release-cache.js', import.meta.url), 'utf8');
 
-async function run(fetch) {
+async function run(fetch, window = {}) {
   const badge = { hidden: true };
   const value = { textContent: '' };
   const snapshotLabel = { hidden: true };
@@ -17,7 +20,7 @@ async function run(fetch) {
     querySelector: selector => elements[selector],
     addEventListener: (name, callback) => { listeners[name] = callback; },
   };
-  vm.runInNewContext(source, { document, fetch, Intl, Number });
+  vm.runInNewContext(cacheSource + '\n' + source, { window, document, fetch, Intl, Number });
   await new Promise(resolve => setTimeout(resolve, 20));
   return { badge, value, snapshotLabel, snapshotDate, document, listeners };
 }

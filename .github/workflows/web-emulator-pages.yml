@@ -23,6 +23,15 @@ on:
       - coi-serviceworker.js
       - screenshots/ember/**
       - screenshots/tokyonight/**
+  # The download-count snapshots are only as fresh as the last deploy, and a
+  # release is published between deploys: its asset was uploaded minutes ago,
+  # so the snapshot freezes at 0 (replacing a release asset resets GitHub's
+  # counter, which is exactly what the firmware publish step does). Visitors
+  # whose browser cannot reach api.github.com then read "0" for days. A timer
+  # re-snapshots the live counts and republishes, so the fallback is never
+  # older than a few hours. Scheduled runs publish like a main push (below).
+  schedule:
+    - cron: '43 */6 * * *'
   push:
     branches:
       - '**'
@@ -51,7 +60,7 @@ permissions:
 concurrency:
   # Only publications share a deployment queue. A burst of PR/branch builds
   # must not cancel a pending main deployment (or another revision's artifact).
-  group: v1-emulator-${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)) && 'pages' || github.run_id }}
+  group: v1-emulator-${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages) || github.event_name == 'schedule') && 'pages' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -142,7 +151,7 @@ jobs:
         id: pack
         env:
           BUILD_REF: ${{ steps.source.outputs.ref_label }}
-          PUBLISH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages) }}
+          PUBLISH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.deploy_pages) || github.event_name == 'schedule' }}
           PAGES_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           set -euo pipefail
@@ -348,13 +357,15 @@ jobs:
       - name: Configure GitHub Pages
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false)
+          (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false) ||
+          github.event_name == 'schedule'
         uses: actions/configure-pages@v5
 
       - name: Upload GitHub Pages artifact
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-          (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false)
+          (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false) ||
+          github.event_name == 'schedule'
         uses: actions/upload-pages-artifact@v3
         with:
           path: tools/v1-emulator/dist/pages
@@ -367,7 +378,8 @@ jobs:
       id-token: write
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false)
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_pages != false) ||
+      github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages

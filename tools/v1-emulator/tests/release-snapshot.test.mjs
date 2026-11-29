@@ -85,9 +85,20 @@ test("changelog removes release boilerplate while preserving changes", () => {
 	const clean = vm.runInNewContext(`(${source.trim()})`);
 	const result = clean(snapshot.body);
 	assert.match(result, /What's Changed/);
-	assert.match(result, /• Scroll long library titles/);
-	assert.doesNotMatch(result, /<img|by @mr-f0xx|Full Changelog|\*\*/);
-	assert.match(result, /Designed a Sonix firmware showcase website/);
+	assert.doesNotMatch(result, /<img|by @\S+ in https?:|Full Changelog|\*\*/);
+	// The snapshot body changes with every release (the workflow refreshes it
+	// on a timer now), so assert against what this body actually says rather
+	// than against one release's notes: the leading words of each change bullet
+	// must survive cleaning.
+	const phrases = (snapshot.body.match(/\r?\n\*\s+[^\r\n]+/g) || [])
+		.map(line => line.replace(/^\s*\*\s+/, "")
+			.replace(/\s+by @\S+ in \S+.*$/, "")
+			.split(/[*_`#[\]().]/)[0].trim())
+		.filter(Boolean);
+	assert.ok(phrases.length > 0, "the snapshot body needs change bullets");
+	for (const phrase of phrases.slice(0, 2)) {
+		assert.ok(result.includes(phrase.slice(0, 24)), `cleaned changelog should keep "${phrase}"`);
+	}
 	assert.match(clean('* Fix <script>alert(1)</script> by @dev in https://github.com/x/y/pull/2'), /<script>/);
 	assert.equal(clean('**Full Changelog**: https://github.com/a/b/compare/a...b'), '');
 });
