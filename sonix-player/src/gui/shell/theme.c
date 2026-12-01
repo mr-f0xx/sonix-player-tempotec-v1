@@ -1263,10 +1263,9 @@ lv_color_t theme_semantic_color(theme_semantic_t role) {
 		}
 	}
 	if (role == THEME_SEMANTIC_MUTED) {
-		// The monochrome palettes' icons all share the same signal colour;
-		// reserve their secondary tone for labels and surfaces, not
-		// destination glyphs.
-		return theme_is_monochrome() ? active->accent : active->text_secondary;
+		// Monochrome and custom palettes use one accent for functional
+		// glyphs; reserve their secondary tone for labels and surfaces.
+		return (theme_is_monochrome() || selected_kind == THEME_KIND_CUSTOM) ? active->accent : active->text_secondary;
 	}
 	// Amber on Black and OLED are intentionally monochrome: blue, cyan,
 	// purple, green, amber and red roles all resolve to the chosen accent.

@@ -368,6 +368,58 @@ static lv_obj_t *child_of_type(lv_obj_t *obj, const lv_obj_class_t *type) {
 	return NULL;
 }
 
+static bool test_icon_palette(theme_semantic_t role, lv_color_t *out) {
+	if (role != THEME_SEMANTIC_MUTED) return false;
+	*out = lv_color_make(9, 8, 7);
+	return true;
+}
+
+static void check_custom_home_settings(lv_obj_t *grid) {
+	char root[] = "/tmp/sonix-home-theme-XXXXXX";
+	assert(mkdtemp(root));
+	char dir[256], path[512];
+	snprintf(dir, sizeof(dir), "%s/Themes", root);
+	snprintf(path, sizeof(path), "%s/custom.ini", dir);
+	assert(mkdir(dir, 0700) == 0);
+	FILE *f = fopen(path, "w");
+	assert(f);
+	fputs("[theme]\nscreen_bg = #010203\nsurface = #101112\nsurface_pressed = #202122\n"
+		"panel = #303132\ncover_bg = #404142\ntext_primary = #f0f1f2\n"
+		"text_secondary = #a0a1a2\naccent = #123456\n", f);
+	assert(fclose(f) == 0);
+	theme_set_card_root(root);
+	theme_set_custom_tokyo_layout(true);
+	theme_set_kind(THEME_KIND_CUSTOM);
+	for (int icons_only = 0; icons_only <= 1; icons_only++) {
+		main_menu_set_icons_only(icons_only);
+		lv_obj_t *icon = child_of_type(lv_obj_get_child(grid, 5), &lv_image_class);
+		lv_color_t color = lv_obj_get_style_image_recolor(icon, 0);
+		assert(color.red == 0x12 && color.green == 0x34 && color.blue == 0x56);
+		assert(lv_obj_get_style_image_recolor_opa(icon, 0) == LV_OPA_COVER);
+	}
+	theme_set_custom_accent(lv_color_make(0x65, 0x43, 0x21));
+	lv_obj_t *icon = child_of_type(lv_obj_get_child(grid, 5), &lv_image_class);
+	lv_color_t color = lv_obj_get_style_image_recolor(icon, 0);
+	assert(color.red == 0x65 && color.green == 0x43 && color.blue == 0x21);
+	// An icon set's explicit palette retains precedence over the theme.
+	theme_set_icon_sources(NULL, test_icon_palette);
+	theme_repaint();
+	color = lv_obj_get_style_image_recolor(icon, 0);
+	assert(color.red == 9 && color.green == 8 && color.blue == 7);
+	theme_set_icon_sources(NULL, NULL);
+	theme_set_accent(0);
+	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
+	color = lv_obj_get_style_image_recolor(icon, 0);
+	assert(color.red == theme()->text_secondary.red && color.green == theme()->text_secondary.green &&
+		color.blue == theme()->text_secondary.blue);
+	theme_set_kind(THEME_KIND_DARK);
+	theme_set_custom_tokyo_layout(false);
+	theme_set_card_root(NULL);
+	assert(unlink(path) == 0);
+	assert(rmdir(dir) == 0);
+	assert(rmdir(root) == 0);
+}
+
 static lv_obj_t *find_label(lv_obj_t *obj, const char *text) {
 	if (lv_obj_check_type(obj, &lv_label_class) && strcmp(lv_label_get_text(obj), text) == 0) {
 		return obj;
@@ -712,6 +764,8 @@ int main(int argc, char **argv) {
 	lv_screen_load(main_menu_screen);
 	lv_obj_t *grid = lv_obj_get_child(main_menu_screen, 0);
 	check_grid(grid, saved_icons_only);
+	check_custom_home_settings(grid);
+	main_menu_set_icons_only(saved_icons_only);
 
 	/* The compact home footer (Tokyo Night / Amber / OLED only): the placeholder
 	 * line must be centred on the glyph beside it, and a playing track must keep
