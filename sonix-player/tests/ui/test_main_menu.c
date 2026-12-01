@@ -368,6 +368,8 @@ static lv_obj_t *child_of_type(lv_obj_t *obj, const lv_obj_class_t *type) {
 	return NULL;
 }
 
+static bool test_icon_glyphs(void) { return true; }
+
 static bool test_icon_palette(theme_semantic_t role, lv_color_t *out) {
 	if (role != THEME_SEMANTIC_MUTED) return false;
 	*out = lv_color_make(9, 8, 7);
@@ -390,6 +392,12 @@ static void check_custom_home_settings(lv_obj_t *grid) {
 	theme_set_card_root(root);
 	theme_set_custom_tokyo_layout(true);
 	theme_set_kind(THEME_KIND_CUSTOM);
+	assert(theme_uses_function_glyphs());
+	theme_set_original_layout(true);
+	assert(!theme_uses_function_glyphs());
+	assert(theme_custom_tokyo_layout());
+	theme_set_original_layout(false);
+	assert(theme_uses_function_glyphs());
 	for (int icons_only = 0; icons_only <= 1; icons_only++) {
 		main_menu_set_icons_only(icons_only);
 		lv_obj_t *icon = child_of_type(lv_obj_get_child(grid, 5), &lv_image_class);
@@ -539,7 +547,7 @@ static void check_glass_badge(lv_obj_t *icon, int tile, int size) {
 }
 
 static void check_native_icon(lv_obj_t *icon, int tile, int size) {
-	if (theme_is_liquid_glass()) {
+	if (theme_is_liquid_glass() && theme_uses_function_glyphs()) {
 		check_glass_badge(icon, tile, size);
 		return;
 	}
@@ -645,7 +653,7 @@ static void check_grid(lv_obj_t *grid, bool icons_only) {
 		/* Preserve OLED's earlier reduction, then shrink every theme's
 		 * current icon-only size by 5%, rounded to the nearest pixel. */
 		int available = LV_MAX(1, LV_MIN(lv_obj_get_width(tile), lv_obj_get_height(tile)) - bp_pick(12, 24));
-		int previous_size = theme_is_oled() ? LV_MAX(1, available * 80 / 100) : available;
+		int previous_size = theme_is_oled() && theme_uses_function_glyphs() ? LV_MAX(1, available * 80 / 100) : available;
 		int expected_size = LV_MAX(1, (previous_size * 95 + 50) / 100);
 		assert(long_side == expected_size);
 		check_native_icon(icon, (int)i, expected_size);
@@ -1072,6 +1080,45 @@ int main(int argc, char **argv) {
 	gridpage_set_tile_label_hidden(NULL, 0, true);
 	gridpage_set_tile_label_hidden(section_grid, -1, true);
 	gridpage_set_tile_label_hidden(section_grid, 99, true);
+
+	/* The global original-layout switch reflows the home and section grids
+	 * immediately for every built-in palette, without changing that palette. */
+	lv_obj_t *original_label = find_label(appearance_screen, tr("appearance_original_layout"));
+	assert(original_label);
+	lv_obj_t *original_toggle = child_of_type(lv_obj_get_parent(original_label), &lv_switch_class);
+	assert(!theme_original_layout());
+	set_icons_only(false);
+	theme_set_kind(THEME_KIND_DARK);
+	lv_obj_update_layout(main_menu_screen);
+	lv_obj_update_layout(streaming_screen);
+	tile_metrics_t classic_home = tile_metrics(lv_obj_get_child(grid, 0));
+	tile_metrics_t classic_section = tile_metrics(lv_obj_get_child(section_grid, 2));
+	lv_obj_set_state(original_toggle, LV_STATE_CHECKED, true);
+	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	assert(theme_original_layout() && config_get_bool("ui", "original_layout", false));
+	assert(config_init(config));
+	assert(theme_original_layout());
+	theme_set_icon_sources(test_icon_glyphs, NULL);
+	assert(!theme_uses_function_glyphs());
+	theme_set_icon_sources(NULL, NULL);
+	for (int kind = THEME_KIND_DARK; kind < THEME_KIND_CUSTOM; kind++) {
+		theme_set_kind((theme_kind_t)kind);
+		assert(theme_get_kind() == (theme_kind_t)kind);
+		assert(!theme_uses_function_glyphs());
+		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 3)));
+		lv_obj_update_layout(main_menu_screen);
+		lv_obj_update_layout(streaming_screen);
+		check_metrics(lv_obj_get_child(grid, 0), classic_home);
+		check_metrics(lv_obj_get_child(section_grid, 2), classic_section);
+		set_icons_only(true);
+		check_grid(grid, true);
+		set_icons_only(false);
+	}
+	lv_obj_set_state(original_toggle, LV_STATE_CHECKED, false);
+	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	assert(!theme_original_layout() && !config_get_bool("ui", "original_layout", true));
+	assert(theme_uses_function_glyphs()); // Liquid Glass's own layout returns.
 
 	/* The Icon set row follows Custom theme; the preview cards still lead
 	   directly to Accent colour, then the tint card. */

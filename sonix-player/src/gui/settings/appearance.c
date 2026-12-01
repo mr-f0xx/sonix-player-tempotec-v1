@@ -34,6 +34,7 @@ lv_obj_t *appearance_screen;
 
 static lv_obj_t *theme_buttons[THEME_KIND_CUSTOM + 1];
 static lv_obj_t *custom_tokyo_switch;
+static lv_obj_t *original_layout_switch;
 // The two rows that name card content: which Themes file Custom wears, and
 // which Icons folder the interface draws with. Both open a page of their own
 // rather than listing the content here, so both only carry the current name.
@@ -741,6 +742,15 @@ static void custom_tokyo_cb(lv_event_t *e) {
 	appearance_preview_refresh();
 }
 
+// Reflow all registered pages immediately, without changing the palette.
+static void original_layout_cb(lv_event_t *e) {
+	(void)e;
+	theme_set_original_layout(lv_obj_has_state(original_layout_switch, LV_STATE_CHECKED));
+	theme_repaint();
+	refresh_buttons();
+	appearance_preview_refresh();
+}
+
 #define BOOT_LIGHT_COUNT ((BOOTLOGO_LIGHT_MAX - BOOTLOGO_LIGHT_MIN) / BOOTLOGO_LIGHT_STEP + 1)
 
 // ---------------------------------------------------------------------------
@@ -1003,7 +1013,7 @@ static void appearance_preview_refresh(void) {
 		lv_label_set_text(theme_palette_title, tr(title));
 	}
 	if (function_glyph_card) {
-		lv_obj_set_hidden(function_glyph_card, !show);
+		lv_obj_set_hidden(function_glyph_card, !show || !theme_uses_function_glyphs());
 	}
 
 	// The background picture and its dim are Liquid Glass alone: the other
@@ -1205,6 +1215,13 @@ void appearance_init(gui_config_t *cfg) {
 	// Icons/ on the card. Like Custom theme, it opens a page of card choices;
 	// keep the two card-backed selectors together in Appearance.
 	settingsrow_add(container, "appearance_icon_set", &iconset_value, switch_screen_cb, iconsetpage_screen);
+
+	// The original layout is a global override, independent of the palette.
+	original_layout_switch = NULL;
+	settingsrow_toggle(container, "appearance_original_layout", &original_layout_switch, original_layout_cb);
+	if (theme_original_layout()) {
+		lv_obj_add_state(original_layout_switch, LV_STATE_CHECKED);
+	}
 
 	// A custom palette may also wear the Tokyo-style layout; the switch sits
 	// with the note it applies to and only changes what Custom dresses with,

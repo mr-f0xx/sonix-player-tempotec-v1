@@ -347,12 +347,12 @@ static bool gridpage_tokyo_icon(const char *label, const lv_image_dsc_t **icon, 
 	return false;
 }
 
-// Dark and Light give Jellyfin the same stacked-card artwork its Streaming and
-// home-grid siblings wear, while Custom -- the other non-glyph theme -- and the
-// function-glyph themes keep the original flat icons (see gridpage_tokyo_icon).
+// Dark and Light (and the original-layout override) give Jellyfin the same
+// stacked-card artwork its Streaming and home-grid siblings wear. Custom in
+// its default layout keeps its flat icons (see gridpage_tokyo_icon).
 static void gridpage_classic_icon(const char *label, const lv_image_dsc_t **icon) {
 	theme_kind_t kind = theme_get_kind();
-	if (kind != THEME_KIND_DARK && kind != THEME_KIND_LIGHT) {
+	if (kind != THEME_KIND_DARK && kind != THEME_KIND_LIGHT && !theme_original_layout()) {
 		return;
 	}
 	if (!label || !icon) {

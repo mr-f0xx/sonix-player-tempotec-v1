@@ -219,10 +219,14 @@ bool theme_is_liquid_glass(void);
 // codec colours or balanced-output gold). The roles still come from the
 // active palette, so each keeps its own colours.
 bool theme_is_monochrome(void);
-// Tokyo Night, Amber on Black and OLED use the same function-matched icon and
-// compact V1 layouts. Their palettes and semantic hues remain distinct.
-// Appearance's "Tokyo layout for custom themes" switch opts a selected custom
-// palette into the same layouts; see theme_set_custom_tokyo_layout().
+// Use the original Dark/Light layout with any palette. This global override
+// also takes precedence over the custom-layout switch and SD icon sets.
+bool theme_original_layout(void);
+void theme_set_original_layout(bool on);
+
+// Tokyo Night, Amber on Black, OLED and Liquid Glass normally use the
+// function-matched icon and compact V1 layouts. The custom layout switch
+// opts Custom in; the original-layout override opts every theme out.
 bool theme_uses_function_glyphs(void);
 
 // The switch behind the custom branch of theme_uses_function_glyphs(): config
@@ -235,7 +239,8 @@ theme_kind_t theme_get_kind(void);
 // An SD icon set (iconset.c) takes over the two colour decisions Tokyo Night
 // made: whether the interface draws function glyphs at all, and what colour
 // each role is. Registered by iconset_init(); NULL until then, which leaves
-// every theme exactly as it was.
+// every theme exactly as it was. The original-layout override still wins
+// over the set's glyph-mode choice.
 typedef bool (*theme_glyph_mode_fn_t)(void);
 typedef bool (*theme_semantic_color_fn_t)(theme_semantic_t role, lv_color_t *out);
 void theme_set_icon_sources(theme_glyph_mode_fn_t glyphs, theme_semantic_color_fn_t semantic);

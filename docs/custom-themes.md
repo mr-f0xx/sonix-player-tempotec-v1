@@ -43,7 +43,11 @@ chrome and semantic highlights use built-in colours; this is a palette theme,
 not an icon/font replacement. The **Tokyo layout for custom themes** switch in
 Appearance opts Custom into the same function-matched icon and compact
 layouts that Tokyo Night, Amber on Black and OLED use — with or without an SD
-icon set selected. Dynamic tint, if enabled in Appearance,
-can alter the background and surface colours further. Accent presets override
+icon set selected. The **Original layout for all themes** switch in Appearance
+instead uses the Dark/Light menu and settings layouts with any selected palette.
+It takes precedence over the custom-layout switch and SD icon sets while enabled;
+turn it off to restore their previous layout choices. Theme colours remain active,
+though the original menu uses its built-in illustrated artwork. Dynamic tint, if
+enabled in Appearance, can alter the background and surface colours further. Accent presets override
 the file’s `accent` when a non-default preset is selected; select the first
 accent circle to use the file’s own colour.

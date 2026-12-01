@@ -1210,7 +1210,20 @@ void theme_set_custom_tokyo_layout(bool on) {
 	config_save();
 }
 
+bool theme_original_layout(void) {
+	return config_get_bool("ui", "original_layout", false);
+}
+
+void theme_set_original_layout(bool on) {
+	config_set_bool("ui", "original_layout", on);
+	config_save();
+}
+
 bool theme_uses_function_glyphs(void) {
+	// A global layout override wins over both theme defaults and SD icon sets.
+	if (theme_original_layout()) {
+		return false;
+	}
 	if (icon_glyph_mode && icon_glyph_mode()) {
 		return true;
 	}

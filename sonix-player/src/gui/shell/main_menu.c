@@ -221,7 +221,7 @@ static void main_menu_refresh_tiles(void) {
 			icon_size = LV_MAX(1, LV_MIN(lv_obj_get_width(tile), lv_obj_get_height(tile)) - bp_pick(12, 24));
 			// OLED's header-free grid has taller tiles. Leave more breathing
 			// room for its glyphs without changing the grid or touch targets.
-			if (theme_is_oled()) {
+			if (theme_is_oled() && tokyo) {
 				icon_size = LV_MAX(1, icon_size * 4 / 5);
 			}
 			icon_size = LV_MAX(1, (icon_size * main_menu_icon_scale() + 50) / 100);
