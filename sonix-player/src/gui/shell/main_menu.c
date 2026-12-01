@@ -137,11 +137,12 @@ static lv_color_t home_tinted_ink(void) {
 	return (theme_is_liquid_glass() && theme_dynamic_tint()) ? theme()->accent : theme()->text_secondary;
 }
 
-// The V1 home's title and tagline. OLED leaves both out: its grid starts right
-// under the status bar, and the six cards share the height the header took.
+// The V1 home's title and tagline. OLED and the optional hidden-heading
+// setting leave both out, giving their space back to the grid.
 #define HOME_HEADER_HEIGHT 62
 
-static bool home_header_shown(void) { return !theme_is_oled(); }
+bool main_menu_hide_heading(void) { return config_get_bool("ui", "main_menu_hide_heading", false); }
+static bool home_header_shown(void) { return !theme_is_oled() && !main_menu_hide_heading(); }
 
 bool main_menu_icons_only(void) { return config_get_bool("ui", "main_menu_icons_only", false); }
 int main_menu_icon_scale(void) {
@@ -485,6 +486,15 @@ static void main_menu_refresh_theme(void) {
 	}
 
 	main_menu_refresh_now_playing();
+}
+
+void main_menu_set_hide_heading(bool hidden) {
+	if (main_menu_hide_heading() == hidden) {
+		return;
+	}
+	config_set_bool("ui", "main_menu_hide_heading", hidden);
+	config_save();
+	main_menu_refresh_theme();
 }
 
 void main_menu_set_icons_only(bool enabled) {

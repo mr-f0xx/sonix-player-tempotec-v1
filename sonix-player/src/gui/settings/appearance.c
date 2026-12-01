@@ -59,6 +59,7 @@ static lv_obj_t *glass_dim_card, *glass_dim_value, *glass_dim_slider;
 static lv_obj_t *glass_dim_note;
 static lv_obj_t *glass_artwork_card, *glass_artwork_toggle, *glass_artwork_note;
 static lv_obj_t *main_menu_icons_toggle;
+static lv_obj_t *main_menu_heading_toggle;
 static lv_obj_t *main_menu_icons_card, *main_menu_icon_scale_value, *main_menu_icon_scale_slider;
 static lv_obj_t *main_menu_books_toggle;
 static lv_obj_t *main_menu_browse_toggle;
@@ -124,6 +125,11 @@ static void dynamic_tint_cb(lv_event_t *e) {
 static void hide_borders_cb(lv_event_t *e) {
 	(void)e;
 	theme_set_glass_borders_hidden(lv_obj_has_state(borders_toggle, LV_STATE_CHECKED));
+}
+
+static void main_menu_heading_cb(lv_event_t *e) {
+	(void)e;
+	main_menu_set_hide_heading(lv_obj_has_state(main_menu_heading_toggle, LV_STATE_CHECKED));
 }
 
 static void main_menu_icons_cb(lv_event_t *e) {
@@ -1374,6 +1380,9 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_add_style(glass_artwork_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(glass_artwork_note, &font_ui_22, 0);
 	lv_label_set_text(glass_artwork_note, tr("appearance_glass_artwork_note"));
+
+	settingsrow_toggle(container, "appearance_hide_home_heading", &main_menu_heading_toggle, main_menu_heading_cb);
+	if (main_menu_hide_heading()) lv_obj_add_state(main_menu_heading_toggle, LV_STATE_CHECKED);
 
 	main_menu_icons_card = settingsrow_toggle_slider(container, "appearance_main_menu_icons_only", MAIN_MENU_ICON_SCALE_STEPS,
 									 &main_menu_icons_toggle, &main_menu_icon_scale_value, &main_menu_icon_scale_slider,

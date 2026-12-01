@@ -398,6 +398,12 @@ static void check_custom_home_settings(lv_obj_t *grid) {
 	assert(theme_custom_tokyo_layout());
 	theme_set_original_layout(false);
 	assert(theme_uses_function_glyphs());
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	main_menu_set_hide_heading(true);
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 2)));
+	main_menu_set_hide_heading(false);
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
 	for (int icons_only = 0; icons_only <= 1; icons_only++) {
 		main_menu_set_icons_only(icons_only);
 		lv_obj_t *icon = child_of_type(lv_obj_get_child(grid, 5), &lv_image_class);
@@ -547,6 +553,12 @@ static void check_glass_badge(lv_obj_t *icon, int tile, int size) {
 }
 
 static void check_native_icon(lv_obj_t *icon, int tile, int size) {
+	// Some reflowed sizes have no pre-rasterized art; the menu deliberately
+	// falls back to its original scalable source in that case.
+	if (!main_menu_icon_native(tile, theme_uses_function_glyphs(), size)) {
+		assert(lv_image_get_src(icon));
+		return;
+	}
 	if (theme_is_liquid_glass() && theme_uses_function_glyphs()) {
 		check_glass_badge(icon, tile, size);
 		return;
@@ -741,6 +753,7 @@ int main(int argc, char **argv) {
 	snprintf(config, sizeof(config), "%s/device_config.ini", dir);
 	config_init(config);
 	assert(!main_menu_icons_only()); // no key: preserve the existing menu
+	assert(!main_menu_hide_heading());
 	if (saved_icons_only) {
 		config_set_bool("ui", "main_menu_icons_only", true);
 		assert(config_save());
@@ -1119,6 +1132,55 @@ int main(int argc, char **argv) {
 	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
 	assert(!theme_original_layout() && !config_get_bool("ui", "original_layout", true));
 	assert(theme_uses_function_glyphs()); // Liquid Glass's own layout returns.
+
+	/* Hide the home heading through the real Appearance toggle. The setting
+	 * persists across reloads and themes; OLED and classic layouts already
+	 * have no heading, while compact layouts give its space to the grid. */
+	lv_obj_t *heading_label = find_label(appearance_screen, tr("appearance_hide_home_heading"));
+	assert(heading_label);
+	lv_obj_t *heading_toggle = child_of_type(lv_obj_get_parent(heading_label), &lv_switch_class);
+	assert(!lv_obj_has_state(heading_toggle, LV_STATE_CHECKED));
+	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
+	lv_obj_update_layout(main_menu_screen);
+	int with_heading_y = lv_obj_get_y(grid);
+	int with_heading_height = lv_obj_get_height(grid);
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 2)));
+	lv_obj_set_state(heading_toggle, LV_STATE_CHECKED, true);
+	lv_obj_send_event(heading_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	assert(main_menu_hide_heading());
+	assert(config_init(config) && main_menu_hide_heading());
+	lv_obj_update_layout(main_menu_screen);
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 2)));
+	assert(lv_obj_get_y(grid) < with_heading_y);
+	assert(lv_obj_get_height(grid) > with_heading_height);
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 3))); // footer remains
+	set_icons_only(true);
+	check_grid(grid, true);
+	set_icons_only(false);
+	for (int kind = THEME_KIND_DARK; kind < THEME_KIND_CUSTOM; kind++) {
+		theme_set_kind((theme_kind_t)kind);
+		assert(main_menu_hide_heading());
+		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 2)));
+	}
+	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
+	lv_obj_set_state(heading_toggle, LV_STATE_CHECKED, false);
+	lv_obj_send_event(heading_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	lv_obj_update_layout(main_menu_screen);
+	assert(!main_menu_hide_heading());
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	assert(!lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 2)));
+	assert(lv_obj_get_y(grid) == with_heading_y);
+	assert(lv_obj_get_height(grid) == with_heading_height);
+	theme_set_kind(THEME_KIND_OLED);
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	theme_set_original_layout(true);
+	theme_repaint();
+	assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
+	theme_set_original_layout(false);
+	theme_repaint();
 
 	/* The Icon set row follows Custom theme; the preview cards still lead
 	   directly to Accent colour, then the tint card. */
