@@ -78,12 +78,25 @@ struct uac_format {
 // time, and the only thing between the cable and the DAC is one read and one
 // write.
 //
-// Lower is tighter and closer to an underrun, which on this path is a click
-// rather than a stall. The optional low-latency profile asks ALSA for the
-// smallest buffer we consider useful with the gadget's ten-millisecond input
-// blocks. [usb] dac_output_ms remains an explicit per-device override.
+// Lower is tighter, but not without a floor: audio.c divides whatever buffer is
+// asked for into four periods, and the AIC on this board cannot run periods
+// much below the size the stock player uses. The first low-latency profile
+// asked for 20 ms, which is four 5 ms periods -- about 240 frames at 48 kHz --
+// and on a real V1 the output stalled as soon as the host started streaming:
+// the worker then sat forever in snd_pcm_writei() holding the external-output
+// lock, which froze the interface and stopped draining the gadget, so the
+// computer's music stopped too (issue #545). It was not the click we expected.
+//
+// The floor is therefore the smallest buffer whose quarter is still a period
+// this hardware is known to run. Every other external source on the device
+// stays at or above ~350-frame periods (tapepads 32 ms, gearboy/flappy 46 ms);
+// 46 ms keeps four ~11.5 ms periods, which is >= ~368 frames even at the
+// gadget's lowest advertised rate of 32 kHz. That is still well under the
+// standard 80 ms, so the profile keeps most of its latency benefit while
+// staying on the safe side of the DMA. [usb] dac_output_ms remains an explicit
+// per-device override, clamped to the same floor.
 #define OUTPUT_MS_DEFAULT 80
-#define OUTPUT_MS_MIN 20
+#define OUTPUT_MS_MIN 46
 #define OUTPUT_MS_MAX 500
 #define OUTPUT_MS_LOW_LATENCY OUTPUT_MS_MIN
 

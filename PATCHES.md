@@ -5369,3 +5369,45 @@ can add more. Please compare the normal and low-latency profiles on the V1 at
 48 kHz and a higher sample rate, and report whether audio clicks or the player
 stutters. If low latency falls back, the DAC page says so and the log contains
 `usbdac: ... output buffer ...` plus the actual ALSA buffer/period line.
+
+## Low-latency USB DAC mode froze the player on a real V1 (issue #545)
+
+The hardware validation above came back, and it was not a click. With DAC mode
+and the Low latency switch both on before plugging into a computer, the player
+produced no sound, the interface froze, and the computer's music stopped; the
+log from the next boot showed the previous run had gone down right after
+`thread: usbdac runs at RT priority`. With Low latency off, DAC mode worked.
+
+The cause was the 20 ms buffer, not the scheduling. `audio.c` divides whatever
+buffer an external source asks for into four periods (`buffer_time / 4` in
+`open_pcm_device_now()`), so the 20 ms request became four 5 ms periods -- about
+240 frames at 48 kHz. That is far below any period this board is known to run:
+the standard DAC profile uses 80 ms / four 20 ms periods, and every other
+external source on the device stays at or above ~350-frame periods (tapepads
+32 ms, gearboy and flappy 46 ms). The AIC accepted the tiny period through
+`snd_pcm_hw_params_set_period_time_near()` but could not sustain it once the
+host streamed, so the output stalled. The USB-DAC worker then blocked forever in
+`snd_pcm_writei()` while holding `external_lock` -- which is why the interface
+froze (it waits on that lock) and the gadget stopped being drained (the host's
+music stopped), rather than the underrun click the original note predicted.
+
+The fix raises the profile's floor from 20 ms to 46 ms (`OUTPUT_MS_MIN`, which
+`OUTPUT_MS_LOW_LATENCY` mirrors). 46 ms keeps four ~11.5 ms periods -- at least
+~368 frames even at the gadget's lowest advertised rate of 32 kHz -- matching
+the gearboy/flappy buffer already proven on this hardware, while still cutting
+the standard 80 ms delay nearly in half. The manual `[usb] dac_output_ms`
+override is clamped to the same floor, so a saved 20 ms value can no longer
+reproduce the freeze. The real-time scheduling is unchanged: it matches local
+playback and was not the cause.
+
+`make -C sonix-player/tests usbdac-latency` now also asserts the floor: the
+low-latency buffer and the override floor must each keep a four-period split at
+or above ~350 frames at 32 kHz, and the profile must stay below the standard
+buffer. The old 20 ms value fails that guard (160 frames); 46 ms passes it
+(368 frames).
+
+**Still to measure on hardware.** 46 ms is chosen from the periods the device is
+already known to run, not from a fresh host-to-ear measurement. Please confirm
+on a V1 that Low latency now plays without freezing at 48 kHz and a higher rate,
+and report the audible delay versus the standard profile so the floor can be
+tightened further if the hardware allows it.
