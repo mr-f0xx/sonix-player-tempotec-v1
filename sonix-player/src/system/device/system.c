@@ -67,6 +67,7 @@
 #include "src/system/library/playlists.h"
 #include "src/system/device/usb.h"
 #include "src/system/device/power.h"
+#include "src/system/device/volumestep.h"
 #include "src/system/device/screenshot.h"
 #include "src/system/device/sysserver.h"
 #include "src/system/core/utils.h"
@@ -1423,11 +1424,11 @@ static void log_key_event(const char *node, const struct input_event *ev) {
 // ---------------------------------------------------------------------------
 
 // How long a volume key waits before it starts repeating, and how fast it goes
-// once it does. One step is small enough that a quick tap is a fine adjustment
-// and a hold sweeps the whole range in a few seconds.
+// once it does. The physical-button step is chosen in Settings > More;
+// remote headset requests retain their original one-percent step.
 #define VOLUME_REPEAT_DELAY_MS 400
 #define VOLUME_REPEAT_PERIOD_MS 70
-#define VOLUME_STEP_PERCENT 1
+#define REMOTE_VOLUME_STEP_PERCENT 1
 
 // Hold the power key this long and it stops being a screen toggle: what the
 // hold does then is the power menu, or the power-off itself -- see
@@ -1444,7 +1445,7 @@ static uint32_t now_ms(void) {
 // reaches the stream itself, so synchronised, bluealsa passes it on to the
 // headphones, and separate, bluealsa attenuates on this side.
 static void apply_volume_step(int code) {
-	device_state_change_volume_percent(code == KEY_VOLUMEUP ? VOLUME_STEP_PERCENT : -VOLUME_STEP_PERCENT);
+	device_state_change_volume_percent(volumestep_delta(code == KEY_VOLUMEUP));
 	gui_notify_volume(device_state_get_volume_percent());
 
 	// And the same press, to whatever wants to see it. The pet is the only
@@ -2667,7 +2668,7 @@ static void handle_bt_remote_key(const char *node, int code, bool usb) {
 	// here the headphones themselves are asking, so it is carried out.
 	case KEY_VOLUMEUP:
 	case KEY_VOLUMEDOWN:
-		device_state_change_volume_percent(code == KEY_VOLUMEUP ? VOLUME_STEP_PERCENT : -VOLUME_STEP_PERCENT);
+		device_state_change_volume_percent(code == KEY_VOLUMEUP ? REMOTE_VOLUME_STEP_PERCENT : -REMOTE_VOLUME_STEP_PERCENT);
 		gui_notify_volume(device_state_get_volume_percent());
 		break;
 

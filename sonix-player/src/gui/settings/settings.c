@@ -19,6 +19,7 @@
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/settings/remap.h"
+#include "src/gui/settings/volumesteprow.h"
 #include "src/gui/settings/screensaver.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -701,6 +702,7 @@ static void build_other_page(gui_config_t *cfg) {
 	}
 
 	settingsrow_add(container, "remap_buttons", NULL, switch_screen_cb, remap_screen);
+	volumesteprow_build(container);
 	settingsrow_add(container, "control_centre", NULL, switch_screen_cb, ccsettings_screen);
 
 	// Which alphabets the keyboard can be laid out in, above the shape of the

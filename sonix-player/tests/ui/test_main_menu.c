@@ -21,6 +21,8 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/system/streaming/podcast.h"
 #include "src/gui/settings/appearance.h"
+#include "src/gui/settings/volumesteprow.h"
+#include "src/system/device/volumestep.h"
 #include "src/gui/settings/bootpicpage.h"
 #include "src/gui/settings/glassbgpage.h"
 #include "src/gui/shell/glassbg.h"
@@ -752,6 +754,8 @@ int main(int argc, char **argv) {
 	char config[256];
 	snprintf(config, sizeof(config), "%s/device_config.ini", dir);
 	config_init(config);
+	volumestep_init();
+	assert(volumestep_get() == 1);
 	assert(!main_menu_icons_only()); // no key: preserve the existing menu
 	assert(!main_menu_hide_heading());
 	if (saved_icons_only) {
@@ -779,6 +783,22 @@ int main(int argc, char **argv) {
 	browser_screen = lv_obj_create(NULL);
 	morepage_screen = lv_obj_create(NULL);
 	settings_screen = lv_obj_create(NULL);
+	volumesteprow_build(settings_screen);
+	lv_obj_t *step_label = find_label(settings_screen, tr("settings_volume_button_step"));
+	assert(step_label);
+	lv_obj_t *step_row = lv_obj_get_sibling(step_label, 1);
+	assert(step_row && lv_obj_get_child_count(step_row) == 3);
+	for (int i = 0; i < 3; i++) {
+		int steps[] = {1, 5, 10};
+		lv_obj_send_event(lv_obj_get_child(step_row, i), LV_EVENT_CLICKED, NULL);
+		assert(volumestep_get() == steps[i]);
+		assert(volumestep_delta(true) == steps[i] && volumestep_delta(false) == -steps[i]);
+		assert(config_get_int("other", "volume_button_step", 0) == steps[i]);
+	}
+	assert(config_init(config));
+	volumestep_init();
+	assert(volumestep_get() == 10);
+	lv_obj_send_event(lv_obj_get_child(step_row, 0), LV_EVENT_CLICKED, NULL);
 	player_screen = lv_obj_create(NULL);
 	main_menu_screen = lv_obj_create(NULL);
 	main_menu_init(&cfg);

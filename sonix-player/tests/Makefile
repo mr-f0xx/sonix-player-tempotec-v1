@@ -1006,7 +1006,8 @@ UI_SRC = $(ROOT)/tests/ui/test_main_menu.c $(ROOT)/src/gui/shell/main_menu.c \
          $(ROOT)/src/gui/shell/gridpage.c $(ROOT)/src/gui/shell/glassicons.c $(ROOT)/src/gui/pet/peticon.c \
          $(ROOT)/src/gui/streaming/soundcloud_icon.c \
          $(ROOT)/src/gui/streaming/jellyfin_icon.c \
-         $(ROOT)/src/gui/settings/appearance.c \
+         $(ROOT)/src/gui/settings/appearance.c $(ROOT)/src/gui/settings/volumesteprow.c \
+         $(ROOT)/src/system/device/volumestep.c \
          $(ROOT)/src/gui/shell/iconset.c \
          $(ROOT)/src/system/image/stb_image_impl.c \
          $(ROOT)/src/gui/settings/bootpicpage.c \
@@ -1820,6 +1821,14 @@ $(BUILD)/test_hiresbadge: test_hiresbadge.c $(ROOT)/src/gui/nowplaying/hiresbadg
 # test against the declarations-only ALSA header. The one routine of it that is
 # run against a mixer, the write of the two channel controls, gets the test's
 # own recording one; the linker drops the rest.
+.PHONY: volumestep
+volumestep: $(BUILD)/test_volumestep
+	$(BUILD)/test_volumestep
+
+$(BUILD)/test_volumestep: test_volumestep.c $(ROOT)/src/system/device/volumestep.c $(ROOT)/src/system/core/config.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
 .PHONY: volumereadout
 volumereadout: $(BUILD)/test_volumereadout
 	$(BUILD)/test_volumereadout
