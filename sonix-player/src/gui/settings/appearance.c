@@ -34,6 +34,7 @@ lv_obj_t *appearance_screen;
 
 static lv_obj_t *theme_buttons[THEME_KIND_CUSTOM + 1];
 static lv_obj_t *custom_tokyo_switch;
+static lv_obj_t *original_layout_switch;
 // The two rows that name card content: which Themes file Custom wears, and
 // which Icons folder the interface draws with. Both open a page of their own
 // rather than listing the content here, so both only carry the current name.
@@ -58,6 +59,7 @@ static lv_obj_t *glass_dim_card, *glass_dim_value, *glass_dim_slider;
 static lv_obj_t *glass_dim_note;
 static lv_obj_t *glass_artwork_card, *glass_artwork_toggle, *glass_artwork_note;
 static lv_obj_t *main_menu_icons_toggle;
+static lv_obj_t *main_menu_heading_toggle;
 static lv_obj_t *main_menu_icons_card, *main_menu_icon_scale_value, *main_menu_icon_scale_slider;
 static lv_obj_t *main_menu_books_toggle;
 static lv_obj_t *main_menu_browse_toggle;
@@ -123,6 +125,11 @@ static void dynamic_tint_cb(lv_event_t *e) {
 static void hide_borders_cb(lv_event_t *e) {
 	(void)e;
 	theme_set_glass_borders_hidden(lv_obj_has_state(borders_toggle, LV_STATE_CHECKED));
+}
+
+static void main_menu_heading_cb(lv_event_t *e) {
+	(void)e;
+	main_menu_set_hide_heading(lv_obj_has_state(main_menu_heading_toggle, LV_STATE_CHECKED));
 }
 
 static void main_menu_icons_cb(lv_event_t *e) {
@@ -741,6 +748,15 @@ static void custom_tokyo_cb(lv_event_t *e) {
 	appearance_preview_refresh();
 }
 
+// Reflow all registered pages immediately, without changing the palette.
+static void original_layout_cb(lv_event_t *e) {
+	(void)e;
+	theme_set_original_layout(lv_obj_has_state(original_layout_switch, LV_STATE_CHECKED));
+	theme_repaint();
+	refresh_buttons();
+	appearance_preview_refresh();
+}
+
 #define BOOT_LIGHT_COUNT ((BOOTLOGO_LIGHT_MAX - BOOTLOGO_LIGHT_MIN) / BOOTLOGO_LIGHT_STEP + 1)
 
 // ---------------------------------------------------------------------------
@@ -1003,7 +1019,7 @@ static void appearance_preview_refresh(void) {
 		lv_label_set_text(theme_palette_title, tr(title));
 	}
 	if (function_glyph_card) {
-		lv_obj_set_hidden(function_glyph_card, !show);
+		lv_obj_set_hidden(function_glyph_card, !show || !theme_uses_function_glyphs());
 	}
 
 	// The background picture and its dim are Liquid Glass alone: the other
@@ -1206,6 +1222,13 @@ void appearance_init(gui_config_t *cfg) {
 	// keep the two card-backed selectors together in Appearance.
 	settingsrow_add(container, "appearance_icon_set", &iconset_value, switch_screen_cb, iconsetpage_screen);
 
+	// The original layout is a global override, independent of the palette.
+	original_layout_switch = NULL;
+	settingsrow_toggle(container, "appearance_original_layout", &original_layout_switch, original_layout_cb);
+	if (theme_original_layout()) {
+		lv_obj_add_state(original_layout_switch, LV_STATE_CHECKED);
+	}
+
 	// A custom palette may also wear the Tokyo-style layout; the switch sits
 	// with the note it applies to and only changes what Custom dresses with,
 	// never which palette is selected.
@@ -1357,6 +1380,9 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_add_style(glass_artwork_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(glass_artwork_note, &font_ui_22, 0);
 	lv_label_set_text(glass_artwork_note, tr("appearance_glass_artwork_note"));
+
+	settingsrow_toggle(container, "appearance_hide_home_heading", &main_menu_heading_toggle, main_menu_heading_cb);
+	if (main_menu_hide_heading()) lv_obj_add_state(main_menu_heading_toggle, LV_STATE_CHECKED);
 
 	main_menu_icons_card = settingsrow_toggle_slider(container, "appearance_main_menu_icons_only", MAIN_MENU_ICON_SCALE_STEPS,
 									 &main_menu_icons_toggle, &main_menu_icon_scale_value, &main_menu_icon_scale_slider,

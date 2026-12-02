@@ -87,6 +87,7 @@
 #include "src/system/device/sysinfo.h"
 #include "src/system/net/tls.h"
 #include "src/system/device/system.h"
+#include "src/system/device/volumestep.h"
 #include "src/system/device/usb.h"
 #include "src/system/core/utils.h"
 #include "src/system/net/wifi.h"
@@ -2161,6 +2162,7 @@ int main(int argc, char **argv) {
 	bool first_start = stat(config_file, &config_st) != 0;
 #endif
 	config_init(config_file);
+	volumestep_init();
 #ifndef HOST_BUILD
 	// Before the card is mounted and before either radio starts.
 	factoryreset_clear_stock_data(first_start);

@@ -152,6 +152,13 @@ int snd_ctl_elem_write(snd_ctl_t *ctl, void *value) {
 
 #include "src/gui/shell/volumereadout.h"
 
+// Volume changes still travel through the real limiter and DAC mapping;
+// the other output transports have no hardware in this test.
+void usbaudio_apply_volume(int percent) { (void)percent; }
+void swvolume_set_index(int percent) { (void)percent; }
+void bluetooth_notify_volume(int percent) { (void)percent; }
+bool addons_enabled(const char *name) { (void)name; return false; }
+
 static int failures;
 
 #define CHECK(cond)                                                         \
@@ -784,6 +791,33 @@ int main(void) {
 	test_reading_is_what_the_dac_was_given();
 	test_other_outputs_keep_the_number();
 	test_samples_cover_every_reading();
+
+	// Larger button deltas reach the endpoints even from off-grid values.
+	limit_loaded = true;
+	limit_on = false;
+	lineout_on = false;
+	profile_out = VOLUME_OUTPUT_PHONES;
+	set_volume_percent(4);
+	change_volume_percent(-5);
+	CHECK(get_volume_percent() == 0);
+	set_volume_percent(96);
+	change_volume_percent(5);
+	CHECK(get_volume_percent() == 100);
+	set_volume_percent(4);
+	change_volume_percent(-10);
+	CHECK(get_volume_percent() == 0);
+	set_volume_percent(96);
+	change_volume_percent(10);
+	CHECK(get_volume_percent() == 100);
+	// Existing safety limits and fixed-level line out still take precedence.
+	limit_on = true;
+	limit_level[VOLUME_OUTPUT_PHONES] = 80;
+	set_volume_percent(79);
+	change_volume_percent(10);
+	CHECK(get_volume_percent() == 80);
+	lineout_on = true;
+	change_volume_percent(-10);
+	CHECK(get_volume_percent() == 80);
 
 	CHECK(config_strays == 0);
 

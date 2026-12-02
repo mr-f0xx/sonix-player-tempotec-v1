@@ -1297,7 +1297,7 @@ static lv_obj_t *make_list_row(const char *title_txt, const char *sub_txt, const
 							   theme_semantic_t tone, bool with_chevron, lv_event_cb_t click_cb,
 							   lv_event_cb_t long_cb, void *user_data) {
 	bool compact = bp_is_tempotec_v1();
-	bool flat = compact && theme_uses_function_glyphs();
+	bool flat = compact && theme_uses_compact_layout();
 
 	lv_obj_t *row = lv_btn_create(list_container);
 	lv_obj_set_width(row, lv_pct(100));
