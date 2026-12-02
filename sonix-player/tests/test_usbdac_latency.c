@@ -1,6 +1,8 @@
 // USB DAC's opt-in low-latency profile: defaults, persistence and the
 // existing explicit output-buffer override. The profile is kept off unless a
-// user enables it; its buffer request is 20 ms instead of the normal 80 ms.
+// user enables it; its buffer request is 46 ms instead of the normal 80 ms.
+// (It was 20 ms until issue #545: that forced ~5 ms periods the AIC cannot
+// run, stalling the output and freezing the player on a real V1.)
 #define _GNU_SOURCE 1
 #include "../src/system/audio/usbdac.c"
 
@@ -75,6 +77,20 @@ static bool file_contains(const char *path, const char *needle) {
 }
 
 int main(void) {
+	// Regression guard for issue #545. audio.c splits the requested buffer into
+	// four periods, and the AIC cannot run the ~5 ms periods a 20 ms request
+	// produced: the output stalled and the player froze on a real V1. The
+	// smallest period proven on the device is ~350 frames (tapepads, 8 ms at
+	// 44.1 kHz). Even at the gadget's lowest advertised rate (32 kHz) the
+	// low-latency buffer -- and the manual-override floor, which is the same
+	// value -- must keep every period at or above that, while still beating the
+	// standard buffer. Lowering either back toward 20 ms fails here.
+	int ll_period_frames_32k = (OUTPUT_MS_LOW_LATENCY * 32000) / (4 * 1000);
+	int min_period_frames_32k = (OUTPUT_MS_MIN * 32000) / (4 * 1000);
+	assert(ll_period_frames_32k >= 350);
+	assert(min_period_frames_32k >= 350);
+	assert(OUTPUT_MS_LOW_LATENCY < OUTPUT_MS_DEFAULT);
+
 	test_open_and_fallback();
 
 	char dir[] = "/tmp/sonix-usbdac-latency-XXXXXX";

@@ -76,9 +76,15 @@ void usbdac_get_state(usbdac_state_t *out);
 // something new -- the rate changing under it included.
 unsigned usbdac_serial(void);
 
-// Optional USB-DAC buffering profile. Off by default; on requests a 20 ms
+// Optional USB-DAC buffering profile. Off by default; on requests a 46 ms
 // output buffer and real-time scheduling for the USB audio worker. The setting
 // is persisted, and a live change is applied on the next input buffer.
+//
+// The buffer is deliberately not smaller: audio.c splits it into four periods,
+// and the AIC cannot run the ~5 ms periods a 20 ms request produced -- that
+// stalled the output and froze the player on a real V1 (issue #545). 46 ms is
+// the smallest depth whose periods stay in the range the hardware is proven to
+// run, while still cutting the standard 80 ms delay nearly in half.
 bool usbdac_low_latency_enabled(void);
 void usbdac_set_low_latency(bool enabled);
 
