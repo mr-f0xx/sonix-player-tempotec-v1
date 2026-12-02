@@ -397,6 +397,111 @@ static void test_the_playlist_leaves_the_favourites(void) {
 	assert(seen_count == 0);
 }
 
+static void test_limit_caps_and_offset_guards(void) {
+	reset_http();
+	push_reply(200, "{\"limit\":50,\"offset\":0,\"totalNumberOfItems\":1,\"items\":["
+					"{\"uuid\":\"" FRIEND_ID "\",\"title\":\"Mix\",\"numberOfTracks\":4,"
+					"\"creator\":{\"id\":" USER_ID "},\"type\":\"USER\"}"
+					"]}");
+	push_reply(200, FAVOURITES_PAGE);
+
+	tidal_playlist_t got[60];
+	assert(tidal_user_playlists(0, got, 60) == 1);
+	assert(has_param(seen[0].url, "limit=50"));
+	assert(tidal_favorite_playlists(0, got, 60) == 3);
+	assert(has_param(seen[1].url, "limit=50"));
+
+	/* Negative offsets never hit the wire. */
+	assert(tidal_user_playlists(-1, got, 10) == 0);
+	assert(tidal_favorite_playlists(-1, got, 10) == 0);
+	assert(seen_count == 2);
+}
+
+static void test_playlist_search(void) {
+	reset_http();
+	push_reply(200, "{\"limit\":50,\"offset\":0,\"totalNumberOfItems\":3,\"items\":["
+					"{\"uuid\":\"" EDITORIAL_ID "\",\"title\":\"Chill Hits\",\"numberOfTracks\":50,"
+					"\"creator\":{\"id\":0},\"type\":\"EDITORIAL\","
+					"\"image\":\"7eb5d4f1-6b0a-4d6c-9c53-5a1b7d5f2d0c\","
+					"\"squareImage\":\"0d7a2bd5-6a8e-45c0-9d0e-1f0d6f4d2a11\"},"
+					"{\"uuid\":\"" ARTIST_ID "\",\"title\":\"Year End Picks\",\"numberOfTracks\":40,"
+					"\"creator\":{\"id\":7804,\"name\":\"JAY Z\"},\"type\":\"ARTIST\","
+					"\"image\":\"11111111-2222-3333-4444-555555555555\",\"squareImage\":null},"
+					"{\"uuid\":\"" FRIEND_ID "\",\"title\":\"lofi beats\",\"numberOfTracks\":12,"
+					"\"creator\":{\"id\":169584258},\"type\":\"USER\",\"image\":null,\"squareImage\":null}"
+					"]}");
+
+	tidal_playlist_t got[60];
+	assert(tidal_search_playlists("", 0, got, 10) == 0);
+	assert(tidal_search_playlists(NULL, 0, got, 10) == 0);
+	assert(tidal_search_playlists("chill hits", -1, got, 10) == 0);
+	assert(seen_count == 0);
+
+	assert(tidal_search_playlists("chill hits", 0, got, 60) == 3);
+	assert(seen_count == 1);
+	assert(strcmp(seen[0].method, "GET") == 0);
+	assert(strncmp(seen[0].url, API "/search/playlists?", strlen(API "/search/playlists?")) == 0);
+	assert(has_param(seen[0].url, "query=chill%20hits"));
+	assert(has_param(seen[0].url, "offset=0"));
+	assert(has_param(seen[0].url, "limit=50"));
+	assert(has_param(seen[0].url, "countryCode=FR"));
+	assert(strstr(seen[0].headers, "Authorization: Bearer ACCESS-TOKEN\r\n") != NULL);
+
+	assert(strcmp(got[0].id, EDITORIAL_ID) == 0);
+	assert(strcmp(got[0].name, "Chill Hits") == 0);
+	assert(strcmp(got[0].owner, "TIDAL") == 0);
+	assert(got[0].track_count == 50);
+	assert(strcmp(got[0].image, "https://resources.tidal.com/images/0d7a2bd5/6a8e/45c0/9d0e/1f0d6f4d2a11/320x320.jpg") ==
+		   0);
+	assert(strcmp(got[1].owner, "JAY Z") == 0);
+	assert(strcmp(got[1].image, "https://resources.tidal.com/images/11111111/2222/3333/4444/555555555555/320x320.jpg") ==
+		   0);
+	assert(strcmp(got[2].name, "lofi beats") == 0);
+	assert(got[2].owner[0] == '\0');
+	assert(got[2].image[0] == '\0');
+}
+
+static void test_playlist_create_and_add_track(void) {
+	reset_http();
+	assert(!tidal_playlist_add_track(EDITORIAL_ID, 0));
+	assert(strcmp(tidal_last_error(), "tidal_track_without_id") == 0);
+	assert(!tidal_playlist_add_track("", 12345));
+	assert(strcmp(tidal_last_error(), "tidal_playlist_without_id") == 0);
+	assert(seen_count == 0);
+
+	/* 401 triggers refresh_token() and retries with the refreshed Bearer token. */
+	push_reply(401, "{\"status\":401,\"userMessage\":\"Expired\"}");
+	push_reply(200, "{\"access_token\":\"NEW-TOKEN\",\"refresh_token\":\"REFRESH-TOKEN-2\","
+					"\"expires_in\":604800}");
+	push_reply(200, "{\"lastUpdated\":1700000000,\"addedItemIds\":[12345]}");
+	assert(tidal_playlist_add_track(EDITORIAL_ID, 12345));
+	assert(seen_count == 3);
+	assert(strcmp(seen[0].method, "POST") == 0);
+	assert(strcmp(seen[0].url, API "/playlists/" EDITORIAL_ID "/items?countryCode=FR") == 0);
+	assert(strstr(seen[0].headers, "Authorization: Bearer ACCESS-TOKEN\r\n") != NULL);
+	assert(strstr(seen[0].headers, "If-None-Match: *\r\n") != NULL);
+	assert(strstr(seen[0].headers, "x-tidal-client-version:") != NULL);
+	assert(strcmp(seen[0].body, "trackIds=12345&onArtifactNotFound=SKIP&onDupes=ADD") == 0);
+	assert(strcmp(seen[1].method, "POST") == 0);
+	assert(strstr(seen[1].url, "/oauth2/token") != NULL);
+	assert(strcmp(seen[2].method, "POST") == 0);
+	assert(strstr(seen[2].headers, "Authorization: Bearer NEW-TOKEN\r\n") != NULL);
+
+	/* Create also carries client headers and writes the returned UUID. */
+	reset_http();
+	push_reply(401, "{\"status\":401,\"userMessage\":\"Expired\"}");
+	push_reply(200, "{\"access_token\":\"THIRD-TOKEN\",\"expires_in\":604800}");
+	push_reply(201, "{\"uuid\":\"" FRIEND_ID "\",\"title\":\"My Mix\"}");
+	char created_id[TIDAL_ID_MAX] = "";
+	assert(tidal_playlist_create("My Mix", created_id, sizeof(created_id)));
+	assert(strcmp(created_id, FRIEND_ID) == 0);
+	assert(seen_count == 3);
+	assert(strcmp(seen[0].url, API "/users/" USER_ID "/playlists?countryCode=FR") == 0);
+	assert(strstr(seen[0].headers, "x-tidal-client-version:") != NULL);
+	assert(strcmp(seen[0].body, "title=My%20Mix&description=") == 0);
+	assert(strstr(seen[2].headers, "Authorization: Bearer THIRD-TOKEN\r\n") != NULL);
+}
+
 int main(void) {
 	char dir[] = "/tmp/sonix-tidal-favplaylists-XXXXXX";
 	assert(mkdtemp(dir));
@@ -409,6 +514,9 @@ int main(void) {
 	test_the_accounts_own_list_is_left_alone();
 	test_a_refusal_is_reported_and_writes_nothing();
 	test_the_playlist_leaves_the_favourites();
+	test_limit_caps_and_offset_guards();
+	test_playlist_search();
+	test_playlist_create_and_add_track();
 
 	/* The session the sign-in wrote, and the directory it was written to. */
 	char session[300];

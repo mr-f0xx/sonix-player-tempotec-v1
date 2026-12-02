@@ -154,6 +154,18 @@ void toast_error(const char *text) {
 	error_toasts++;
 	snprintf(last_error_toast, sizeof(last_error_toast), "%s", text ? text : "");
 }
+static int success_toasts;
+static char last_success_toast[256];
+void toast_success(const char *text) {
+	success_toasts++;
+	snprintf(last_success_toast, sizeof(last_success_toast), "%s", text ? text : "");
+}
+static int plain_toasts;
+static char last_plain_toast[256];
+void toast_plain(const char *text) {
+	plain_toasts++;
+	snprintf(last_plain_toast, sizeof(last_plain_toast), "%s", text ? text : "");
+}
 
 /* The question a destructive row asks. The real card is not built: what is
  * checked is what it would say, and that nothing is done until it is
@@ -304,6 +316,44 @@ void tidalcache_path(long track_id, const char *mime, char *out, size_t size) {
 	}
 }
 
+/* Simulated foreground downloads & keep-on-card state for collection downloads
+ * and mid-download cancellation tests. */
+#define KEPT_MAX 128
+static pthread_mutex_t dl_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t dl_started_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t dl_resume_cond = PTHREAD_COND_INITIALIZER;
+static long pause_on_download_track_id;
+static bool dl_paused;
+static bool dl_resume;
+static long kept_track_ids[KEPT_MAX];
+static int kept_count;
+static char last_kept_album[128];
+
+static void dl_reset(void) {
+	pthread_mutex_lock(&dl_lock);
+	pause_on_download_track_id = 0;
+	dl_paused = false;
+	dl_resume = false;
+	kept_count = 0;
+	last_kept_album[0] = '\0';
+	pthread_mutex_unlock(&dl_lock);
+}
+
+static void dl_wait_paused(void) {
+	pthread_mutex_lock(&dl_lock);
+	while (!dl_paused) {
+		pthread_cond_wait(&dl_started_cond, &dl_lock);
+	}
+	pthread_mutex_unlock(&dl_lock);
+}
+
+static void dl_unblock(void) {
+	pthread_mutex_lock(&dl_lock);
+	dl_resume = true;
+	pthread_cond_broadcast(&dl_resume_cond);
+	pthread_mutex_unlock(&dl_lock);
+}
+
 /* The rest is asked and has nothing to say: no gesture under way, nothing
  * playing or queued, no picture to draw, no download running. The arguments
  * go unread on purpose. */
@@ -312,7 +362,6 @@ void tidalcache_path(long track_id, const char *mime, char *out, size_t size) {
 void fonts_register_change(void (*cb)(void)) {}
 void bootlogo_set(int choice, bool dark) {}
 bool bootpic_present(void) { return false; }
-void toast_success(const char *text) {}
 void power_hold_screen_on(bool hold) {}
 void switcher_attach_back_gesture(lv_obj_t *screen) {}
 void switcher_mark_fresh_start(lv_obj_t *screen) {}
@@ -342,7 +391,18 @@ bool playlist_path_at(int index, char *out, size_t out_size) { return false; }
 bool growfile_is_growing(const char *path) { return false; }
 bool growfile_prefix_is_growing(const char *prefix) { return false; }
 bool streamkeep_busy(void) { return false; }
-bool streamkeep_keep(const char *path, bool notify_result) { return false; }
+bool streamkeep_keep(const char *path, bool notify_result) {
+	long id = 0;
+	if (path && sscanf(path, "%*[^0-9]%ld", &id) == 1) {
+		pthread_mutex_lock(&dl_lock);
+		if (kept_count < KEPT_MAX) {
+			kept_track_ids[kept_count++] = id;
+		}
+		pthread_mutex_unlock(&dl_lock);
+		return true;
+	}
+	return false;
+}
 bool streamkeep_last_error(char *out, size_t out_size) { return false; }
 void streamturn_abandon_all(void) {}
 void cover_free(cover_image_t *img) {}
@@ -364,14 +424,44 @@ long tidalcache_track_id(const char *path) { return 0; }
 bool tidalcache_cancel_background_download(long track_id) { return false; }
 bool tidalcache_download_error(long track_id, char *out, size_t out_size) { return false; }
 bool tidalcache_downloading_path(long track_id, char *out, size_t out_size) { return false; }
-bool tidalcache_find(long track_id, char *out, size_t size) { return false; }
+static long cached_track_id;
+bool tidalcache_find(long track_id, char *out, size_t size) {
+	pthread_mutex_lock(&dl_lock);
+	bool hit = cached_track_id == track_id && track_id > 0;
+	pthread_mutex_unlock(&dl_lock);
+	if (hit && out && size) {
+		snprintf(out, size, "/tmp/stub-tidal-%ld.flac", track_id);
+		return true;
+	}
+	return false;
+}
 bool tidalcache_start(long track_id, const tidal_stream_t *stream, int duration_secs, bool foreground, char *out,
 					  size_t size) {
-	return false;
+	pthread_mutex_lock(&dl_lock);
+	if (pause_on_download_track_id == track_id) {
+		dl_paused = true;
+		pthread_cond_broadcast(&dl_started_cond);
+		while (!dl_resume) {
+			pthread_cond_wait(&dl_resume_cond, &dl_lock);
+		}
+		dl_paused = false;
+	}
+	cached_track_id = track_id;
+	pthread_mutex_unlock(&dl_lock);
+	if (out && size) {
+		snprintf(out, size, "/tmp/stub-tidal-%ld.flac", track_id);
+	}
+	return true;
 }
 void tidalcache_write_sidecars_at(const char *path, const char *title, const char *artist, const char *album,
 								  const char *album_id, int track_number, int duration_secs,
-								  const char *cover_url) {}
+								  const char *cover_url) {
+	pthread_mutex_lock(&dl_lock);
+	if (album) {
+		snprintf(last_kept_album, sizeof(last_kept_album), "%s", album);
+	}
+	pthread_mutex_unlock(&dl_lock);
+}
 #pragma GCC diagnostic pop
 
 /* ---- the account, substituted and recording ------------------------------ */
@@ -503,13 +593,35 @@ int tidal_user_playlists(int offset, tidal_playlist_t *out, int max) {
 	return n;
 }
 
-/* Two tracks, whichever playlist is asked about: what matters is which one
- * was. */
+static int stub_playlist_tracks_total;
+static tidal_playlist_t search_playlists[4];
+static int search_playlist_count;
+static tidal_album_t stub_albums[4];
+static int stub_album_count;
+static int stub_album_tracks_total;
+
+/* Two tracks by default, or `stub_playlist_tracks_total` paged tracks when
+ * exercising multi-page collection downloads. */
 int tidal_playlist_tracks(const char *playlist_id, int offset, tidal_track_t *out, int max) {
 	pthread_mutex_lock(&account_lock);
 	track_requests++;
 	snprintf(tracks_of, sizeof(tracks_of), "%s", playlist_id ? playlist_id : "");
+	int total = stub_playlist_tracks_total;
 	pthread_mutex_unlock(&account_lock);
+	if (total > 0) {
+		int n = 0;
+		for (int i = offset; i >= 0 && i < total && n < max; i++, n++) {
+			memset(&out[n], 0, sizeof(out[n]));
+			out[n].id = 6000 + i;
+			snprintf(out[n].title, sizeof(out[n].title), "Playlist Track %d", i + 1);
+			snprintf(out[n].artist, sizeof(out[n].artist), "Playlist Artist");
+			snprintf(out[n].album, sizeof(out[n].album), "Playlist Album");
+			out[n].track_number = i + 1;
+			out[n].duration = 180;
+			out[n].streamable = true;
+		}
+		return n;
+	}
 	if (offset > 0 || max < 2) {
 		return 0;
 	}
@@ -585,15 +697,56 @@ bool tidal_favorite_remove_artist(long artist_id) { return other_write(); }
  * signing in. */
 int tidal_favorite_track_ids(long *out, int max) { return 0; }
 int tidal_favorite_tracks(int offset, tidal_track_t *out, int max) { return 0; }
-int tidal_favorite_albums(int offset, tidal_album_t *out, int max) { return 0; }
+int tidal_favorite_albums(int offset, tidal_album_t *out, int max) {
+	pthread_mutex_lock(&account_lock);
+	int n = 0;
+	for (int i = offset; i >= 0 && i < stub_album_count && n < max; i++, n++) {
+		out[n] = stub_albums[i];
+	}
+	pthread_mutex_unlock(&account_lock);
+	return n;
+}
 int tidal_favorite_artists(int offset, tidal_artist_t *out, int max) { return 0; }
 int tidal_search_tracks(const char *query, int offset, tidal_track_t *out, int max) { return 0; }
 int tidal_search_albums(const char *query, int offset, tidal_album_t *out, int max) { return 0; }
 int tidal_search_artists(const char *query, int offset, tidal_artist_t *out, int max) { return 0; }
-int tidal_album_tracks(const char *album_id, int offset, tidal_track_t *out, int max) { return 0; }
+int tidal_search_playlists(const char *query, int offset, tidal_playlist_t *out, int max) {
+	pthread_mutex_lock(&account_lock);
+	int n = (!query || !query[0]) ? 0 : page_of(search_playlists, search_playlist_count, offset, out, max);
+	pthread_mutex_unlock(&account_lock);
+	return n;
+}
+int tidal_album_tracks(const char *album_id, int offset, tidal_track_t *out, int max) {
+	pthread_mutex_lock(&account_lock);
+	int total = stub_album_tracks_total;
+	pthread_mutex_unlock(&account_lock);
+	if (!album_id || !album_id[0] || total <= 0) {
+		return 0;
+	}
+	int n = 0;
+	for (int i = offset; i >= 0 && i < total && n < max; i++, n++) {
+		memset(&out[n], 0, sizeof(out[n]));
+		out[n].id = 7000 + i;
+		snprintf(out[n].title, sizeof(out[n].title), "Album Track %d", i + 1);
+		snprintf(out[n].artist, sizeof(out[n].artist), "Miles Davis");
+		snprintf(out[n].album, sizeof(out[n].album), "Kind of Blue");
+		snprintf(out[n].album_id, sizeof(out[n].album_id), "%s", album_id);
+		out[n].track_number = i + 1;
+		out[n].duration = 240;
+		out[n].streamable = true;
+	}
+	return n;
+}
 int tidal_artist_albums(long artist_id, int offset, tidal_album_t *out, int max) { return 0; }
 int tidal_featured_albums(const char *type, int offset, tidal_album_t *out, int max) { return 0; }
-bool tidal_track_stream(long track_id, tidal_stream_t *out) { return false; }
+bool tidal_track_stream(long track_id, tidal_stream_t *out) {
+	if (out) {
+		memset(out, 0, sizeof(*out));
+		snprintf(out->url, sizeof(out->url), "https://stream.example/%ld.flac", track_id);
+		snprintf(out->mime, sizeof(out->mime), "audio/flac");
+	}
+	return true;
+}
 bool tidal_login_begin(tidal_login_t *out) { return false; }
 tidal_login_state_t tidal_login_poll(const tidal_login_t *login) { return TIDAL_LOGIN_ERROR; }
 #pragma GCC diagnostic pop
@@ -772,19 +925,19 @@ static void tap_dots(const char *row) {
 	tap(button_in(row_named(tidal_list_screen, row), &icon_ellipsis_vertical, 0));
 }
 
-/* The popover, when it is up: the one thing showing on the layer above the
- * pages. */
+/* The popover, when it is up: the veil created first by popover_init(). */
 static lv_obj_t *open_menu(void) {
-	lv_obj_t *found = NULL;
+	if (!popover_visible()) {
+		return NULL;
+	}
 	lv_obj_t *top = lv_layer_top();
 	for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++) {
 		lv_obj_t *child = lv_obj_get_child(top, (int32_t)i);
 		if (!lv_obj_is_hidden(child)) {
-			assert(!found);
-			found = child;
+			return child;
 		}
 	}
-	return found;
+	return NULL;
 }
 
 static void expect_menu(const char *what, const char *const *want, int want_count) {
@@ -921,6 +1074,12 @@ static void check_strings(const char *language_dir) {
 		"tidal_cache_limit",	"tidal_cache_unlimited",
 		"tidal_clear_cache",	"tidal_clear_cache_note",
 		"tidal_cache_cleared",	"tidal_clear",
+		"playlists",			"search_tracks_2",
+		"albums",				"artists",
+		"tidal_download_album",	"tidal_download_playlist",
+		"download_cancelled",	"loading",
+		"stream_keep_done",		"download_failed",
+		"stream_not_in_subscription",
 	};
 	DIR *dir = opendir(language_dir);
 	assert(dir);
@@ -1064,30 +1223,38 @@ static void check_favourite_playlists(gui_config_t *cfg) {
 
 	/* A favourited playlist opens like one of the account's own -- the same
 	 * request, by its UUID -- but is somebody else's: a track in it can be
-	 * favourited and kept on the card, and cannot be taken out. */
+	 * favourited and kept on the card, and cannot be taken out. Its corner
+	 * also carries a download button for the whole playlist while not
+	 * selecting rows. */
 	const char *const tracks[] = {"So What", "Blue in Green"};
 	const char *const on_a_track[] = {tr("medialist_add_to_favourites"), tr("trackmenu_keep_on_card")};
+	lv_obj_t *corner_dl = corner_button(tidal_list_screen, &icon_download);
+	assert(lv_obj_is_hidden(corner_dl));
 	tap(row_named(tidal_list_screen, "Deep Cuts"));
 	run_posted(1, "a favourited playlist");
 	assert(counted(&track_requests) == 1);
 	expect_tracks_of(FAV_DEEP);
 	assert(strcmp(list_heading(), "Deep Cuts") == 0);
+	assert(!lv_obj_is_hidden(corner_dl));
 	expect_rows(tidal_list_screen, "a favourited playlist's tracks", tracks, COUNT(tracks));
 	assert(strcmp(row_text(row_named(tidal_list_screen, "So What"), 1), "Miles Davis \xC2\xB7 9:22") == 0);
 	tap_dots("So What");
 	expect_menu("a track of a favourited playlist", on_a_track, COUNT(on_a_track));
 	menu_dismiss();
 
-	/* The same two things for several of them at once. */
+	/* The same two things for several of them at once. Entering selection trades
+	 * the corner download button for the tick, and leaving selection restores it. */
 	lv_obj_t *tick = corner_button(tidal_list_screen, &icon_check);
 	assert(lv_obj_is_hidden(tick));
 	lv_obj_send_event(row_named(tidal_list_screen, "So What"), LV_EVENT_LONG_PRESSED, NULL);
 	assert(!lv_obj_is_hidden(tick));
+	assert(lv_obj_is_hidden(corner_dl));
 	tap(tick);
 	expect_menu("chosen tracks of a favourited playlist", on_a_track, COUNT(on_a_track));
 	menu_dismiss();
 	assert(go_back()); /* out of the selection */
 	assert(lv_obj_is_hidden(tick));
+	assert(!lv_obj_is_hidden(corner_dl));
 
 	/* Its rows are on the card now, under the name any playlist's are. */
 	char rows_key[64];
@@ -1101,9 +1268,10 @@ static void check_favourite_playlists(gui_config_t *cfg) {
 	assert(strcmp(list_heading(), tr("favourite_playlists")) == 0);
 	expect_rows(tidal_list_screen, "the favourite playlists, come back to", all_four, COUNT(all_four));
 
-	/* The three dots on a favourite offer to take it out of the favourites.
-	 * Not to delete it: it is not the account's to delete. */
-	const char *const on_a_favourite[] = {tr("remove_from_favourites")};
+	/* The three dots on a favourite offer to take it out of the favourites or
+	 * download the whole playlist. Not to delete it: it is not the account's to
+	 * delete. */
+	const char *const on_a_favourite[] = {tr("remove_from_favourites"), tr("tidal_download_playlist")};
 	tap_dots("Deep Cuts");
 	expect_menu("a favourite playlist", on_a_favourite, COUNT(on_a_favourite));
 	dump_snapshot(lv_layer_top(), "v1-tidal-favourite-playlists-menu");
@@ -1207,7 +1375,7 @@ static void check_favourite_playlists(gui_config_t *cfg) {
  * lists must not share: this one deletes, and its tracks can be taken out. */
 static void check_own_playlists(void) {
 	const char *const own[] = {"Morning"};
-	const char *const on_an_own[] = {tr("delete_playlist")};
+	const char *const on_an_own[] = {tr("delete_playlist"), tr("tidal_download_playlist")};
 	const char *const tracks[] = {"So What", "Blue in Green"};
 	const char *const on_a_track[] = {tr("medialist_add_to_favourites"), tr("medialist_remove_from_playlist"),
 									  tr("trackmenu_keep_on_card")};
@@ -1234,6 +1402,158 @@ static void check_own_playlists(void) {
 	run_posted(1, "back to the account's own playlists");
 	assert(!go_back());
 	assert(lv_screen_active() == tidal_screen);
+}
+
+/* Searching for playlists (the 4th pill) and downloading whole albums or
+ * playlists from either a row's three-dots menu or the open track list's
+ * corner button, including multi-page (> 50 tracks) queues and cancel. */
+static void check_playlist_search_and_downloads(gui_config_t *cfg) {
+	pthread_mutex_lock(&account_lock);
+	put_playlist(&search_playlists[0], "srch-pl-1", "Chill Hits", "TIDAL", 55);
+	put_playlist(&search_playlists[1], "srch-pl-2", "Late Night Mix", "DJ", 18);
+	search_playlist_count = 2;
+
+	memset(stub_albums, 0, sizeof(stub_albums));
+	stub_albums[0].id = 1001;
+	snprintf(stub_albums[0].id_text, sizeof(stub_albums[0].id_text), "1001");
+	snprintf(stub_albums[0].title, sizeof(stub_albums[0].title), "Kind of Blue");
+	snprintf(stub_albums[0].artist, sizeof(stub_albums[0].artist), "Miles Davis");
+	snprintf(stub_albums[0].released, sizeof(stub_albums[0].released), "1959");
+	stub_albums[0].track_count = 52;
+	stub_album_count = 1;
+	stub_album_tracks_total = 52;
+	stub_playlist_tracks_total = 55;
+	pthread_mutex_unlock(&account_lock);
+
+	/* Search page: four pills including Playlists, scrolled into view on tap,
+	 * submitting runs JOB_SEARCH_PLAYLISTS. */
+	tap(corner_button(tidal_screen, &icon_search));
+	lv_obj_t *search_screen = lv_screen_active();
+	assert(search_screen != tidal_screen);
+	lv_obj_update_layout(search_screen);
+
+	assert(find_clickable_with_label(search_screen, tr("search_tracks_2")) != NULL);
+	assert(find_clickable_with_label(search_screen, tr("albums")) != NULL);
+	assert(find_clickable_with_label(search_screen, tr("artists")) != NULL);
+	lv_obj_t *playlists_pill = find_clickable_with_label(search_screen, tr("playlists"));
+	assert(playlists_pill != NULL);
+	tap(playlists_pill);
+	lv_obj_update_layout(search_screen);
+	lv_area_t pill_area;
+	lv_obj_get_coords(playlists_pill, &pill_area);
+	assert(pill_area.x1 >= 0 && pill_area.x2 < (int32_t)cfg->screen_width);
+
+	/* Find the query textarea and tap the keyboard's OK key to submit "chill". */
+	found_t tas = {0};
+	collect(search_screen, &lv_textarea_class, &tas);
+	assert(tas.count == 1);
+	lv_textarea_set_text(tas.items[0], "chill");
+	lv_obj_t *ok_key = find_clickable_with_label(search_screen, tr("ok"));
+	assert(ok_key != NULL);
+	tap(ok_key);
+	run_posted(1, "playlist search");
+
+	assert(lv_screen_active() == tidal_list_screen);
+	assert(strcmp(list_heading(), "chill") == 0);
+	const char *const srch_rows[] = {"Chill Hits", "Late Night Mix"};
+	expect_rows(tidal_list_screen, "searched playlists", srch_rows, COUNT(srch_rows));
+	assert(strcmp(row_text(row_named(tidal_list_screen, "Chill Hits"), 1), "TIDAL \xC2\xB7 55 tracks") == 0);
+
+	/* Searched playlists offer Download playlist in their row menu. */
+	const char *const on_searched_pl[] = {tr("tidal_download_playlist")};
+	tap_dots("Chill Hits");
+	expect_menu("a searched playlist", on_searched_pl, COUNT(on_searched_pl));
+	menu_dismiss();
+
+	/* Opening a searched playlist opens its tracks read-only with the corner
+	 * download button visible. */
+	tap(row_named(tidal_list_screen, "Chill Hits"));
+	run_posted(1, "a searched playlist's tracks");
+	assert(strcmp(list_heading(), "Chill Hits") == 0);
+	lv_obj_t *corner_dl = corner_button(tidal_list_screen, &icon_download);
+	assert(!lv_obj_is_hidden(corner_dl));
+
+	/* Whole-playlist download via corner button: pages > 50 tracks (55 total)
+	 * and saves every one to the card. */
+	dl_reset();
+	int prev_success = success_toasts;
+	int prev_plain = plain_toasts;
+	int prev_errors = error_toasts;
+	tap(corner_dl);
+	run_posted(1, "whole playlist download via corner");
+	assert(kept_count == 55);
+	assert(kept_track_ids[0] == 6000 && kept_track_ids[54] == 6054);
+	assert(strcmp(last_kept_album, "Playlist Album") == 0);
+	assert(success_toasts == prev_success + 1);
+	assert(strcmp(last_success_toast, "stream_keep_done") == 0);
+	assert(plain_toasts == prev_plain);
+	assert(error_toasts == prev_errors);
+
+	/* Back to the search results, then cancel a row-menu playlist download
+	 * mid-flight via the download overlay's cancel button. */
+	assert(go_back());
+	run_posted(1, "back to searched playlists");
+	dl_reset();
+	pthread_mutex_lock(&dl_lock);
+	pause_on_download_track_id = 6001;
+	pthread_mutex_unlock(&dl_lock);
+
+	tap_dots("Late Night Mix");
+	menu_tap(tr("tidal_download_playlist"));
+	dl_wait_paused();
+	lv_obj_t *cancel_btn = find_clickable_with_label(lv_layer_top(), tr("cancel"));
+	assert(cancel_btn != NULL);
+	tap(cancel_btn);
+	dl_unblock();
+	run_posted(1, "cancelled playlist download");
+	assert(plain_toasts == prev_plain + 1);
+	assert(strcmp(last_plain_toast, "download_cancelled") == 0);
+	assert(success_toasts == prev_success + 1);
+	assert(error_toasts == prev_errors);
+
+	/* Back to Home via Search screen. */
+	assert(!go_back());
+	assert(!go_back());
+	assert(lv_screen_active() == tidal_screen);
+
+	/* Whole-album download from Favourite albums row menu AND corner button
+	 * inside an open album (52 tracks across 2 API pages). */
+	open_list("favourite_albums");
+	const char *const fav_alb[] = {"Kind of Blue"};
+	expect_rows(tidal_list_screen, "favourite albums", fav_alb, COUNT(fav_alb));
+	const char *const on_fav_album[] = {tr("remove_from_favourites"), tr("tidal_download_album")};
+	tap_dots("Kind of Blue");
+	expect_menu("a favourite album", on_fav_album, COUNT(on_fav_album));
+
+	dl_reset();
+	menu_tap(tr("tidal_download_album"));
+	run_posted(1, "whole album download via menu");
+	assert(kept_count == 52);
+	assert(kept_track_ids[0] == 7000 && kept_track_ids[51] == 7051);
+	assert(strcmp(last_kept_album, "Kind of Blue") == 0);
+	assert(success_toasts == prev_success + 2);
+	assert(error_toasts == prev_errors);
+
+	tap(row_named(tidal_list_screen, "Kind of Blue"));
+	run_posted(1, "an album's tracks");
+	assert(!lv_obj_is_hidden(corner_dl));
+	dl_reset();
+	tap(corner_dl);
+	run_posted(1, "whole album download via corner");
+	assert(kept_count == 52);
+	assert(success_toasts == prev_success + 3);
+	assert(error_toasts == prev_errors);
+
+	assert(go_back());
+	run_posted(1, "back to favourite albums");
+	assert(!go_back());
+	assert(lv_screen_active() == tidal_screen);
+
+	pthread_mutex_lock(&account_lock);
+	stub_playlist_tracks_total = 0;
+	stub_album_tracks_total = 0;
+	stub_album_count = 0;
+	pthread_mutex_unlock(&account_lock);
 }
 
 /* Signing out takes the account's lists off the card with it. They are read
@@ -1444,6 +1764,8 @@ int main(int argc, char **argv) {
 		 * deleted, no track taken out of one. */
 		assert(counted(&removals) == 6 && counted(&other_writes) == 0);
 		assert(popups == 1 && error_toasts == 1);
+		check_playlist_search_and_downloads(&cfg);
+		assert(counted(&other_writes) == 0 && popups == 1 && error_toasts == 1);
 		check_sign_out();
 		assert(counted(&other_writes) == 0 && popups == 1 && error_toasts == 1);
 	}

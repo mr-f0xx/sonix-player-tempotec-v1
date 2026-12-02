@@ -40,6 +40,9 @@ static bool favorite_artists_loaded;
 static tidal_playlist_t playlists[TIDALSYNC_PLAYLISTS_MAX];
 static int playlists_count;
 static bool playlists_loaded;
+static bool playlists_loading;
+static bool playlists_failed;
+static char playlists_error[192];
 
 // ---------------------------------------------------------------------------
 // the mirror
@@ -144,16 +147,19 @@ void tidalsync_forget(void) {
 	favorite_artists_loaded = false;
 	playlists_count = 0;
 	playlists_loaded = false;
+	playlists_loading = false;
+	playlists_failed = false;
+	playlists_error[0] = '\0';
 	pthread_mutex_unlock(&lock);
 }
 
 // ---------------------------------------------------------------------------
 // the worker
 //
-// One thread, one queue slot. Submitting while a job is already waiting
-// replaces it: these are user taps, and the last one wins. A job already
-// running is always finished -- aborting a request that writes to the account
-// halfway through would leave its state unknown.
+// One thread, small FIFO queue. Rapid repeated toggles for the same item or
+// duplicate background mirror loads coalesce in place so the last tap wins,
+// while distinct jobs (such as refreshing albums and artists together, or
+// loading playlists while favourites refresh) queue without dropping one another.
 // ---------------------------------------------------------------------------
 
 typedef enum {
@@ -188,10 +194,12 @@ typedef struct {
 	void (*changed)(void);
 } job_t;
 
+#define JOB_QUEUE_MAX 16
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t job_ready = PTHREAD_COND_INITIALIZER;
-static job_t pending;
-static bool have_pending;
+static job_t job_queue[JOB_QUEUE_MAX];
+static int queue_head;
+static int queue_count;
 static bool worker_started;
 
 static void do_favorites_load(const job_t *job) {
@@ -228,19 +236,64 @@ static void do_favorite_toggle(const job_t *job) {
 }
 
 static void do_playlists_load(const job_t *job) {
-	tidal_playlist_t got[TIDALSYNC_PLAYLISTS_MAX];
-	int count = tidal_user_playlists(0, got, TIDALSYNC_PLAYLISTS_MAX);
-	if (count < 0) {
-		printf("tidalsync: playlists not read: %s\n", tidal_last_error());
+	tidal_playlist_t *got = calloc(TIDALSYNC_PLAYLISTS_MAX, sizeof(*got));
+	if (!got) {
+		pthread_mutex_lock(&lock);
+		playlists_loading = false;
+		playlists_failed = true;
+		snprintf(playlists_error, sizeof(playlists_error), "%s", tr("cannot_start_the_request"));
+		pthread_mutex_unlock(&lock);
+		if (job->changed) {
+			job->changed();
+		}
 		return;
+	}
+
+	// Tidal's v1 /users/{id}/playlists refuses limit > 50, so fill the mirror
+	// one 50-entry page at a time up to TIDALSYNC_PLAYLISTS_MAX.
+	int count = 0;
+	int offset = 0;
+	while (count < TIDALSYNC_PLAYLISTS_MAX) {
+		int want = TIDALSYNC_PLAYLISTS_MAX - count;
+		if (want > FAVORITES_PAGE) {
+			want = FAVORITES_PAGE;
+		}
+		int n = tidal_user_playlists(offset, got + count, want);
+		if (n < 0) {
+			if (count == 0) {
+				const char *why = tidal_last_error();
+				printf("tidalsync: playlists not read: %s\n", why ? why : "");
+				pthread_mutex_lock(&lock);
+				playlists_loading = false;
+				playlists_failed = true;
+				snprintf(playlists_error, sizeof(playlists_error), "%s",
+						 why && why[0] ? why : tr("tidal_no_reply"));
+				pthread_mutex_unlock(&lock);
+				free(got);
+				if (job->changed) {
+					job->changed();
+				}
+				return;
+			}
+			break;
+		}
+		count += n;
+		offset += n;
+		if (n < want) {
+			break;
+		}
 	}
 
 	pthread_mutex_lock(&lock);
 	memcpy(playlists, got, sizeof(tidal_playlist_t) * (size_t)count);
 	playlists_count = count;
 	playlists_loaded = true;
+	playlists_loading = false;
+	playlists_failed = false;
+	playlists_error[0] = '\0';
 	pthread_mutex_unlock(&lock);
 
+	free(got);
 	if (job->changed) {
 		job->changed();
 	}
@@ -258,6 +311,14 @@ static void forget_playlist_caches(const char *playlist_id) {
 static void do_playlist_add(const job_t *job) {
 	bool ok = tidal_playlist_add_track(job->playlist_id, job->track_id);
 	if (ok) {
+		pthread_mutex_lock(&lock);
+		for (int i = 0; i < playlists_count; i++) {
+			if (strcmp(playlists[i].id, job->playlist_id) == 0) {
+				playlists[i].track_count++;
+				break;
+			}
+		}
+		pthread_mutex_unlock(&lock);
 		forget_playlist_caches(job->playlist_id);
 	}
 	if (job->done) {
@@ -434,11 +495,12 @@ static void *worker_main(void *arg) {
 
 	for (;;) {
 		pthread_mutex_lock(&job_lock);
-		while (!have_pending) {
+		while (queue_count == 0) {
 			pthread_cond_wait(&job_ready, &job_lock);
 		}
-		job_t job = pending;
-		have_pending = false;
+		job_t job = job_queue[queue_head];
+		queue_head = (queue_head + 1) % JOB_QUEUE_MAX;
+		queue_count--;
 		pthread_mutex_unlock(&job_lock);
 
 		switch (job.kind) {
@@ -485,6 +547,41 @@ static void *worker_main(void *arg) {
 	return NULL;
 }
 
+static bool job_coalesce_locked(const job_t *job) {
+	for (int i = 0; i < queue_count; i++) {
+		job_t *slot = &job_queue[(queue_head + i) % JOB_QUEUE_MAX];
+		if (slot->kind != job->kind) {
+			continue;
+		}
+		switch (job->kind) {
+		case JOB_FAVORITE_TOGGLE:
+		case JOB_ARTIST_FAVORITE:
+			if (slot->track_id == job->track_id) {
+				*slot = *job;
+				return true;
+			}
+			break;
+		case JOB_ALBUM_FAVORITE:
+			if (strcmp(slot->album_id, job->album_id) == 0) {
+				*slot = *job;
+				return true;
+			}
+			break;
+		case JOB_FAVORITES_LOAD:
+		case JOB_PLAYLISTS_LOAD:
+		case JOB_ALBUMS_FAVORITES_LOAD:
+		case JOB_ARTISTS_FAVORITES_LOAD:
+			if (job->changed) {
+				slot->changed = job->changed;
+			}
+			return true;
+		default:
+			break;
+		}
+	}
+	return false;
+}
+
 static void submit(const job_t *job) {
 	pthread_mutex_lock(&job_lock);
 	if (!worker_started) {
@@ -494,14 +591,30 @@ static void submit(const job_t *job) {
 			worker_started = true;
 		} else {
 			pthread_mutex_unlock(&job_lock);
+			if (job->kind == JOB_PLAYLISTS_LOAD) {
+				pthread_mutex_lock(&lock);
+				playlists_loading = false;
+				playlists_failed = true;
+				snprintf(playlists_error, sizeof(playlists_error), "%s", tr("cannot_start_the_request"));
+				pthread_mutex_unlock(&lock);
+				if (job->changed) {
+					job->changed();
+				}
+			}
 			if (job->done) {
 				job->done(false, tr("cannot_start_the_request"), job->user);
 			}
 			return;
 		}
 	}
-	pending = *job;
-	have_pending = true;
+	if (!job_coalesce_locked(job)) {
+		if (queue_count == JOB_QUEUE_MAX) {
+			queue_head = (queue_head + 1) % JOB_QUEUE_MAX;
+			queue_count--;
+		}
+		job_queue[(queue_head + queue_count) % JOB_QUEUE_MAX] = *job;
+		queue_count++;
+	}
 	pthread_cond_signal(&job_ready);
 	pthread_mutex_unlock(&job_lock);
 }
@@ -656,8 +769,18 @@ void tidalsync_artists_refresh(void (*done)(void)) {
 
 void tidalsync_playlists_refresh(void (*done)(void)) {
 	if (!tidal_logged_in()) {
+		pthread_mutex_lock(&lock);
+		playlists_loading = false;
+		playlists_failed = false;
+		playlists_error[0] = '\0';
+		pthread_mutex_unlock(&lock);
 		return;
 	}
+	pthread_mutex_lock(&lock);
+	playlists_loading = true;
+	playlists_failed = false;
+	playlists_error[0] = '\0';
+	pthread_mutex_unlock(&lock);
 	job_t job = {.kind = JOB_PLAYLISTS_LOAD, .changed = done};
 	submit(&job);
 }
@@ -667,6 +790,29 @@ bool tidalsync_playlists_known(void) {
 	bool known = playlists_loaded;
 	pthread_mutex_unlock(&lock);
 	return known;
+}
+
+bool tidalsync_playlists_loading(void) {
+	pthread_mutex_lock(&lock);
+	bool loading = playlists_loading;
+	pthread_mutex_unlock(&lock);
+	return loading;
+}
+
+bool tidalsync_playlists_failed(void) {
+	pthread_mutex_lock(&lock);
+	bool failed = playlists_failed;
+	pthread_mutex_unlock(&lock);
+	return failed;
+}
+
+void tidalsync_playlists_error(char *out, size_t size) {
+	if (!out || size == 0) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	snprintf(out, size, "%s", playlists_error);
+	pthread_mutex_unlock(&lock);
 }
 
 int tidalsync_playlists(tidal_playlist_t *out, int max) {
