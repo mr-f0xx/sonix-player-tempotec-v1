@@ -428,7 +428,7 @@ static void tokyo_panel_build(gui_config_t *cfg) {
 }
 
 static void wireless_refresh_theme(void) {
-	bool tokyo_v1 = bp_is_tempotec_v1() && theme_uses_function_glyphs();
+	bool tokyo_v1 = bp_is_tempotec_v1() && theme_uses_compact_layout();
 	if (wireless_grid) {
 		lv_obj_set_hidden(wireless_grid, tokyo_v1);
 	}

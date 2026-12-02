@@ -456,7 +456,7 @@ static void fit_row(lv_obj_t *row) {
 	avail -= leading_width;
 
 	lv_obj_t *caption = settingsrow_caption(row);
-	bool captioned = caption && compact_rows() && theme_uses_function_glyphs();
+	bool captioned = caption && compact_rows() && theme_uses_compact_layout();
 	if (caption) {
 		lv_obj_set_hidden(caption, !captioned);
 	}
@@ -605,7 +605,7 @@ void settingsrow_set_flat_page(lv_obj_t *screen) {
 // boxes every submenu and leaves only the registered root menus flat.
 static bool settingsrow_edges_flat(lv_obj_t *obj) {
 	if (!theme_is_liquid_glass()) {
-		return compact_rows() && theme_uses_function_glyphs();
+		return compact_rows() && theme_uses_compact_layout();
 	}
 	lv_obj_t *screen = lv_obj_get_screen(obj);
 	for (int i = 0; i < flat_page_count; i++) {

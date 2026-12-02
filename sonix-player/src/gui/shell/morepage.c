@@ -293,7 +293,7 @@ static void more_screen_loaded_cb(lv_event_t *e) {
 }
 
 static void more_refresh_theme(void) {
-	bool tokyo_v1 = bp_is_tempotec_v1() && theme_uses_function_glyphs();
+	bool tokyo_v1 = bp_is_tempotec_v1() && theme_uses_compact_layout();
 	if (more_grid) {
 		lv_obj_set_hidden(more_grid, tokyo_v1);
 	}

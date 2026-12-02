@@ -1109,7 +1109,7 @@ static lv_obj_t *make_list_entry_row(const char *title_txt, const char *sub_txt,
 									 void *user_data) {
 	bool compact = bp_is_tempotec_v1();
 	bool fn_glyphs = theme_uses_function_glyphs();
-	bool flat = compact && fn_glyphs;
+	bool flat = compact && theme_uses_compact_layout();
 
 	lv_obj_t *row = lv_btn_create(list_container);
 	lv_obj_set_width(row, lv_pct(100));
@@ -1586,7 +1586,7 @@ static void refresh_soundcloud_theme(void) {
 	refresh_cache_limit_pills();
 	bool compact = bp_is_tempotec_v1();
 	bool fn_glyphs = theme_uses_function_glyphs();
-	bool flat = compact && fn_glyphs;
+	bool flat = compact && theme_uses_compact_layout();
 
 	for (int i = 0; i < value_row_count; i++) {
 		sc_value_row_t *vr = &value_rows[i];

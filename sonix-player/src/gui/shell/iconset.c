@@ -450,6 +450,14 @@ bool iconset_semantic_color(theme_semantic_t role, lv_color_t *out) {
 // flat text colour the whole UI paints its icons with) gives way to the
 // pixels; every other recolor -- accent, a semantic state, an active tab --
 // passes through untouched so states keep working.
+static bool iconset_has_art(const lv_image_dsc_t *source) {
+	if (!live.active || !source) return false;
+	for (int i = 0; i < iconset_entry_count; i++) {
+		if (live.slots[i].own && iconset_entries[i].dsc == source) return true;
+	}
+	return false;
+}
+
 lv_opa_t sonix_iconset_recolor_bypass(lv_obj_t *obj, lv_color_t recolor, lv_opa_t opa) {
 	if (!live.active || opa <= LV_OPA_MIN) {
 		return opa;
@@ -484,6 +492,7 @@ lv_opa_t sonix_iconset_recolor_bypass(lv_obj_t *obj, lv_color_t recolor, lv_opa_
 void iconset_init(void) {
 	// Publish the set to the theme before anything asks about glyph modes.
 	theme_set_icon_sources(iconset_active, iconset_semantic_color);
+	theme_set_icon_art_source(iconset_has_art);
 
 	const char *saved = config_get("ui", "icon_set", "");
 	if (saved && saved[0]) {

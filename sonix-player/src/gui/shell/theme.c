@@ -1220,10 +1220,6 @@ void theme_set_original_layout(bool on) {
 }
 
 bool theme_uses_function_glyphs(void) {
-	// A global layout override wins over both theme defaults and SD icon sets.
-	if (theme_original_layout()) {
-		return false;
-	}
 	if (icon_glyph_mode && icon_glyph_mode()) {
 		return true;
 	}
@@ -1236,6 +1232,16 @@ bool theme_uses_function_glyphs(void) {
 	// -- with its glyphs drawn as iOS-style app badges (see glassicons.c).
 	return selected_kind == THEME_KIND_TOKYO_NIGHT || selected_kind == THEME_KIND_AMBER_ON_BLACK ||
 		   selected_kind == THEME_KIND_OLED || selected_kind == THEME_KIND_LIQUID_GLASS;
+}
+
+bool theme_uses_compact_layout(void) {
+	return !theme_original_layout() && theme_uses_function_glyphs();
+}
+
+static theme_icon_art_fn_t icon_art_source;
+void theme_set_icon_art_source(theme_icon_art_fn_t art) { icon_art_source = art; }
+bool theme_icon_has_art(const lv_image_dsc_t *source) {
+	return icon_art_source && icon_art_source(source);
 }
 
 lv_color_t theme_ink_on(lv_color_t fill) { return theme_color_is_light(fill) ? lv_color_black() : lv_color_white(); }

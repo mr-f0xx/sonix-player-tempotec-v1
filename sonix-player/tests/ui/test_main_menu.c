@@ -33,6 +33,7 @@
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/glassicons.h"
 #include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/iconset.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/main_menu_icons.h"
@@ -396,7 +397,8 @@ static void check_custom_home_settings(lv_obj_t *grid) {
 	theme_set_kind(THEME_KIND_CUSTOM);
 	assert(theme_uses_function_glyphs());
 	theme_set_original_layout(true);
-	assert(!theme_uses_function_glyphs());
+	assert(theme_uses_function_glyphs());
+	assert(!theme_uses_compact_layout());
 	assert(theme_custom_tokyo_layout());
 	theme_set_original_layout(false);
 	assert(theme_uses_function_glyphs());
@@ -653,7 +655,7 @@ static void check_grid(lv_obj_t *grid, bool icons_only) {
 					visible_halos++;
 				}
 			}
-			bool glow_expected = !icons_only && bp_is_tempotec_v1() && theme_uses_function_glyphs() &&
+			bool glow_expected = !icons_only && bp_is_tempotec_v1() && theme_uses_compact_layout() &&
 								 !theme_is_liquid_glass() && (i % 2 == 0);
 			assert(visible_halos == (glow_expected ? 1 : 0));
 		}
@@ -662,12 +664,12 @@ static void check_grid(lv_obj_t *grid, bool icons_only) {
 		}
 		lv_obj_t *icon = child_of_type(tile, &lv_image_class);
 		int long_side = LV_MAX(lv_obj_get_width(icon), lv_obj_get_height(icon));
-		int default_size = theme_uses_function_glyphs() ? bp_pick(22, 46) : bp_pick(46, 128);
+		int default_size = theme_uses_compact_layout() ? bp_pick(22, 46) : bp_pick(46, 128);
 		assert(long_side > default_size);
 		/* Preserve OLED's earlier reduction, then shrink every theme's
 		 * current icon-only size by 5%, rounded to the nearest pixel. */
 		int available = LV_MAX(1, LV_MIN(lv_obj_get_width(tile), lv_obj_get_height(tile)) - bp_pick(12, 24));
-		int previous_size = theme_is_oled() && theme_uses_function_glyphs() ? LV_MAX(1, available * 80 / 100) : available;
+		int previous_size = theme_is_oled() && theme_uses_compact_layout() ? LV_MAX(1, available * 80 / 100) : available;
 		int expected_size = LV_MAX(1, (previous_size * 95 + 50) / 100);
 		assert(long_side == expected_size);
 		check_native_icon(icon, (int)i, expected_size);
@@ -1132,22 +1134,79 @@ int main(int argc, char **argv) {
 	assert(config_init(config));
 	assert(theme_original_layout());
 	theme_set_icon_sources(test_icon_glyphs, NULL);
-	assert(!theme_uses_function_glyphs());
+	assert(theme_uses_function_glyphs());
+	assert(!theme_uses_compact_layout());
 	theme_set_icon_sources(NULL, NULL);
 	for (int kind = THEME_KIND_DARK; kind < THEME_KIND_CUSTOM; kind++) {
 		theme_set_kind((theme_kind_t)kind);
 		assert(theme_get_kind() == (theme_kind_t)kind);
-		assert(!theme_uses_function_glyphs());
+		assert(!theme_uses_compact_layout());
+		assert(theme_uses_function_glyphs() == (kind >= THEME_KIND_TOKYO_NIGHT));
 		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 1)));
 		assert(lv_obj_is_hidden(lv_obj_get_child(main_menu_screen, 3)));
 		lv_obj_update_layout(main_menu_screen);
 		lv_obj_update_layout(streaming_screen);
-		check_metrics(lv_obj_get_child(grid, 0), classic_home);
-		check_metrics(lv_obj_get_child(section_grid, 2), classic_section);
+		tile_metrics_t home = tile_metrics(lv_obj_get_child(grid, 0));
+		tile_metrics_t section = tile_metrics(lv_obj_get_child(section_grid, 2));
+		assert(home.tile_w == classic_home.tile_w && home.tile_h == classic_home.tile_h);
+		assert(home.icon_w == classic_home.icon_w && home.icon_h == classic_home.icon_h);
+		assert(section.tile_w == classic_section.tile_w && section.tile_h == classic_section.tile_h);
+		assert(section.icon_w == classic_section.icon_w && section.icon_h == classic_section.icon_h);
+		if (kind == THEME_KIND_TOKYO_NIGHT || kind == THEME_KIND_AMBER_ON_BLACK || kind == THEME_KIND_OLED) {
+			assert(home.source == &icon_music2);
+			assert(section.source == &icon_year);
+		} else if (kind == THEME_KIND_LIQUID_GLASS) {
+			assert(home.source == glass_icon_badge(&icon_music2, 46, theme_semantic_color(THEME_SEMANTIC_CYAN)));
+		} else {
+			assert(home.source == classic_home.source && section.source == classic_section.source);
+		}
 		set_icons_only(true);
 		check_grid(grid, true);
 		set_icons_only(false);
 	}
+	// A real SD set must retain its own descriptor and colours in the classic
+	// layout, including icons-only and Liquid Glass's otherwise baked badges.
+	char iconroot[] = "/tmp/sonix-home-icons-XXXXXX";
+	assert(mkdtemp(iconroot));
+	char icons_dir[256], set_path[512];
+	snprintf(icons_dir, sizeof(icons_dir), "%s/Icons", iconroot);
+	snprintf(set_path, sizeof(set_path), "%s/gruvbox", icons_dir);
+	assert(mkdir(icons_dir, 0700) == 0);
+	char *example = realpath("../examples/icon-sets/gruvbox", NULL);
+	assert(example && symlink(example, set_path) == 0);
+	free(example);
+	iconset_set_card_root(iconroot);
+	iconset_init();
+	const void *built_in_music = icon_music2.data;
+	assert(iconset_select("gruvbox"));
+	assert(icon_music2.data != built_in_music && theme_icon_has_art(&icon_music2));
+	for (int kind = THEME_KIND_DARK; kind < THEME_KIND_CUSTOM; kind++) {
+		theme_set_kind((theme_kind_t)kind);
+		assert(theme_uses_function_glyphs() && !theme_uses_compact_layout());
+		lv_obj_t *section_icon = child_of_type(lv_obj_get_child(section_grid, 2), &lv_image_class);
+		assert(theme_icon_has_art(&icon_year));
+		assert(lv_image_get_src(section_icon) == &icon_year);
+		assert(lv_obj_get_style_image_recolor_opa(section_icon, 0) == LV_OPA_TRANSP);
+		for (int only = 0; only <= 1; only++) {
+			set_icons_only(only);
+			lv_obj_t *icon = child_of_type(lv_obj_get_child(grid, 0), &lv_image_class);
+			assert(lv_image_get_src(icon) == &icon_music2);
+			assert(lv_obj_get_style_image_recolor_opa(icon, 0) == LV_OPA_TRANSP);
+		}
+	}
+	set_icons_only(false);
+	lv_obj_set_state(original_toggle, LV_STATE_CHECKED, false);
+	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	assert(theme_uses_compact_layout());
+	assert(lv_image_get_src(child_of_type(lv_obj_get_child(grid, 0), &lv_image_class)) == &icon_music2);
+	lv_obj_set_state(original_toggle, LV_STATE_CHECKED, true);
+	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
+	assert(!theme_uses_compact_layout());
+	assert(iconset_select(""));
+	theme_set_icon_sources(NULL, NULL);
+	theme_set_icon_art_source(NULL);
+	iconset_set_card_root(NULL);
+	assert(unlink(set_path) == 0 && rmdir(icons_dir) == 0 && rmdir(iconroot) == 0);
 	lv_obj_set_state(original_toggle, LV_STATE_CHECKED, false);
 	lv_obj_send_event(original_toggle, LV_EVENT_VALUE_CHANGED, NULL);
 	assert(!theme_original_layout() && !config_get_bool("ui", "original_layout", true));
