@@ -196,6 +196,7 @@ tidal_login_state_t tidal_login_poll(const tidal_login_t *login);
 int tidal_search_tracks(const char *query, int offset, tidal_track_t *out, int max);
 int tidal_search_albums(const char *query, int offset, tidal_album_t *out, int max);
 int tidal_search_artists(const char *query, int offset, tidal_artist_t *out, int max);
+int tidal_search_playlists(const char *query, int offset, tidal_playlist_t *out, int max);
 
 // The contents of a single item are paged too: a three-hundred-track playlist
 // does not fit in one response, and neither does a prolific artist. `offset`

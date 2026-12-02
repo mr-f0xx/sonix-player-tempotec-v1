@@ -103,8 +103,11 @@ typedef enum {
 	JOB_FAV_PLAYLISTS,
 	JOB_USER_PLAYLISTS,
 	JOB_FEATURED,
+	JOB_SEARCH_PLAYLISTS,
 	JOB_PLAY,
 	JOB_BULK_DOWNLOAD,
+	JOB_DOWNLOAD_ALBUM,
+	JOB_DOWNLOAD_PLAYLIST,
 } job_kind_t;
 
 typedef struct {
@@ -176,21 +179,65 @@ static void tidal_cover_uuid_from_url(const char *url, char out[40]) {
 	out[n] = '\0';
 }
 
-static tidal_download_track_t bulk_download_tracks[TIDAL_MAX_HELD];
+#define TIDAL_DOWNLOAD_MAX 1000
 
-static void bulk_download_track_copy(int dst, const tidal_track_t *track) {
-	if (!track || dst < 0 || dst >= TIDAL_MAX_HELD) {
-		return;
+static pthread_mutex_t download_ui_lock = PTHREAD_MUTEX_INITIALIZER;
+static tidal_download_track_t *download_queue;
+static int download_queue_count;
+static int download_queue_cap;
+static char download_collection_title[160];
+static int download_ui_at;
+static bool download_cancel_requested;
+static bool download_ui_saving;
+
+static void download_queue_reset(const char *collection_title) {
+	pthread_mutex_lock(&download_ui_lock);
+	free(download_queue);
+	download_queue = NULL;
+	download_queue_count = 0;
+	download_queue_cap = 0;
+	download_ui_at = 0;
+	download_cancel_requested = false;
+	download_ui_saving = false;
+	snprintf(download_collection_title, sizeof(download_collection_title), "%s",
+			 collection_title ? collection_title : "");
+	pthread_mutex_unlock(&download_ui_lock);
+}
+
+static bool download_queue_push(const tidal_track_t *track) {
+	if (!track || track->id <= 0) {
+		return false;
 	}
-	bulk_download_tracks[dst] = (tidal_download_track_t){
+	pthread_mutex_lock(&download_ui_lock);
+	if (download_queue_count >= TIDAL_DOWNLOAD_MAX) {
+		pthread_mutex_unlock(&download_ui_lock);
+		return false;
+	}
+	if (download_queue_count == download_queue_cap) {
+		int next = download_queue_cap ? download_queue_cap * 2 : 16;
+		if (next > TIDAL_DOWNLOAD_MAX) {
+			next = TIDAL_DOWNLOAD_MAX;
+		}
+		tidal_download_track_t *grown = realloc(download_queue, (size_t)next * sizeof(*grown));
+		if (!grown) {
+			pthread_mutex_unlock(&download_ui_lock);
+			return false;
+		}
+		download_queue = grown;
+		download_queue_cap = next;
+	}
+	tidal_download_track_t *dst = &download_queue[download_queue_count++];
+	*dst = (tidal_download_track_t){
 		.id = track->id, .duration = track->duration,
 		.track_number = track->track_number, .streamable = track->streamable,
 	};
-	snprintf(bulk_download_tracks[dst].title, sizeof(bulk_download_tracks[dst].title), "%s", track->title);
-	snprintf(bulk_download_tracks[dst].artist, sizeof(bulk_download_tracks[dst].artist), "%s", track->artist);
-	snprintf(bulk_download_tracks[dst].album, sizeof(bulk_download_tracks[dst].album), "%s", track->album);
-	snprintf(bulk_download_tracks[dst].album_id, sizeof(bulk_download_tracks[dst].album_id), "%s", track->album_id);
-	tidal_cover_uuid_from_url(track->cover, bulk_download_tracks[dst].cover_uuid);
+	snprintf(dst->title, sizeof(dst->title), "%s", track->title);
+	snprintf(dst->artist, sizeof(dst->artist), "%s", track->artist);
+	snprintf(dst->album, sizeof(dst->album), "%s", track->album);
+	snprintf(dst->album_id, sizeof(dst->album_id), "%s", track->album_id);
+	tidal_cover_uuid_from_url(track->cover, dst->cover_uuid);
+	pthread_mutex_unlock(&download_ui_lock);
+	return true;
 }
 static tidal_album_t result_albums[TIDAL_MAX_HELD];
 static tidal_artist_t result_artists[TIDAL_MAX_HELD];
@@ -343,6 +390,8 @@ typedef enum {
 	// A playlist that is only a favourite leaves the favourites. It is never
 	// deleted: it is not the account's to delete.
 	ROW_MENU_PLAYLIST_UNFAVORITE,
+	// A playlist found through search: read-only, with whole-playlist download.
+	ROW_MENU_PLAYLIST_SEARCH,
 } row_menu_t;
 
 static row_menu_t row_menu_kind(job_kind_t kind) {
@@ -371,6 +420,8 @@ static row_menu_t row_menu_kind(job_kind_t kind) {
 		return ROW_MENU_PLAYLIST_UNFAVORITE;
 	case JOB_USER_PLAYLISTS:
 		return ROW_MENU_PLAYLIST_DELETE;
+	case JOB_SEARCH_PLAYLISTS:
+		return ROW_MENU_PLAYLIST_SEARCH;
 	default:
 		return ROW_MENU_NONE;
 	}
@@ -579,6 +630,7 @@ static lv_obj_t *row_menus[TIDAL_MAX_HELD];
 
 static lv_obj_t *sel_action_btn;
 static lv_obj_t *sel_close_btn;
+static lv_obj_t *list_download_btn;
 // The layout numbers the list page's heading needs when the corner is taken.
 static gui_config_t *page_cfg;
 
@@ -723,17 +775,13 @@ static char bulk_message[192];
 // Tidal downloads can span several tracks. Keep the queue position and cancel
 // request synchronized with the worker; the progress itself comes from the
 // cache downloader, which also serves foreground playback.
-static pthread_mutex_t download_ui_lock = PTHREAD_MUTEX_INITIALIZER;
-static int download_ui_at;
-static bool download_cancel_requested;
 static lv_obj_t *download_veil;
 static lv_obj_t *download_name;
-static lv_obj_t *download_queue;
+static lv_obj_t *download_queue_label;
 static lv_obj_t *download_bar;
 static lv_obj_t *download_amount;
 static lv_obj_t *download_cancel_button;
 static lv_timer_t *download_timer;
-static bool download_ui_saving;
 
 static bool download_cancelled(void) {
 	pthread_mutex_lock(&download_ui_lock);
@@ -757,24 +805,30 @@ static void download_layer_hide(void) {
 
 static void download_layer_poll(lv_timer_t *timer) {
 	(void)timer;
-	int at;
 	pthread_mutex_lock(&download_ui_lock);
-	at = download_ui_at;
-	pthread_mutex_unlock(&download_ui_lock);
-	if (at < 0 || at >= bulk_count) {
-		at = 0;
+	int at = download_ui_at;
+	int total_tracks = download_queue_count;
+	tidal_download_track_t track_snap = {0};
+	bool have_track = download_queue && at >= 0 && at < total_tracks;
+	if (have_track) {
+		track_snap = download_queue[at];
 	}
-	if (bulk_count > 0) {
-		const tidal_download_track_t *track = &bulk_download_tracks[at];
-		lv_label_set_text_fmt(download_name, "%s\n%s", track->title, track->artist);
-		lv_label_set_text_fmt(download_queue, "%d / %d", at + 1, bulk_count);
+	char collection_title[sizeof(download_collection_title)];
+	snprintf(collection_title, sizeof(collection_title), "%s", download_collection_title);
+	bool saving = download_ui_saving;
+	bool cancelled = download_cancel_requested;
+	pthread_mutex_unlock(&download_ui_lock);
+
+	if (have_track) {
+		lv_label_set_text_fmt(download_name, "%s\n%s", track_snap.title, track_snap.artist);
+		lv_label_set_text_fmt(download_queue_label, "%d / %d", at + 1, total_tracks);
+	} else if (collection_title[0]) {
+		lv_label_set_text(download_name, collection_title);
+		lv_label_set_text(download_queue_label, "");
 	}
 	long id = tidalcache_downloading_id();
 	long done = 0, total = 0;
 	tidalcache_progress(&done, &total);
-	pthread_mutex_lock(&download_ui_lock);
-	bool saving = download_ui_saving;
-	pthread_mutex_unlock(&download_ui_lock);
 	if (saving) {
 		lv_bar_set_mode(download_bar, LV_BAR_MODE_RANGE);
 		lv_bar_set_value(download_bar, 1000, LV_ANIM_OFF);
@@ -783,7 +837,7 @@ static void download_layer_poll(lv_timer_t *timer) {
 		lv_bar_set_start_value(download_bar, start, LV_ANIM_OFF);
 		lv_bar_set_value(download_bar, start + 220, LV_ANIM_OFF);
 		lv_label_set_text(download_amount, tr("copying"));
-		if (download_cancelled()) lv_label_set_text(download_amount, tr("podcast_download_cancelling"));
+		if (cancelled) lv_label_set_text(download_amount, tr("podcast_download_cancelling"));
 		return;
 	}
 	if (total > 0) {
@@ -809,21 +863,18 @@ static void download_layer_poll(lv_timer_t *timer) {
 			lv_label_set_text(download_amount, tr("loading"));
 		}
 	}
-	if (download_cancelled()) {
+	if (cancelled) {
 		lv_label_set_text(download_amount, tr("podcast_download_cancelling"));
 	}
 }
 
 static void download_cancel_cb(lv_event_t *e) {
 	(void)e;
-	int at;
-	pthread_mutex_lock(&download_ui_lock);
-	at = download_ui_at;
-	pthread_mutex_unlock(&download_ui_lock);
 	pthread_mutex_lock(&download_ui_lock);
 	download_cancel_requested = true;
+	int at = download_ui_at;
+	long track_id = (download_queue && at >= 0 && at < download_queue_count) ? download_queue[at].id : 0;
 	pthread_mutex_unlock(&download_ui_lock);
-	long track_id = at >= 0 && at < bulk_count ? bulk_download_tracks[at].id : 0;
 	if (track_id > 0) {
 		tidalcache_cancel_background_download(track_id);
 	}
@@ -836,11 +887,27 @@ static void download_layer_show(void) {
 	download_ui_at = 0;
 	download_cancel_requested = false;
 	download_ui_saving = false;
+	int total_tracks = download_queue_count;
+	tidal_download_track_t first = {0};
+	bool have_first = download_queue && total_tracks > 0;
+	if (have_first) {
+		first = download_queue[0];
+	}
+	char collection_title[sizeof(download_collection_title)];
+	snprintf(collection_title, sizeof(collection_title), "%s", download_collection_title);
 	pthread_mutex_unlock(&download_ui_lock);
+
 	if (download_cancel_button) {
 		lv_obj_clear_state(download_cancel_button, LV_STATE_DISABLED);
 	}
 	if (download_veil) {
+		if (have_first) {
+			lv_label_set_text_fmt(download_name, "%s\n%s", first.title, first.artist);
+			lv_label_set_text_fmt(download_queue_label, "1 / %d", total_tracks);
+		} else {
+			lv_label_set_text(download_name, collection_title);
+			lv_label_set_text(download_queue_label, "");
+		}
 		lv_bar_set_value(download_bar, 0, LV_ANIM_OFF);
 		lv_label_set_text(download_amount, tr("loading"));
 		lv_obj_set_hidden(download_veil, false);
@@ -879,9 +946,9 @@ static void build_download_layer(gui_config_t *cfg) {
 	lv_obj_add_style(title, &theme_style_text, 0);
 	lv_obj_set_style_text_font(title, &font_ui_24, 0);
 
-	download_queue = lv_label_create(card);
-	lv_obj_add_style(download_queue, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(download_queue, &font_ui_18, 0);
+	download_queue_label = lv_label_create(card);
+	lv_obj_add_style(download_queue_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(download_queue_label, &font_ui_18, 0);
 
 	download_name = lv_label_create(card);
 	lv_label_set_long_mode(download_name, LV_LABEL_LONG_DOT);
@@ -955,8 +1022,12 @@ static void bulk_finish(void) {
 	}
 	bool added = bulk_kind == BULK_TRACK_ADD || bulk_kind == BULK_ALBUM_ADD || bulk_kind == BULK_ARTIST_ADD;
 	bool downloaded = bulk_kind == BULK_TRACK_DOWNLOAD;
+	bool cancelled = downloaded && download_cancelled();
+	download_queue_reset(NULL);
 	selection_stop();
-	if (bulk_failed) {
+	if (cancelled) {
+		toast_plain("download_cancelled");
+	} else if (bulk_failed) {
 		toast_error(bulk_message[0] ? bulk_message : tr("tidal_change_refused"));
 	} else if (added) {
 		// The omissions change nothing on screen when adding, so without a word
@@ -1133,6 +1204,10 @@ static void bulk_sheet_cb(lv_event_t *e) {
 	popover_show(lv_event_get_current_target(e), items, count);
 }
 
+static bool job_is_download(job_kind_t kind) {
+	return kind == JOB_BULK_DOWNLOAD || kind == JOB_DOWNLOAD_ALBUM || kind == JOB_DOWNLOAD_PLAYLIST;
+}
+
 static void bulk_begin(bulk_kind_t kind) {
 	if (!selecting || !chosen || bulk_running) {
 		return;
@@ -1142,6 +1217,9 @@ static void bulk_begin(bulk_kind_t kind) {
 	bulk_count = 0;
 	bulk_failed = false;
 	bulk_message[0] = '\0';
+	if (bulk_kind == BULK_TRACK_DOWNLOAD) {
+		download_queue_reset(NULL);
+	}
 
 	for (int i = 0; i < result_count && bulk_count < TIDAL_MAX_HELD; i++) {
 		if (!chosen[i]) {
@@ -1152,11 +1230,13 @@ static void bulk_begin(bulk_kind_t kind) {
 		case BULK_TRACK_REMOVE:
 		case BULK_TRACK_DOWNLOAD:
 			if (result_tracks[i].id > 0) {
-				bulk_track_ids[bulk_count] = result_tracks[i].id;
 				if (bulk_kind == BULK_TRACK_DOWNLOAD) {
-					bulk_download_track_copy(bulk_count, &result_tracks[i]);
+					if (download_queue_push(&result_tracks[i])) {
+						bulk_count++;
+					}
+				} else {
+					bulk_track_ids[bulk_count++] = result_tracks[i].id;
 				}
-				bulk_count++;
 			}
 			break;
 		case BULK_PLAYLIST_REMOVE:
@@ -1328,18 +1408,57 @@ static void download_one_track(void *user) {
 		return;
 	}
 
+	download_queue_reset(NULL);
+	if (!download_queue_push(track)) {
+		return;
+	}
 	bulk_kind = BULK_TRACK_DOWNLOAD;
 	bulk_at = 0;
 	bulk_count = 1;
 	bulk_failed = false;
 	bulk_message[0] = '\0';
-	bulk_download_track_copy(0, track);
 	bulk_running = true;
 	start_worker();
 	download_layer_show();
 	job_t job = {0};
 	job.kind = JOB_BULK_DOWNLOAD;
 	submit(&job);
+}
+
+static void download_collection(job_kind_t kind, const char *id_text, const char *title) {
+	if (bulk_running || !id_text || !id_text[0]) {
+		return;
+	}
+	download_queue_reset(title);
+	bulk_kind = BULK_TRACK_DOWNLOAD;
+	bulk_at = 0;
+	bulk_count = 0;
+	bulk_failed = false;
+	bulk_message[0] = '\0';
+	bulk_running = true;
+	start_worker();
+	download_layer_show();
+	job_t job = {0};
+	job.kind = kind;
+	snprintf(job.id_text, sizeof(job.id_text), "%s", id_text);
+	snprintf(job.text, sizeof(job.text), "%s", title ? title : "");
+	submit(&job);
+}
+
+static void download_album_row(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	download_collection(JOB_DOWNLOAD_ALBUM, result_albums[menu_index].id_text, result_albums[menu_index].title);
+}
+
+static void download_playlist_row(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count) {
+		return;
+	}
+	download_collection(JOB_DOWNLOAD_PLAYLIST, result_playlists[menu_index].id, result_playlists[menu_index].name);
 }
 
 static void row_menu_cb(lv_event_t *e) {
@@ -1402,10 +1521,16 @@ static void row_menu_cb(lv_event_t *e) {
 			items[0].label = "medialist_add_to_favourites";
 			items[0].action = do_album_add;
 		}
+		items[1].label = "tidal_download_album";
+		items[1].action = download_album_row;
+		count = 2;
 		break;
 	case ROW_MENU_ALBUM_REMOVE:
 		items[0].label = "remove_from_favourites";
 		items[0].action = ask_album_remove;
+		items[1].label = "tidal_download_album";
+		items[1].action = download_album_row;
+		count = 2;
 		break;
 	case ROW_MENU_ARTIST_ADD:
 		if (tidalsync_artist_is_favorite(result_artists[index].id)) {
@@ -1423,10 +1548,20 @@ static void row_menu_cb(lv_event_t *e) {
 	case ROW_MENU_PLAYLIST_DELETE:
 		items[0].label = "delete_playlist";
 		items[0].action = ask_playlist_delete;
+		items[1].label = "tidal_download_playlist";
+		items[1].action = download_playlist_row;
+		count = 2;
 		break;
 	case ROW_MENU_PLAYLIST_UNFAVORITE:
 		items[0].label = "remove_from_favourites";
 		items[0].action = ask_playlist_unfavorite;
+		items[1].label = "tidal_download_playlist";
+		items[1].action = download_playlist_row;
+		count = 2;
+		break;
+	case ROW_MENU_PLAYLIST_SEARCH:
+		items[0].label = "tidal_download_playlist";
+		items[0].action = download_playlist_row;
 		break;
 	default:
 		return;
@@ -1882,7 +2017,8 @@ static void fill_list(int from) {
 			break;
 		}
 		case JOB_FAV_PLAYLISTS:
-		case JOB_USER_PLAYLISTS: {
+		case JOB_USER_PLAYLISTS:
+		case JOB_SEARCH_PLAYLISTS: {
 			const tidal_playlist_t *p = &result_playlists[i];
 			// Who made it, where that is known, and how long it is. Among the
 			// favourites it is Tidal's editors or an artist; the account's own
@@ -1919,6 +2055,7 @@ static void fill_list(int from) {
 	}
 
 	lv_label_set_text(list_title, result_title);
+	update_corner_buttons();
 	settingsrow_title_realign(list_title);
 }
 
@@ -1938,7 +2075,7 @@ static void job_done_cb(void *user) {
 	// Before reading any result_*: from here on the worker is held and nothing
 	// writes underneath. It is released on the way out, in job_result_taken().
 	busy_hide();
-	if (result_kind == JOB_BULK_DOWNLOAD) {
+	if (job_is_download(result_kind)) {
 		download_layer_hide();
 		bulk_failed = result_error[0] != '\0';
 		if (bulk_failed) {
@@ -2881,7 +3018,7 @@ static void *worker_main(void *arg) {
 		// makes do_play() a no-op: it finds an empty list and returns
 		// silently.) Nor does an extra page clear it: the old rows stay on
 		// screen and usable while the new ones download.
-		if (job.kind != JOB_PLAY && job.kind != JOB_BULK_DOWNLOAD && off == 0) {
+		if (job.kind != JOB_PLAY && !job_is_download(job.kind) && off == 0) {
 			result_count = 0;
 			result_title[0] = '\0';
 		}
@@ -2938,6 +3075,10 @@ static void *worker_main(void *arg) {
 			break;
 		case JOB_SEARCH_ARTISTS:
 			n = tidal_search_artists(job.text, off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+		case JOB_SEARCH_PLAYLISTS:
+			n = tidal_search_playlists(job.text, off, result_playlists + off, want);
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
 			break;
 
@@ -2997,22 +3138,86 @@ static void *worker_main(void *arg) {
 				do_play(job.index);
 				break;
 
+			case JOB_DOWNLOAD_ALBUM:
+			case JOB_DOWNLOAD_PLAYLIST: {
+				tidal_track_t *page = calloc(TIDAL_PAGE_LIMIT, sizeof(*page));
+				if (!page) {
+					snprintf(result_error, sizeof(result_error), "%s", tr("download_failed"));
+					break;
+				}
+				int col_off = 0;
+				int seen_tracks = 0;
+				while (col_off < TIDAL_DOWNLOAD_MAX && !download_cancelled()) {
+					int want_page = TIDAL_DOWNLOAD_MAX - col_off;
+					if (want_page > TIDAL_PAGE_LIMIT) {
+						want_page = TIDAL_PAGE_LIMIT;
+					}
+					int got = job.kind == JOB_DOWNLOAD_ALBUM
+								  ? tidal_album_tracks(job.id_text, col_off, page, want_page)
+								  : tidal_playlist_tracks(job.id_text, col_off, page, want_page);
+					if (got < 0) {
+						if (!download_cancelled()) {
+							const char *why = tidal_last_error();
+							snprintf(result_error, sizeof(result_error), "%s",
+									 why && why[0] ? why : tr("download_failed"));
+						}
+						break;
+					}
+					if (got == 0) {
+						break;
+					}
+					seen_tracks += got;
+					for (int i = 0; i < got; i++) {
+						if (page[i].id > 0 && page[i].streamable) {
+							if (!download_queue_push(&page[i])) {
+								snprintf(result_error, sizeof(result_error), "%s", tr("download_failed"));
+								break;
+							}
+						}
+					}
+					if (result_error[0]) {
+						break;
+					}
+					col_off += got;
+					if (got < want_page) {
+						break;
+					}
+				}
+				free(page);
+				if (result_error[0] || download_cancelled()) {
+					break;
+				}
+				pthread_mutex_lock(&download_ui_lock);
+				int qcount = download_queue_count;
+				pthread_mutex_unlock(&download_ui_lock);
+				if (qcount == 0) {
+					snprintf(result_error, sizeof(result_error), "%s",
+							 tr(seen_tracks > 0 ? "stream_not_in_subscription" : "no_results"));
+					break;
+				}
+			}
+			/* fall through */
 			case JOB_BULK_DOWNLOAD:
-				for (int i = 0; i < bulk_count; i++) {
+				for (int i = 0;; i++) {
 					pthread_mutex_lock(&download_ui_lock);
+					int total_tracks = download_queue_count;
+					if (i >= total_tracks || !download_queue) {
+						pthread_mutex_unlock(&download_ui_lock);
+						break;
+					}
 					download_ui_at = i;
+					tidal_download_track_t track = download_queue[i];
 					pthread_mutex_unlock(&download_ui_lock);
 					if (download_cancelled()) {
 						break;
 					}
-					const tidal_download_track_t *track = &bulk_download_tracks[i];
-					if (track->id <= 0 || !track->streamable) {
+					if (track.id <= 0 || !track.streamable) {
 						continue;
 					}
 					char path[512];
-					if (!tidalcache_find(track->id, path, sizeof(path))) {
+					if (!tidalcache_find(track.id, path, sizeof(path))) {
 						tidal_stream_t *stream = calloc(1, sizeof(*stream));
-						if (!stream || !tidal_track_stream(track->id, stream)) {
+						if (!stream || !tidal_track_stream(track.id, stream)) {
 							const char *why = tidal_last_error();
 							if (!download_cancelled()) {
 								snprintf(result_error, sizeof(result_error), "%s",
@@ -3025,7 +3230,7 @@ static void *worker_main(void *arg) {
 							free(stream);
 							break;
 						}
-						if (!tidalcache_start(track->id, stream, track->duration, false, path, sizeof(path))) {
+						if (!tidalcache_start(track.id, stream, track.duration, false, path, sizeof(path))) {
 							const char *why = tidalcache_last_error();
 							if (!download_cancelled()) {
 								snprintf(result_error, sizeof(result_error), "%s",
@@ -3035,29 +3240,31 @@ static void *worker_main(void *arg) {
 							break;
 						}
 						free(stream);
-						tidalcache_write_sidecars_at(path, track->title, track->artist, track->album, track->album_id,
-												track->track_number, track->duration, NULL);
+						tidalcache_write_sidecars_at(path, track.title, track.artist, track.album, track.album_id,
+												track.track_number, track.duration, NULL);
 						tidalcache_note_played(path);
 						tidalcache_wait_idle();
 						if (download_cancelled()) {
 							break;
 						}
-						if (!tidalcache_find(track->id, path, sizeof(path))) {
-							char why[192] = "";
-							if (!tidalcache_download_error(track->id, why, sizeof(why))) {
-								const char *last = tidalcache_last_error();
-								snprintf(why, sizeof(why), "%s", last && last[0] ? last : tr("download_failed"));
+						if (!tidalcache_find(track.id, path, sizeof(path))) {
+							if (!download_cancelled()) {
+								char why[192] = "";
+								if (!tidalcache_download_error(track.id, why, sizeof(why))) {
+									const char *last = tidalcache_last_error();
+									snprintf(why, sizeof(why), "%s", last && last[0] ? last : tr("download_failed"));
+								}
+								snprintf(result_error, sizeof(result_error), "%s", why);
 							}
-							snprintf(result_error, sizeof(result_error), "%s", why);
 							break;
 						}
 					}
 					char cover_url[TIDAL_URL_MAX] = "";
-					if (track->cover_uuid[0]) {
-						tidal_cover_url(track->cover_uuid, tidal_cover_px(), cover_url, sizeof(cover_url));
+					if (track.cover_uuid[0]) {
+						tidal_cover_url(track.cover_uuid, tidal_cover_px(), cover_url, sizeof(cover_url));
 					}
-					tidalcache_write_sidecars_at(path, track->title, track->artist, track->album,
-										track->album_id, track->track_number, track->duration, cover_url);
+					tidalcache_write_sidecars_at(path, track.title, track.artist, track.album,
+										track.album_id, track.track_number, track.duration, cover_url);
 					pthread_mutex_lock(&download_ui_lock);
 					download_ui_saving = true;
 					pthread_mutex_unlock(&download_ui_lock);
@@ -3065,10 +3272,12 @@ static void *worker_main(void *arg) {
 						pthread_mutex_lock(&download_ui_lock);
 						download_ui_saving = false;
 						pthread_mutex_unlock(&download_ui_lock);
-						char why[192] = "";
-						streamkeep_last_error(why, sizeof(why));
-						snprintf(result_error, sizeof(result_error), "%s",
-								 why[0] ? why : tr("stream_keep_failed"));
+						if (!download_cancelled()) {
+							char why[192] = "";
+							streamkeep_last_error(why, sizeof(why));
+							snprintf(result_error, sizeof(result_error), "%s",
+									 why[0] ? why : tr("stream_keep_failed"));
+						}
 						break;
 					}
 					while (streamkeep_busy()) {
@@ -3079,7 +3288,9 @@ static void *worker_main(void *arg) {
 					pthread_mutex_unlock(&download_ui_lock);
 					char keep_error[192] = "";
 					if (streamkeep_last_error(keep_error, sizeof(keep_error))) {
-						snprintf(result_error, sizeof(result_error), "%s", keep_error);
+						if (!download_cancelled()) {
+							snprintf(result_error, sizeof(result_error), "%s", keep_error);
+						}
 						break;
 					}
 				}
@@ -3105,7 +3316,7 @@ static void *worker_main(void *arg) {
 			snprintf(result_error, sizeof(result_error), "%s", tidal_last_error());
 			n = 0;
 		}
-		if (job.kind != JOB_PLAY && job.kind != JOB_BULK_DOWNLOAD) {
+		if (job.kind != JOB_PLAY && !job_is_download(job.kind)) {
 			// A job that will draw nothing -- an error, or a vanished showcase
 			// -- restores what it saved: the list on screen is still the
 			// previous one, and these numbers must keep describing it. Zero
@@ -3170,7 +3381,7 @@ static bool inflight_valid;
 static bool inflight_is_back; // going back consumes a step instead of adding one
 
 static bool job_is_list(job_kind_t kind) {
-	return kind != JOB_PLAY && kind != JOB_BULK_DOWNLOAD && kind != JOB_LOGIN_BEGIN && kind != JOB_LOGIN_POLL &&
+	return kind != JOB_PLAY && !job_is_download(kind) && kind != JOB_LOGIN_BEGIN && kind != JOB_LOGIN_POLL &&
 		   kind != JOB_NONE;
 }
 
@@ -3355,10 +3566,11 @@ static void row_clicked_cb(lv_event_t *e) {
 
 	case JOB_USER_PLAYLISTS:
 	case JOB_FAV_PLAYLISTS:
-		// The same tracks either way. Which of the two lists the playlist was
-		// opened from says whose it is, and so whether its rows can be taken
-		// out of it.
-		job.kind = list_kind == JOB_FAV_PLAYLISTS ? JOB_FAV_PLAYLIST_TRACKS : JOB_PLAYLIST_TRACKS;
+	case JOB_SEARCH_PLAYLISTS:
+		// The same tracks either way. Only one opened from "My playlists" can
+		// have tracks removed from it; favourites and search results open
+		// read-only.
+		job.kind = list_kind == JOB_USER_PLAYLISTS ? JOB_PLAYLIST_TRACKS : JOB_FAV_PLAYLIST_TRACKS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_playlists[index].id);
 		snprintf(job.text, sizeof(job.text), "%s", result_playlists[index].name);
 		run(&job, "loading");
@@ -3373,11 +3585,13 @@ static void row_clicked_cb(lv_event_t *e) {
 // search
 // ---------------------------------------------------------------------------
 
+#define SEARCH_PILL_COUNT 4
+
 static lv_obj_t *search_field;
 static lv_obj_t *search_clear_btn; // the x that empties it
 static keyboard_t *search_keyboard;
-static int search_kind_index; // 0 tracks, 1 albums, 2 artists
-static lv_obj_t *search_pills[3];
+static int search_kind_index; // 0 tracks, 1 albums, 2 artists, 3 playlists
+static lv_obj_t *search_pills[SEARCH_PILL_COUNT];
 static lv_obj_t *search_history_list;
 static lv_obj_t *search_history_empty;
 
@@ -3468,7 +3682,7 @@ static void history_remember(const char *term) {
 }
 
 static void paint_search_pills(void) {
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < SEARCH_PILL_COUNT; i++) {
 		if (!search_pills[i]) {
 			continue;
 		}
@@ -3483,8 +3697,15 @@ static void search_pill_cb(lv_event_t *e) {
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
 		return;
 	}
-	search_kind_index = (int)(intptr_t)lv_event_get_user_data(e);
+	int idx = (int)(intptr_t)lv_event_get_user_data(e);
+	if (idx < 0 || idx >= SEARCH_PILL_COUNT) {
+		return;
+	}
+	search_kind_index = idx;
 	paint_search_pills();
+	if (search_pills[search_kind_index]) {
+		lv_obj_scroll_to_view(search_pills[search_kind_index], LV_ANIM_OFF);
+	}
 }
 
 // The x is only visible when there is something to clear.
@@ -3539,9 +3760,15 @@ static void search_run(void) {
 	}
 	history_remember(text);
 
+	static const job_kind_t SEARCH_JOBS[SEARCH_PILL_COUNT] = {
+		JOB_SEARCH_TRACKS,
+		JOB_SEARCH_ALBUMS,
+		JOB_SEARCH_ARTISTS,
+		JOB_SEARCH_PLAYLISTS,
+	};
+	int kind = (search_kind_index >= 0 && search_kind_index < SEARCH_PILL_COUNT) ? search_kind_index : 0;
 	job_t job = {0};
-	job.kind = search_kind_index == 1 ? JOB_SEARCH_ALBUMS
-									  : (search_kind_index == 2 ? JOB_SEARCH_ARTISTS : JOB_SEARCH_TRACKS);
+	job.kind = SEARCH_JOBS[kind];
 	snprintf(job.text, sizeof(job.text), "%s", text);
 	// The results get the whole page, as on the local search page: the keyboard
 	// stays up for the next query otherwise, over a list nobody asked to see
@@ -3668,6 +3895,9 @@ static void open_search_cb(lv_event_t *e) {
 	lv_textarea_set_text(search_field, "");
 	keyboard_reset(search_keyboard);
 	refresh_search_clear();
+	if (search_kind_index >= 0 && search_kind_index < SEARCH_PILL_COUNT && search_pills[search_kind_index]) {
+		lv_obj_scroll_to_view(search_pills[search_kind_index], LV_ANIM_OFF);
+	}
 	// The history first, unless there is none to show: then the keyboard is
 	// what the page opens on, and the first tap has something to do.
 	history_load();
@@ -3830,6 +4060,13 @@ static void open_downloads_cb(lv_event_t *e) {
 static void search_loaded_cb(lv_event_t *e) {
 	(void)e;
 	refresh_search_clear();
+	if (search_kind_index >= 0 && search_kind_index < SEARCH_PILL_COUNT && search_pills[search_kind_index]) {
+		lv_obj_t *pill_row = lv_obj_get_parent(search_pills[search_kind_index]);
+		if (pill_row) {
+			lv_obj_update_layout(pill_row);
+		}
+		lv_obj_scroll_to_view(search_pills[search_kind_index], LV_ANIM_OFF);
+	}
 	// Back from the results, the keyboard that was sent away stays away and
 	// the history takes the space it left.
 	if (!keyboard_is_visible(search_keyboard)) {
@@ -3909,8 +4146,9 @@ static void build_search_page(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(pill_row, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(pill_row, 0, 0);
 	lv_obj_set_style_pad_all(pill_row, 0, 0);
-	lv_obj_set_style_pad_column(pill_row, compact ? 6 : 10, 0);
+	lv_obj_set_style_pad_column(pill_row, compact ? 4 : 10, 0);
 	lv_obj_set_scroll_dir(pill_row, LV_DIR_HOR);
+	lv_obj_set_scroll_chain_hor(pill_row, false);
 	lv_obj_set_scrollbar_mode(pill_row, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_event_bubble(pill_row, true);
 	lv_obj_set_flex_flow(pill_row, LV_FLEX_FLOW_ROW);
@@ -3918,14 +4156,15 @@ static void build_search_page(gui_config_t *cfg) {
 
 	// The keys the language files actually carry: "tracks_2" alone was an
 	// untranslated tag, and the pill read as one.
-	static const char *const KINDS[] = {"search_tracks_2", "albums", "artists"};
-	for (int i = 0; i < 3; i++) {
+	static const char *const KINDS[SEARCH_PILL_COUNT] = {"search_tracks_2", "albums", "artists", "playlists"};
+	for (int i = 0; i < SEARCH_PILL_COUNT; i++) {
 		lv_obj_t *pill = lv_btn_create(pill_row);
 		lv_obj_set_size(pill, LV_SIZE_CONTENT, pill_h);
-		lv_obj_set_style_pad_hor(pill, compact ? 12 : 22, 0);
+		lv_obj_set_style_pad_hor(pill, compact ? 10 : 22, 0);
 		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_shadow_width(pill, 0, 0);
 		lv_obj_set_style_border_width(pill, 0, 0);
+		lv_obj_set_event_bubble(pill, true);
 		lv_obj_add_event_cb(pill, search_pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
 
 		lv_obj_t *label = lv_label_create(pill);
@@ -4555,10 +4794,16 @@ static void update_corner_buttons(void) {
 	}
 	tidal_last_network_up = tidal_network_up();
 
-	// The list's own corner, which has no buttons of its own: while rows are
-	// being chosen it holds the tick that asks what to do and the way out, and
-	// its heading gets the width those two are not using. The tick is the same
-	// glyph whatever the list can do; the sheet names the act.
+	// The list's own corner: when not selecting, an album or playlist track
+	// view holds a download button in slot 0; while rows are being chosen it
+	// trades it for the tick that asks what to do and the way out, and its
+	// heading gets the width those buttons are not using.
+	bool show_list_download = !selecting && result_count > 0 &&
+							  (list_kind == JOB_ALBUM_TRACKS || list_kind == JOB_PLAYLIST_TRACKS ||
+							   list_kind == JOB_FAV_PLAYLIST_TRACKS);
+	if (list_download_btn) {
+		lv_obj_set_hidden(list_download_btn, !show_list_download);
+	}
 	if (sel_action_btn) {
 		lv_obj_set_hidden(sel_action_btn, !selecting);
 	}
@@ -4566,7 +4811,7 @@ static void update_corner_buttons(void) {
 		lv_obj_set_hidden(sel_close_btn, !selecting);
 	}
 	if (list_title && page_cfg) {
-		settingsrow_title_corner_slots(list_title, page_cfg, selecting ? 2 : 0);
+		settingsrow_title_corner_slots(list_title, page_cfg, selecting ? 2 : (show_list_download ? 1 : 0));
 	}
 }
 
@@ -5195,6 +5440,18 @@ static void home_loaded_cb(lv_event_t *e) {
 
 // ---------------------------------------------------------------------------
 
+static void list_download_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active() || player_sheet_drag_active() || bulk_running || !have_current_list) {
+		return;
+	}
+	if (list_kind == JOB_ALBUM_TRACKS) {
+		download_collection(JOB_DOWNLOAD_ALBUM, current_list_job.id_text, current_list_job.text);
+	} else if (list_kind == JOB_PLAYLIST_TRACKS || list_kind == JOB_FAV_PLAYLIST_TRACKS) {
+		download_collection(JOB_DOWNLOAD_PLAYLIST, current_list_job.id_text, current_list_job.text);
+	}
+}
+
 static void build_list_page(gui_config_t *cfg) {
 	page_cfg = cfg;
 	list_screen = lv_obj_create(NULL);
@@ -5203,13 +5460,12 @@ static void build_list_page(gui_config_t *cfg) {
 	list_container = settingsrow_page(list_screen, cfg, "tidal");
 	list_title = settingsrow_page_title(list_screen);
 
-	// The list's corner, empty until rows are chosen: the bulk action and the
-	// way out of the mode. Placed and shown by update_corner_buttons().
-	// The tick confirms a selection, as in the file browser and on the podcast
-	// pages; the x abandons it. The plain check, not a circled one: at the
-	// corner's size the ring reads as a filled disc around the mark.
+	// The list's corner: whole-collection download on open albums/playlists,
+	// traded for the selection tick and close button while choosing rows.
+	list_download_btn = corner_button_on(list_screen, cfg, 0, &icon_download, list_download_cb);
 	sel_action_btn = corner_button_on(list_screen, cfg, 0, &icon_check, bulk_sheet_cb);
 	sel_close_btn = corner_button_on(list_screen, cfg, 1, &icon_close, bulk_cancel_cb);
+	lv_obj_set_hidden(list_download_btn, true);
 	lv_obj_set_hidden(sel_action_btn, true);
 	lv_obj_set_hidden(sel_close_btn, true);
 

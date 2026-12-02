@@ -1203,16 +1203,18 @@ static int fetch_list(const char *url, reader_fn read, void *out, int max) {
 // So the type-named envelope is looked up first and the root read when it is
 // absent. One key lookup, and the difference stops mattering.
 static int search(const char *kind, const char *query, int offset, reader_fn read, void *out, int max) {
-	if (!query || !*query || max <= 0) {
+	if (!query || !*query || max <= 0 || offset < 0) {
 		return 0;
 	}
+
+	int limit = max > 50 ? 50 : max;
 
 	char encoded[512];
 	http_url_encode(query, encoded, sizeof(encoded));
 
 	char url[1024];
 	snprintf(url, sizeof(url), "%s/search/%s?countryCode=%s&query=%s&limit=%d&offset=%d", api_url, kind, country(),
-			 encoded, max, offset);
+			 encoded, limit, offset);
 
 	char *body = NULL;
 	json_doc_t doc;
@@ -1221,8 +1223,8 @@ static int search(const char *kind, const char *query, int offset, reader_fn rea
 	}
 
 	int root = json_root(&doc);
-	int bucket = json_get(&doc, root, kind); // "tracks", "albums", "artists"
-	int count = read_items(&doc, bucket >= 0 ? bucket : root, read, out, max);
+	int bucket = json_get(&doc, root, kind); // "tracks", "albums", "artists", "playlists"
+	int count = read_items(&doc, bucket >= 0 ? bucket : root, read, out, limit);
 
 	// Zero results can mean "nothing matched" or "the response was not the shape
 	// expected". From outside they look identical; in the log they do not.
@@ -1245,6 +1247,10 @@ int tidal_search_albums(const char *query, int offset, tidal_album_t *out, int m
 
 int tidal_search_artists(const char *query, int offset, tidal_artist_t *out, int max) {
 	return search("artists", query, offset, artist_reader, out, max);
+}
+
+int tidal_search_playlists(const char *query, int offset, tidal_playlist_t *out, int max) {
+	return search("playlists", query, offset, playlist_reader, out, max);
 }
 
 // ---------------------------------------------------------------------------
@@ -1277,8 +1283,9 @@ int tidal_album_tracks(const char *album_id, int offset, tidal_track_t *out, int
 	// If the album record does not arrive, carry on anyway: the tracks matter
 	// more than the cover, and most of them carry one themselves.
 
+	int limit = max > 100 ? 100 : max;
 	snprintf(url, sizeof(url), "%s/albums/%s/tracks?countryCode=%s&limit=%d&offset=%d", api_url, encoded, country(),
-			 max, offset);
+			 limit, offset);
 
 	body = NULL;
 	if (!api_call(url, &body, &doc)) {
@@ -1287,8 +1294,8 @@ int tidal_album_tracks(const char *album_id, int offset, tidal_track_t *out, int
 
 	int items = json_get(&doc, json_root(&doc), "items");
 	int count = json_len(&doc, items);
-	if (count > max) {
-		count = max;
+	if (count > limit) {
+		count = limit;
 	}
 	for (int i = 0; i < count; i++) {
 		int entry = json_at(&doc, items, i);
@@ -1304,10 +1311,11 @@ int tidal_artist_albums(long artist_id, int offset, tidal_album_t *out, int max)
 	if (max <= 0 || offset < 0) {
 		return 0;
 	}
+	int limit = max > 50 ? 50 : max;
 	char url[768];
 	snprintf(url, sizeof(url), "%s/artists/%ld/albums?countryCode=%s&limit=%d&offset=%d", api_url, artist_id,
-			 country(), max, offset);
-	return fetch_list(url, album_reader, out, max);
+			 country(), limit, offset);
+	return fetch_list(url, album_reader, out, limit);
 }
 
 int tidal_playlist_tracks(const char *playlist_id, int offset, tidal_track_t *out, int max) {
@@ -1336,7 +1344,7 @@ int tidal_playlist_tracks(const char *playlist_id, int offset, tidal_track_t *ou
 // Ordered by date added, newest first, which is the order they are wanted in.
 // Tidal's default is ascending, putting whatever was favourited in 2013 on top.
 static int favorites(const char *kind, int offset, reader_fn read, void *out, int max) {
-	if (max <= 0) {
+	if (max <= 0 || offset < 0) {
 		return 0;
 	}
 	if (!tidal_logged_in()) {
@@ -1344,10 +1352,11 @@ static int favorites(const char *kind, int offset, reader_fn read, void *out, in
 		return -1;
 	}
 
+	int limit = max > 50 ? 50 : max;
 	char url[768];
 	snprintf(url, sizeof(url), "%s/users/%s/favorites/%s?countryCode=%s&limit=%d&offset=%d&order=DATE&orderDirection=DESC",
-			 api_url, user_id, kind, country(), max, offset);
-	return fetch_list(url, read, out, max);
+			 api_url, user_id, kind, country(), limit, offset);
+	return fetch_list(url, read, out, limit);
 }
 
 int tidal_favorite_tracks(int offset, tidal_track_t *out, int max) {
@@ -1374,7 +1383,7 @@ int tidal_favorite_playlists(int offset, tidal_playlist_t *out, int max) {
 }
 
 int tidal_user_playlists(int offset, tidal_playlist_t *out, int max) {
-	if (max <= 0) {
+	if (max <= 0 || offset < 0) {
 		return 0;
 	}
 	if (!tidal_logged_in()) {
@@ -1382,10 +1391,13 @@ int tidal_user_playlists(int offset, tidal_playlist_t *out, int max) {
 		return -1;
 	}
 
+	// Tidal's v1 /users/{id}/playlists endpoint rejects limit > 50, so callers
+	// wanting more must page by offset rather than asking for 60 at once.
+	int limit = max > 50 ? 50 : max;
 	char url[768];
 	snprintf(url, sizeof(url), "%s/users/%s/playlists?countryCode=%s&limit=%d&offset=%d", api_url, user_id, country(),
-			 max, offset);
-	return fetch_list(url, playlist_reader, out, max);
+			 limit, offset);
+	return fetch_list(url, playlist_reader, out, limit);
 }
 
 // Tidal's own featured collections.
@@ -1412,10 +1424,11 @@ int tidal_featured_albums(const char *type, int offset, tidal_album_t *out, int 
 		group = "recommended";
 	}
 
+	int limit = max > 50 ? 50 : max;
 	char url[768];
 	snprintf(url, sizeof(url), "%s/featured/%s/albums?countryCode=%s&limit=%d&offset=%d", api_url, group, country(),
-			 max, offset);
-	return fetch_list(url, album_reader, out, max);
+			 limit, offset);
+	return fetch_list(url, album_reader, out, limit);
 }
 
 // ---------------------------------------------------------------------------
@@ -1877,6 +1890,10 @@ static bool tidal_playlist_create_once(const char *name, char *out_id, size_t ou
 	if (out_id && out_size) {
 		out_id[0] = '\0';
 	}
+	if (!tidal_configured()) {
+		set_error("%s", tr("api_keys_unavailable"));
+		return false;
+	}
 	if (!tidal_logged_in()) {
 		set_error("%s", tr("tidal_not_signed_in"));
 		return false;
@@ -1886,6 +1903,9 @@ static bool tidal_playlist_create_once(const char *name, char *out_id, size_t ou
 		return false;
 	}
 	if (!token_is_fresh() && !token_refresh()) {
+		if (!last_error[0]) {
+			set_error("%s", tr("tidal_session_renew_failed"));
+		}
 		return false;
 	}
 
@@ -1898,54 +1918,69 @@ static bool tidal_playlist_create_once(const char *name, char *out_id, size_t ou
 	char form[512];
 	snprintf(form, sizeof(form), "title=%s&description=", encoded);
 
-	char headers[TIDAL_TOKEN_MAX + 128];
-	build_headers(headers, sizeof(headers));
+	for (int attempt = 0; attempt < 2; attempt++) {
+		char headers[TIDAL_TOKEN_MAX + 128];
+		build_headers(headers, sizeof(headers));
 
-	// allow_empty_body also means "any 2xx will do", which is needed here:
-	// creating a playlist answers 201 Created, not 200. Without it the playlist
-	// really was created on the account while the user was told it had failed --
-	// with the uuid lost, so the tracks meant for it vanished silently.
-	http_req_t req = {
-		.method = "POST",
-		.extra_headers = headers,
-		.body = form,
-		.want_error_body = true,
-		.allow_empty_body = true,
-	};
+		// allow_empty_body also means "any 2xx will do", which is needed here:
+		// creating a playlist answers 201 Created, not 200. Without it the playlist
+		// really was created on the account while the user was told it had failed --
+		// with the uuid lost, so the tracks meant for it vanished silently.
+		http_req_t req = {
+			.method = "POST",
+			.extra_headers = headers,
+			.body = form,
+			.want_error_body = true,
+			.allow_empty_body = true,
+		};
 
-	char *body = NULL;
-	int status = 0;
-	if (!http_request(url, &req, &body, NULL, TIDAL_BODY_LIMIT, TIDAL_TIMEOUT_SECS, &status)) {
-		const char *why = http_last_error();
-		set_error("%s", why && why[0] ? why : tr("tidal_no_reply"));
-		return false;
-	}
+		char *body = NULL;
+		int status = 0;
+		if (!http_request(url, &req, &body, NULL, TIDAL_BODY_LIMIT, TIDAL_TIMEOUT_SECS, &status)) {
+			const char *why = http_last_error();
+			set_error("%s", why && why[0] ? why : tr("tidal_no_reply"));
+			return false;
+		}
 
-	json_doc_t doc;
-	if (!json_parse(body, &doc)) {
-		free(body);
-		set_error("%s", tr("tidal_unreadable_tidal_reply"));
-		return false;
-	}
+		if (status == 401 && attempt == 0) {
+			free(body);
+			if (token_refresh()) {
+				continue;
+			}
+			if (!last_error[0]) {
+				set_error("%s", tr("tidal_session_expired"));
+			}
+			return false;
+		}
 
-	if (status < 200 || status >= 300) {
-		note_api_error(&doc, status);
+		json_doc_t doc;
+		if (!json_parse(body, &doc)) {
+			free(body);
+			set_error("%s", tr("tidal_unreadable_tidal_reply"));
+			return false;
+		}
+
+		if (status < 200 || status >= 300) {
+			note_api_error(&doc, status);
+			api_done(body, &doc);
+			fprintf(stderr, "tidal: POST %s -> %d: %s\n", url, status, last_error);
+			return false;
+		}
+
+		char uuid[TIDAL_ID_MAX] = "";
+		json_obj_str(&doc, json_root(&doc), "uuid", uuid, sizeof(uuid));
 		api_done(body, &doc);
-		return false;
-	}
 
-	char uuid[TIDAL_ID_MAX] = "";
-	json_obj_str(&doc, json_root(&doc), "uuid", uuid, sizeof(uuid));
-	api_done(body, &doc);
-
-	if (!uuid[0]) {
-		set_error("%s", tr("tidal_playlist_unnamed"));
-		return false;
+		if (!uuid[0]) {
+			set_error("%s", tr("tidal_playlist_unnamed"));
+			return false;
+		}
+		if (out_id && out_size) {
+			snprintf(out_id, out_size, "%s", uuid);
+		}
+		return true;
 	}
-	if (out_id && out_size) {
-		snprintf(out_id, out_size, "%s", uuid);
-	}
-	return true;
+	return false;
 }
 
 bool tidal_playlist_create(const char *name, char *out_id, size_t out_size) {
@@ -1968,7 +2003,17 @@ bool tidal_playlist_create(const char *name, char *out_id, size_t out_size) {
 // exactly the semantics needed here, since appending to a playlist has no
 // version it can conflict with.
 static bool tidal_playlist_add_track_once(const char *playlist_id, long track_id) {
+	clear_error();
 	if (!playlist_id || !*playlist_id) {
+		set_error("%s", tr("tidal_playlist_without_id"));
+		return false;
+	}
+	if (track_id <= 0) {
+		set_error("%s", tr("tidal_track_without_id"));
+		return false;
+	}
+	if (!tidal_configured()) {
+		set_error("%s", tr("api_keys_unavailable"));
 		return false;
 	}
 	if (!tidal_logged_in()) {
@@ -1976,6 +2021,9 @@ static bool tidal_playlist_add_track_once(const char *playlist_id, long track_id
 		return false;
 	}
 	if (!token_is_fresh() && !token_refresh()) {
+		if (!last_error[0]) {
+			set_error("%s", tr("tidal_session_renew_failed"));
+		}
 		return false;
 	}
 
@@ -1990,41 +2038,59 @@ static bool tidal_playlist_add_track_once(const char *playlist_id, long track_id
 	char form[256];
 	snprintf(form, sizeof(form), "trackIds=%ld&onArtifactNotFound=SKIP&onDupes=ADD", track_id);
 
-	char headers[TIDAL_TOKEN_MAX + 160];
-	int n = snprintf(headers, sizeof(headers), "Authorization: Bearer %s\r\nIf-None-Match: *\r\n", access_token);
-	if (n <= 0 || (size_t)n >= sizeof(headers)) {
-		set_error("%s", tr("tidal_request_failed"));
-		return false;
-	}
+	for (int attempt = 0; attempt < 2; attempt++) {
+		char base_headers[TIDAL_TOKEN_MAX + 128];
+		build_headers(base_headers, sizeof(base_headers));
 
-	http_req_t req = {
-		.method = "POST",
-		.extra_headers = headers,
-		.body = form,
-		.want_error_body = true,
-		.allow_empty_body = true,
-	};
-
-	char *body = NULL;
-	int status = 0;
-	if (!http_request(url, &req, &body, NULL, TIDAL_BODY_LIMIT, TIDAL_TIMEOUT_SECS, &status)) {
-		const char *why = http_last_error();
-		set_error("%s", why && why[0] ? why : tr("tidal_no_reply"));
-		return false;
-	}
-
-	bool ok = status >= 200 && status < 300;
-	if (!ok) {
-		json_doc_t doc;
-		if (body && body[0] && json_parse(body, &doc)) {
-			note_api_error(&doc, status);
-			json_free(&doc);
-		} else {
-			set_error(tr("tidal_answered_with"), status);
+		char headers[TIDAL_TOKEN_MAX + 160];
+		int n = snprintf(headers, sizeof(headers), "%sIf-None-Match: *\r\n", base_headers);
+		if (n <= 0 || (size_t)n >= sizeof(headers)) {
+			set_error("%s", tr("tidal_request_failed"));
+			return false;
 		}
+
+		http_req_t req = {
+			.method = "POST",
+			.extra_headers = headers,
+			.body = form,
+			.want_error_body = true,
+			.allow_empty_body = true,
+		};
+
+		char *body = NULL;
+		int status = 0;
+		if (!http_request(url, &req, &body, NULL, TIDAL_BODY_LIMIT, TIDAL_TIMEOUT_SECS, &status)) {
+			const char *why = http_last_error();
+			set_error("%s", why && why[0] ? why : tr("tidal_no_reply"));
+			return false;
+		}
+
+		if (status == 401 && attempt == 0) {
+			free(body);
+			if (token_refresh()) {
+				continue;
+			}
+			if (!last_error[0]) {
+				set_error("%s", tr("tidal_session_expired"));
+			}
+			return false;
+		}
+
+		bool ok = status >= 200 && status < 300;
+		if (!ok) {
+			json_doc_t doc;
+			if (body && body[0] && json_parse(body, &doc)) {
+				note_api_error(&doc, status);
+				json_free(&doc);
+			} else {
+				set_error(tr("tidal_answered_with"), status);
+			}
+			fprintf(stderr, "tidal: POST %s -> %d: %s\n", url, status, last_error);
+		}
+		free(body);
+		return ok;
 	}
-	free(body);
-	return ok;
+	return false;
 }
 
 bool tidal_playlist_add_track(const char *playlist_id, long track_id) {

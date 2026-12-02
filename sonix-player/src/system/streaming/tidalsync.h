@@ -80,5 +80,8 @@ void tidalsync_artist_favorite(long artist_id, bool want, tidalsync_done_cb done
 void tidalsync_playlists_refresh(void (*done)(void));
 int tidalsync_playlists(tidal_playlist_t *out, int max);
 bool tidalsync_playlists_known(void);
+bool tidalsync_playlists_loading(void);
+bool tidalsync_playlists_failed(void);
+void tidalsync_playlists_error(char *out, size_t size);
 
 #endif /* TIDALSYNC_H */
