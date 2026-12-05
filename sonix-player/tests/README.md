@@ -128,7 +128,9 @@ Checks include:
 - chunk extensions/trailers, transfer framing never reaching the reader, truncation/empty bodies/error pages, and retry after timeouts inside a chunk size, CRLF and trailer;
 - cancellation during HTTP header setup, a stalled body, and reader starvation, followed by generation-safe reuse;
 - nonmutating playlist next-track look-ahead across repeat/shuffle/ordered modes;
-- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup and unsupported raw codecs.
+- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup, and queueing DSF/DFF as original raw streams.
+
+`make -C sonix-player/tests dsd-stream` also verifies forward-readable DSF and DFF headers and confirms the decoder emits the original DSD bits in alternating DoP frames without requiring a seek back into consumed audio.
 
 ## Bluetooth startup, receive links and coexistence
 

@@ -89,7 +89,16 @@ static void refresh(void) {
 	// host negotiated, so a bit depth printed here would always read 32.
 	char text[64];
 	if (st.dsd) {
-		snprintf(text, sizeof(text), "DSD  %d Hz", st.sample_rate);
+		// DoP carries sixteen DSD bits in each PCM-rate frame. Show the source
+		// rate and multiplier, not the carrier rate selected by the USB host.
+		long long dsd_rate = (long long)st.sample_rate * 16;
+		long long multiple = dsd_rate / 44100;
+		if (dsd_rate > 0 && dsd_rate % 44100 == 0 &&
+			(multiple == 64 || multiple == 128 || multiple == 256)) {
+			snprintf(text, sizeof(text), "DSD%lld  %.1f MHz", multiple, (double)dsd_rate / 1000000.0);
+		} else {
+			snprintf(text, sizeof(text), "DSD (DoP)  %.1f kHz carrier", st.sample_rate / 1000.0);
+		}
 	} else if (st.sample_rate % 1000 == 0) {
 		snprintf(text, sizeof(text), "%d kHz", st.sample_rate / 1000);
 	} else {
