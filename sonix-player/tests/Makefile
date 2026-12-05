@@ -387,9 +387,9 @@ $(BUILD)/test_usbhostprobe: test_usbhostprobe.c $(ROOT)/src/system/audio/usbhost
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_usbhostprobe.c $(LDFLAGS) $(LDLIBS)
 
-# USB DAC PCM uses the same DSP chain while the DSD stream remains untouched.
-# The test includes usbdac.c to exercise its real format gate without building
-# the gadget or opening an audio device.
+# USB DAC PCM uses the same DSP chain while native DSD and marker-confirmed
+# DoP remain untouched. The test includes usbdac.c without building the gadget
+# or opening an audio device.
 .PHONY: usbdac-eq
 usbdac-eq: $(BUILD)/test_usbdac_eq
 	$(BUILD)/test_usbdac_eq

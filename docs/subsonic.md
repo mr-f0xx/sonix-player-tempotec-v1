@@ -18,7 +18,7 @@
 | Opus, 256/320 | `format=opus&maxBitRate=256` or `320` | Server-provided Opus; output is 48 kHz |
 | Raw | `format=raw`, no `maxBitRate` | Original **FLAC, MP3, Opus, DSF or DFF** on a good home network |
 
-The bitrate is a **server-side ceiling**, not a promise that every file will be encoded at that rate. Configure/enable transcoding on Gonic or your compatible server. If the server ignores the requested format, playback refuses the mismatched codec rather than scanning the stream for another decoder.
+The bitrate is a **server-side ceiling**, not a promise that every file will be encoded at that rate. Configure/enable transcoding on Gonic or your compatible server. If the server ignores the requested format, playback refuses the mismatched codec rather than scanning the stream for another decoder. Raw DSD is bandwidth-intensive: stereo DSD128 alone is about **11.3 Mbit/s** before transport overhead. If the Wi-Fi link cannot sustain the source rate, choose MP3/Opus transcoding rather than Raw.
 
 Raw means the original file, **not PCM**. Recognized suffixes are `flac`, `mp3`, `opus`, `dsf` and `dff`; Opus stored as `.ogg` should be transcoded too. DSF/DFF are streamed through the native DSD decoder and packed into DoP without PCM conversion; they require a DoP-capable output. WAV, MP4/AAC/ALAC, Vorbis, APE and other originals are not handled by this forward-readable bridge; choose MP3/Opus transcoding instead. Unsupported raw entries are omitted from a page's playback queue, with an error if the selected track itself is unsupported. A quality change applies to the next queue created by selecting a track, not to a queue already playing.
 

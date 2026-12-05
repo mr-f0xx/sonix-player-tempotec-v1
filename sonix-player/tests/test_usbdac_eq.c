@@ -79,8 +79,37 @@ int main(void) {
 	mseb_set_enabled(true);
 	check_pcm_effect(original, pcm, 440);
 
-	// DSD shares the USB input node but is not PCM. Even with all three effects
-	// enabled, preserve every bit for the DAC's native DSD handling.
+	// DoP is PCM-shaped at the UAC boundary, but marker-confirmed frames must
+	// be detected and bypass DSP just like the driver's native DSD mode.
+	int32_t dop[64 * 2];
+	for (int i = 0; i < 64; i++) {
+		uint32_t marker = (i & 1) ? 0xFA000000u : 0x05000000u;
+		dop[i * 2] = (int32_t)(marker | (uint32_t)i);
+		dop[i * 2 + 1] = (int32_t)(marker | (uint32_t)(i + 0x100));
+	}
+	assert(dop_carrier_rate(176400) && dop_carrier_rate(352800));
+	assert(!dop_carrier_rate(96000) && !dop_carrier_rate(705600));
+	assert(usb_dac_dop_markers(dop, 64));
+	assert(!usb_dac_dop_markers(dop, 31));
+	int32_t bad_dop[64 * 2];
+	memcpy(bad_dop, dop, sizeof(dop));
+	bad_dop[2 * 9] ^= INT32_C(0x01000000); // one broken marker/channel
+	assert(!usb_dac_dop_markers(bad_dop, 64));
+	memcpy(bad_dop, dop, sizeof(dop));
+	bad_dop[2 * 9 + 1] ^= INT32_C(0x01000000); // stereo markers must match
+	assert(!usb_dac_dop_markers(bad_dop, 64));
+	memcpy(pcm, dop, sizeof(dop));
+	process_usb_dac_audio(pcm, 64, 352800, usb_dac_dop_markers(pcm, 64));
+	assert(memcmp(pcm, dop, sizeof(dop)) == 0);
+	for (int i = 0; i < 64; i++) {
+		uint32_t marker = (i & 1) ? 0x00FA0000u : 0x00050000u;
+		dop[i * 2] = (int32_t)(marker | (uint32_t)i);
+		dop[i * 2 + 1] = (int32_t)(marker | (uint32_t)(i + 0x100));
+	}
+	assert(usb_dac_dop_markers(dop, 64)); // 24-bit payload right-aligned in S32
+
+	// Native DSD shares the USB input node but is not PCM. Even with all three
+	// effects enabled, preserve every bit for the DAC's native DSD handling.
 	eq_set_band(5, 12);
 	eq_set_enabled(true);
 	peq_set_enabled(true);
@@ -99,6 +128,6 @@ int main(void) {
 	process_usb_dac_audio(pcm, FRAMES, RATE, false);
 	assert(memcmp(pcm, original, sizeof(pcm)) == 0);
 
-	printf("usbdac: GEQ, PEQ and MSEB applied to PCM; DSD left untouched\n");
+	printf("usbdac: DSP applies to PCM; native DSD and marker-confirmed DoP stay bit-exact\n");
 	return 0;
 }

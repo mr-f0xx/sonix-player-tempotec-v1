@@ -5414,12 +5414,14 @@ tightened further if the hardware allows it.
 
 ## DSD over USB DAC and Subsonic raw streams (issue #554)
 
-A USB-DAC DoP stream was being classified from its carrier sample rate alone.
-That made DSD128 at a 352.8 kHz carrier use the high-rate PCM LED state. The
-USB-DAC LED update now carries the detected DSD flag from `usbdac_state_t`, so
-DoP takes the same steady-white DSD state as local DSD playback. The DAC page
-reports the inferred DSD multiplier and source rate (for example, `DSD128
-5.6 MHz`) rather than mislabeling the 352.8 kHz DoP carrier as the DSD rate.
+A USB-DAC DoP stream is reported by UAC as ordinary PCM; the native-DSD flag
+alone therefore missed HiFier's DoP output, leaving the LED in the PCM color and
+allowing DSP to corrupt the payload. The USB-DAC worker now validates the
+alternating DoP marker bytes in both channels at its supported 176.4/352.8 kHz
+carrier rates before any DSP, then latches the stream as DSD until the USB format
+changes. This preserves the words bit-for-bit and updates `usbdac_state_t`, so
+the LED uses steady white and the DAC page reports the inferred DSD multiplier
+and source rate (for example, `DSD128 5.6 MHz`) instead of the carrier rate.
 
 Raw Subsonic streaming and downloads previously rejected DSF/DFF by suffix,
 even though the local DSD decoder already understands both containers. The DSD
@@ -5431,8 +5433,9 @@ output when the selected route supports it. Other raw formats without a
 streaming decoder remain rejected, and the existing RAM bound is unchanged.
 
 `make -C sonix-player/tests dsd-stream test subsonicdl tags led-telemetry`
-passes. The new forward-only DSF fixture verifies header parsing and alternating
-DoP markers; Subsonic tests check DSF/DFF queue and download-path acceptance;
-LED telemetry checks the distinct USB-DAC DSD indication. Physical V1/HiFier and
-Navidrome validation is still needed to confirm the DAC's LED color and the
-server's `format=raw` behavior on the reported setup.
+passes. The new forward-readable DSF/DFF fixtures verify header parsing and
+bit-exact alternating DoP markers; Subsonic tests check DSF/DFF queue and
+download-path acceptance; LED telemetry checks the white DSD indication. The
+USB-DAC test also confirms DoP marker recognition and DSP bypass. Physical
+V1/HiFier and Navidrome testing is still needed to confirm behavior on the
+reported setup.
