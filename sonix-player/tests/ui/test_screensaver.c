@@ -669,6 +669,7 @@ static void check_settings_card(const char *language_dir) {
 	lv_obj_t *neon = settingsrow_pill(viz_pills, "screensaver_viz_neon", SCREENSAVER_VIZ_STYLE_NEON, noop_cb);
 	lv_obj_t *led = settingsrow_pill(viz_pills, "screensaver_viz_led", SCREENSAVER_VIZ_STYLE_LED, noop_cb);
 	lv_obj_t *itunes = settingsrow_pill(viz_pills, "screensaver_viz_filaments", SCREENSAVER_VIZ_STYLE_FILAMENTS, noop_cb);
+	lv_obj_t *pulse = settingsrow_pill(viz_pills, "screensaver_viz_pulse_lines", SCREENSAVER_VIZ_STYLE_PULSE_LINES, noop_cb);
 	lv_obj_t *layer_pills = NULL;
 	lv_obj_t *layer_group = settingsrow_pills_group(viz_card, "screensaver_viz_layers", &layer_pills);
 	settingsrow_pill(layer_pills, "screensaver_viz_sharp", FILAMENTS_SHARP, noop_cb);
@@ -683,6 +684,8 @@ static void check_settings_card(const char *language_dir) {
 	assert(lv_obj_get_parent(neon) == viz_pills && lv_obj_get_parent(led) == viz_pills);
 	assert(strcmp(lv_label_get_text(lv_obj_get_child(neon, 0)), "Neon") == 0);
 	assert(strcmp(lv_label_get_text(lv_obj_get_child(led, 0)), "LED") == 0);
+	assert(strcmp(lv_label_get_text(lv_obj_get_child(itunes, 0)), "iTunes") == 0);
+	assert(strcmp(lv_label_get_text(lv_obj_get_child(pulse, 0)), "Pulse Lines") == 0);
 
 	assert(lv_obj_get_parent(group) == card && lv_obj_get_parent(style_pills) == group);
 	lv_obj_t *caption = lv_obj_get_child(group, 0);
@@ -718,7 +721,7 @@ static void check_settings_card(const char *language_dir) {
 	// bare tag -- and what is on screen follows a switch.
 	const char *keys[] = {"screensaver_album_art", "screensaver_style_fill", "screensaver_style_framed",
 						  "screensaver_source_auto",
-						  "screensaver_viz_neon", "screensaver_viz_led", "screensaver_viz_filaments",
+						  "screensaver_viz_neon", "screensaver_viz_led", "screensaver_viz_filaments", "screensaver_viz_pulse_lines",
 						  "screensaver_viz_fullscreen", "screensaver_chevron", "screensaver_viz_layers", "screensaver_viz_sharp",
 						  "screensaver_viz_soft", "screensaver_viz_sparks", "screensaver_viz_tunnel"};
 	DIR *dir = opendir(language_dir);
@@ -742,6 +745,7 @@ static void check_settings_card(const char *language_dir) {
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(neon, 0)), tr("screensaver_viz_neon")) == 0);
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(led, 0)), tr("screensaver_viz_led")) == 0);
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(itunes, 0)), tr("screensaver_viz_filaments")) == 0);
+		assert(strcmp(lv_label_get_text(lv_obj_get_child(pulse, 0)), tr("screensaver_viz_pulse_lines")) == 0);
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(full_row, 0)), tr("screensaver_viz_fullscreen")) == 0);
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(chevron_row, 0)), tr("screensaver_chevron")) == 0);
 		assert(strcmp(lv_label_get_text(lv_obj_get_child(layer_group, 0)), tr("screensaver_viz_layers")) == 0);
@@ -1374,6 +1378,59 @@ int main(int argc, char **argv) {
 	pump(50);
 	lv_obj_update_layout(saver_obj());
 	assert(!lv_obj_is_hidden(info_strip()) && lv_obj_get_height(filaments) == screen_h - strip_h);
+
+	/* Pulse Lines: the same shared capture, drawn as one RGB565 image of
+	 * stacked ridges, at the V1's panel size at most. */
+	screensaver_set_visualizer_fullscreen(true);
+	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_PULSE_LINES);
+	assert(lv_obj_is_hidden(rail) && lv_obj_is_hidden(led_layer_of(spectrum)));
+	for (int i = 0; i < 4096; i++) {
+		pcm[2 * i] = pcm[2 * i + 1] = (int16_t)(5000 * sin(2 * 3.14159265 * 85 * i / 44100));
+	}
+	visualizer_feed(pcm, 4096, 2, 16, 44100);
+	uint8_t pulse_bands[VISUALIZER_PULSE_BANDS];
+	visualizer_pulse_levels(pulse_bands);
+	assert(pulse_bands[0] > 0);
+	pump(300);
+	lv_obj_t *pulse = lv_obj_get_child(spectrum, -1);
+	assert(lv_obj_check_type(pulse, &lv_image_class) && !lv_obj_is_hidden(pulse));
+	const lv_image_dsc_t *ridges = lv_image_get_src(pulse);
+	assert(ridges && ridges->header.cf == LV_COLOR_FORMAT_RGB565);
+	assert(ridges->header.w <= 240 && ridges->header.h <= 320);
+	assert(ridges->header.w == screen_w && ridges->header.h == screen_h);
+	lv_obj_update_layout(saver_obj());
+	assert(lv_obj_get_width(pulse) == screen_w && lv_obj_get_height(pulse) == screen_h);
+	lv_draw_buf_t *ridge_shot = lv_snapshot_take(saver_obj(), LV_COLOR_FORMAT_RGB565);
+	assert(ridge_shot);
+	int ridge_pixels = 0;
+	for (int y = screen_h - strip_h; y < screen_h - 36; y++) {
+		const uint16_t *row = (const uint16_t *)(ridge_shot->data + y * ridge_shot->header.stride);
+		for (int x = 0; x < screen_w; x++) if (row[x]) ridge_pixels++;
+	}
+	assert(ridge_pixels > 100); // drawn in the region previously reserved for the strip
+	lv_draw_buf_destroy(ridge_shot);
+	dump_snapshot("pulse-lines-full-screen");
+
+	// The style switch and the idle note both drop the ridges' image.
+	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_NEON);
+	assert(lv_image_get_src(pulse) == NULL);
+	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_PULSE_LINES);
+	pump(50);
+	assert(lv_image_get_src(pulse));
+	state.status = AUDIO_STATUS_PAUSED;
+	pump(50);
+	assert(lv_image_get_src(pulse) == NULL && !lv_obj_is_hidden(idle_note));
+	state.status = AUDIO_STATUS_PLAYING;
+	screensaver_set_visualizer_fullscreen(false);
+	pump(50);
+	lv_obj_update_layout(saver_obj());
+	assert(!lv_obj_is_hidden(info_strip()) && lv_obj_get_height(pulse) == screen_h - strip_h);
+	pump(50);
+	assert(lv_image_get_src(pulse));
+	assert(lv_obj_get_height(pulse) == screen_h - strip_h);
+	// Leave iTunes selected for the sections below, as the filaments block did.
+	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_FILAMENTS);
+	assert(lv_image_get_src(pulse) == NULL);
 
 	// Hide the whole hint, including its background, regardless of source.
 	screensaver_set_show_chevron(false);
