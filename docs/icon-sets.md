@@ -1,8 +1,9 @@
 # Icon sets
 
 An icon set changes the artwork of the whole interface from the SD card —
-no firmware rebuild, no flashing. Four sets ship with this player, one for
-each ready-made theme palette:
+no firmware rebuild, no flashing. Five sets ship with this player: four, one
+for each ready-made theme palette, and **`simpledark`**, the glyph art of
+Joseph Malam's Sonix Visualiser fork rendered in its own gradient colours:
 
 | Set | Matches | Palette source |
 | --- | --- | --- |
@@ -10,6 +11,14 @@ each ready-made theme palette:
 | `rose-pine` | examples/themes/rose-pine.ini | [rosepinetheme.com](https://rosepinetheme.com/palette) |
 | `dracula` | examples/themes/dracula.ini | [draculatheme.com/spec](https://draculatheme.com/spec) |
 | `catppuccin-mocha` | examples/themes/catppuccin-mocha.ini | [catppuccin.com](https://catppuccin.com/palette) |
+| `simpledark` | any dark theme | [sonix-visualiser](https://github.com/josephmalam/sonix-visualiser) SimpleDark gradient stops |
+
+The `simpledark` set is built from the fork's own cherry-picked glyphs
+(Material Symbols Rounded, kept in `assets/icons/simpledark-*.svg` and
+`assets/icons/home-*.svg`): the function-matched glyphs it ships artwork for
+are rendered in that artwork's colours, the rest in the set's sampled ink
+(`#e3e8ed` on a dark field). The fork's gradient stops are what its
+`palette.ini` carries.
 
 ## Choosing one
 
@@ -82,7 +91,7 @@ python3 tools/gen_icon_sets.py            # writes examples/icon-sets/
 python3 tools/gen_icon_sets.py --check    # verifies palette and file sizes
 ```
 
-`tools/gen_icon_sets.py` holds the four palettes and the role table (which
+`tools/gen_icon_sets.py` holds the palettes and the role table (which
 icon wears green, which wears amber, ...); `tools/svg_to_lvgl.py` holds the
 list of swappable ids, so new glyphs in `assets/icons/` show up in the sets
 when it runs. Icons a set doesn't cover always fall back to the built-in

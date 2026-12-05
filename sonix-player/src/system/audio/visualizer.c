@@ -176,6 +176,23 @@ void visualizer_led_levels(uint8_t levels[VISUALIZER_LED_BANDS]) {
         levels[b] = band_level(data, rate, freq[b], gain[b]);
 }
 
+void visualizer_pulse_levels(uint8_t levels[VISUALIZER_PULSE_BANDS]) {
+    float data[WINDOW]; int rate;
+    memset(levels, 0, VISUALIZER_PULSE_BANDS);
+    if (!spectral_window(data, &rate, VISUALIZER_SCREENSAVER, SCREEN_MAX_AGE_MS)) return;
+    // Sixteen bands over the Pulse Lines edges from Joseph Malam's fork
+    // (0, 90, 140, ..., 4750, 6500 Hz), read at each band's geometric centre
+    // through the same Hann-windowed Goertzel filters and log law as Neon
+    // and LED, instead of the fork's FFT -- one analysis path for all three
+    // screensaver styles, at the same 256-sample window they already share.
+    static const float freq[VISUALIZER_PULSE_BANDS] = {64, 112, 167, 232, 312, 416, 550, 719,
+                                                       937, 1220, 1582, 2039, 2620, 3342, 4226, 5556};
+    static const float gain[VISUALIZER_PULSE_BANDS] = {3.3f, 2.6f, 2.1f, 1.8f, 1.5f, 1.28f, 1.05f, 0.88f,
+                                                       0.72f, 0.60f, 0.50f, 0.42f, 0.36f, 0.31f, 0.28f, 0.24f};
+    for (int b = 0; b < VISUALIZER_PULSE_BANDS; b++)
+        levels[b] = band_level(data, rate, freq[b], gain[b]);
+}
+
 uint8_t visualizer_bass_level(void) {
     float data[WINDOW]; int rate;
     if (!spectral_window(data, &rate, VISUALIZER_STATUS_LED_BASS, LED_MAX_AGE_MS)) return 0;
