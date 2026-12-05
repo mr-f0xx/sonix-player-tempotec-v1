@@ -623,10 +623,14 @@ static void test_leases(void) {
 
 	subsonic_set_quality((subsonic_quality_t){SUBSONIC_FORMAT_RAW, 256});
 	strcpy(tracks[1].suffix, "dsf");
-	assert(!subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
-	assert(strcmp(error, "subsonic_raw_unsupported") == 0);
+	assert(subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
+	assert(count == 2 && selected == 1 && strstr(paths[1], ".dsf"));
+	strcpy(tracks[1].suffix, "dff");
+	assert(subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
+	assert(count == 2 && selected == 1 && strstr(paths[1], ".dff"));
+	strcpy(tracks[1].suffix, "dsf");
 	assert(subsonicstream_queue(tracks, 2, 0, paths, pointers, &count, &selected, error, sizeof(error)));
-	assert(count == 1 && strstr(paths[0], ".flac"));
+	assert(count == 2 && selected == 0 && strstr(paths[0], ".flac") && strstr(paths[1], ".dsf"));
 	assert(subsonicstream_prepare(paths[0], sizeof(paths[0])));
 	first = subsonicstream_acquire(paths[0], NULL, NULL);
 	assert(first); // reset while an outgoing decoder still owns its source

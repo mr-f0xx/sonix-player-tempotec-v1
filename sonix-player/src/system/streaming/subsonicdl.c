@@ -124,6 +124,12 @@ static const char *extension_for(const subsonic_entry_t *track, subsonic_quality
 	if (strcasecmp(track->suffix, "opus") == 0) {
 		return "opus";
 	}
+	if (strcasecmp(track->suffix, "dsf") == 0) {
+		return "dsf";
+	}
+	if (strcasecmp(track->suffix, "dff") == 0) {
+		return "dff";
+	}
 	return NULL;
 }
 

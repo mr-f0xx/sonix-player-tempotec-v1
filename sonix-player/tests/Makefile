@@ -26,8 +26,9 @@ CORE = $(ROOT)/src/system/streaming/subsonic.c \
 
 .PHONY: test sanitize clean extractkeys qobuz gbdb sdhealth sdhealth-keys
 
-test: $(BUILD)/test_subsonic
+test: $(BUILD)/test_subsonic $(BUILD)/test_dsd_stream
 	python3 run_subsonic_tests.py $(BUILD)/test_subsonic
+	$(BUILD)/test_dsd_stream
 
 # Tape Deck worker tests: a fake capture/output PCM and a real temporary card.
 .PHONY: tapedeck tools-ui
@@ -659,6 +660,16 @@ $(BUILD)/test_lrclib: $(LRCLIB_SRC) $(ROOT)/src/system/library/lrclib.c \
                       $(ROOT)/src/system/library/lrclib.h $(ROOT)/src/system/core/json.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(LRCLIB_SRC) $(LDFLAGS) $(LDLIBS)
+
+# DSD's forward-only network source must preserve the original bits while
+# parsing a DSF header and packing alternating DoP markers.
+.PHONY: dsd-stream
+dsd-stream: $(BUILD)/test_dsd_stream
+	$(BUILD)/test_dsd_stream
+
+$(BUILD)/test_dsd_stream: test_dsd_stream.c $(ROOT)/src/system/decode/dsd.c $(ROOT)/src/system/decode/dsd.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_dsd_stream.c $(ROOT)/src/system/decode/dsd.c $(LDFLAGS) $(LDLIBS)
 
 # Tag reading, format sniffing, streaming Ogg comments and FLAC/Ogg ID3 skipping
 # across real containers and V1 tagdate rules. Plain C, no external codec libs.

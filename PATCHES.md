@@ -5411,3 +5411,28 @@ already known to run, not from a fresh host-to-ear measurement. Please confirm
 on a V1 that Low latency now plays without freezing at 48 kHz and a higher rate,
 and report the audible delay versus the standard profile so the floor can be
 tightened further if the hardware allows it.
+
+## DSD over USB DAC and Subsonic raw streams (issue #554)
+
+A USB-DAC DoP stream was being classified from its carrier sample rate alone.
+That made DSD128 at a 352.8 kHz carrier use the high-rate PCM LED state. The
+USB-DAC LED update now carries the detected DSD flag from `usbdac_state_t`, so
+DoP takes the same steady-white DSD state as local DSD playback. The DAC page
+reports the inferred DSD multiplier and source rate (for example, `DSD128
+5.6 MHz`) rather than mislabeling the 352.8 kHz DoP carrier as the DSD rate.
+
+Raw Subsonic streaming and downloads previously rejected DSF/DFF by suffix,
+even though the local DSD decoder already understands both containers. The DSD
+reader now accepts a caller-owned forward byte source as well as a file, using
+only forward absolute reads/seeks compatible with the bounded stream bridge.
+The Subsonic raw queue, buffered decoder and download naming now pass DSF/DFF
+through without server transcoding or PCM conversion; DoP remains the native
+output when the selected route supports it. Other raw formats without a
+streaming decoder remain rejected, and the existing RAM bound is unchanged.
+
+`make -C sonix-player/tests dsd-stream test subsonicdl tags led-telemetry`
+passes. The new forward-only DSF fixture verifies header parsing and alternating
+DoP markers; Subsonic tests check DSF/DFF queue and download-path acceptance;
+LED telemetry checks the distinct USB-DAC DSD indication. Physical V1/HiFier and
+Navidrome validation is still needed to confirm the DAC's LED color and the
+server's `format=raw` behavior on the reported setup.
