@@ -7,8 +7,9 @@
 // budget, following screensaver_filaments.c.
 // Modified 2026-12-05 (smoother pass): alpha-blended coverage edges instead
 // of additive streaks at ridge overlaps, an ambient background gradient that
-// breathes with the bass, a brighter apex line per ridge, and a wider ink
-// ramp so quiet lanes stay readable and loud ones reach near-white.
+// breathes with the bass, a 1-2-1 smoothing pass over each ridge spine, less
+// high-frequency ripple, and an energy-driven ink ramp so the top lanes no
+// longer read as a darker band.
 #include "screensaver_pulse.h"
 #include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
@@ -164,10 +165,8 @@ static void fill_background(void) {
 
 // Each column owns the two half-segments to its neighbours. Fill between
 // their midpoints and the sample so steep peaks stay connected. The horizon
-// clips the stroke against traces already drawn in front of it. The apex of
-// the stroke is painted in `crest`, a brighter shade of the same ink, so each
-// ridge keeps a thin lit edge above its fill.
-static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink, uint16_t crest) {
+// clips the stroke against traces already drawn in front of it.
+static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink) {
 	int left = trace[0];
 	for (int x = 0; x < width; x++) {
 		int sample = trace[x];
@@ -188,9 +187,6 @@ static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink, uint1
 				coverage = (unsigned)bottom & (SUBPIXEL - 1);
 			}
 			alpha_blend(&pixels[y * width + x], ink, coverage);
-		}
-		if (first >= 0 && first <= stop) {
-			alpha_blend(&pixels[first * width + x], crest, SUBPIXEL - (SUBPIXEL * 3) / 5);
 		}
 		horizon[x] = LV_MIN(horizon[x], first);
 	}
@@ -242,13 +238,11 @@ static void draw_pulse_lines(void) {
 		float lift = .80f * fminf(height * (.035f + .126f * energy), baseline * .88f);
 		float ripple_rate = 11 + 9 * ridge->phase;
 		float detail_rate = 4.6f + 2.6f * (1 - lane) + 3.5f * ridge->phase;
-		// The quietest lanes stay a dim green-grey; peak lanes climb toward
-		// near-white green, with the apex highlight painted just above that.
-		unsigned level = 18 + (unsigned)(8 * lane + 13 * energy);
+		// Energy drives the ink, with only a hint of lane depth: the top of
+		// the stack reads as bright as the foot.
+		unsigned level = 21 + (unsigned)(3 * lane + 12 * energy);
 		unsigned red = LV_MIN(31, level), green = LV_MIN(63, level * 2);
 		uint16_t ink = (uint16_t)rgb565(red, green, red);
-		unsigned hi = LV_MIN(31, level + 4);
-		uint16_t crest = (uint16_t)rgb565(hi, LV_MIN(63, hi * 2), hi);
 
 		float position[RIDGE_MAX_PEAKS], left_slope[RIDGE_MAX_PEAKS], right_slope[RIDGE_MAX_PEAKS];
 		float amplitude[RIDGE_MAX_PEAKS];
@@ -267,8 +261,8 @@ static void draw_pulse_lines(void) {
 			float distance = (u - center) * inv_radius;
 			float edge = fminf(1, 20 * fminf(u, 1 - u));
 			float y = baseline + edge * (.62f * wave(u * (2.5f + 3 * ridge->phase) + lane_phase) +
-										 .36f * wave(u * ripple_rate - 2 * lane_phase) +
-										 .15f * wave(u * (ripple_rate * 1.9f + 5) + ridge->phase));
+										 .30f * wave(u * ripple_rate - 2 * lane_phase) +
+										 .11f * wave(u * (ripple_rate * 1.9f + 5) + ridge->phase));
 			if (fabsf(distance) < 1) {
 				float crest = 0;
 				for (unsigned i = 0; i < ridge->count; i++) {
@@ -288,7 +282,15 @@ static void draw_pulse_lines(void) {
 			}
 			trace[x] = (int)(y * SUBPIXEL);
 		}
-		draw_pulse_trace(trace, horizon, ink, crest);
+		// One 1-2-1 pass over the spine takes the jitter off the sub-pixel
+		// edges, so the lanes glide instead of boiling in place.
+		int smooth[width];
+		smooth[0] = trace[0];
+		for (int x = 1; x < width - 1; x++) {
+			smooth[x] = (trace[x - 1] + 2 * trace[x] + trace[x + 1]) / 4;
+		}
+		smooth[width - 1] = trace[width - 1];
+		draw_pulse_trace(smooth, horizon, ink);
 	}
 }
 
