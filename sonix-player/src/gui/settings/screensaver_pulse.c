@@ -5,6 +5,10 @@
 // Modified 2026-12-05: screensaver lifecycle, shared PCM analysis (the
 // fork's 16-band FFT read as Goertzel bands in visualizer.c) and V1 draw
 // budget, following screensaver_filaments.c.
+// Modified 2026-12-05 (smoother pass): alpha-blended coverage edges instead
+// of additive streaks at ridge overlaps, an ambient background gradient that
+// breathes with the bass, a brighter apex line per ridge, and a wider ink
+// ramp so quiet lanes stay readable and loud ones reach near-white.
 #include "screensaver_pulse.h"
 #include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
@@ -104,10 +108,10 @@ static void advance_motion(float elapsed) {
 	// fall slows toward the top of the stack, as in the fork: bass lanes
 	// settle quickly, treble lanes linger.
 	for (int b = 0; b < VISUALIZER_PULSE_BANDS; b++)
-		pulse_level[b] = follow(pulse_level[b], pulse_target[b], elapsed, 8, 105 + b * 3);
-	bass = follow(bass, target_bass, elapsed, 60, 145);
-	mid = follow(mid, target_mid, elapsed, 95, 180);
-	treble = follow(treble, target_treble, elapsed, 75, 150);
+		pulse_level[b] = follow(pulse_level[b], pulse_target[b], elapsed, 22, 115 + b * 3);
+	bass = follow(bass, target_bass, elapsed, 75, 155);
+	mid = follow(mid, target_mid, elapsed, 115, 190);
+	treble = follow(treble, target_treble, elapsed, 90, 160);
 
 	float step = elapsed / MOTION_STEP_MS;
 	drift += (.0012f + .0011f * bass) * step;
@@ -122,33 +126,48 @@ static unsigned rgb565(unsigned r, unsigned g, unsigned b) {
 	return (r << 11) | (g << 5) | b;
 }
 
-static void blend_pixel(uint16_t *dst, uint16_t ink) {
-	unsigned old = *dst;
-	unsigned r = (old >> 11) + (ink >> 11);
-	unsigned g = ((old >> 5) & 63) + ((ink >> 5) & 63);
-	unsigned b = (old & 31) + (ink & 31);
-	*dst = (uint16_t)rgb565(r > 31 ? 31 : r, g > 63 ? 63 : g, b > 31 ? 31 : b);
-}
-
-static void point(int x, int y, uint16_t ink) {
-	if ((unsigned)x < (unsigned)width && (unsigned)y < (unsigned)height) {
-		blend_pixel(&pixels[y * width + x], ink);
+// Coverage-weighted alpha blend: dst = ink*c + dst*(1-c), per channel, c in
+// 0..SUBPIXEL. The edges of a trace are painted with the fraction of the
+// pixel they cover, so a ridge drawn over another ridge reads as lying on
+// top of it instead of streaking light into it.
+static void alpha_blend(uint16_t *dst, uint16_t ink, unsigned coverage) {
+	if (coverage >= SUBPIXEL) {
+		*dst = ink;
+		return;
 	}
+	unsigned old = *dst;
+	unsigned inv = SUBPIXEL - coverage;
+	unsigned dr = (old >> 11) & 31, dg = (old >> 5) & 63, db = old & 31;
+	unsigned ir = (ink >> 11) & 31, ig = (ink >> 5) & 63, ib = ink & 31;
+	unsigned r = (ir * coverage + dr * inv + SUBPIXEL / 2) >> SUBPIXEL_BITS;
+	unsigned g = (ig * coverage + dg * inv + SUBPIXEL / 2) >> SUBPIXEL_BITS;
+	unsigned b = (ib * coverage + db * inv + SUBPIXEL / 2) >> SUBPIXEL_BITS;
+	*dst = (uint16_t)rgb565(r, g, b);
 }
 
-static void point_coverage(bool steep, int axis, int across, uint16_t ink, unsigned coverage) {
-	unsigned color = rgb565(((ink >> 11) * coverage + SUBPIXEL / 2) >> SUBPIXEL_BITS,
-							(((ink >> 5) & 63) * coverage + SUBPIXEL / 2) >> SUBPIXEL_BITS,
-							((ink & 31) * coverage + SUBPIXEL / 2) >> SUBPIXEL_BITS);
-	if (color) {
-		point(steep ? across : axis, steep ? axis : across, (uint16_t)color);
+static void fill_background(void) {
+	// A near-black green-grey that lifts toward the foot of the stack with
+	// the bass: the lanes never float on pure black, and the bottom of the
+	// frame glows a little on a loud passage.
+	int denom = LV_MAX(1, height - 1);
+	unsigned floor_green = 2 + (unsigned)(2 * bass);
+	for (int y = 0; y < height; y++) {
+		float t = (float)y / denom;
+		unsigned g = 2 + (unsigned)((floor_green - 2) * t);
+		uint16_t c = (uint16_t)rgb565(g >> 3, g, g >> 2);
+		uint16_t *row = pixels + (size_t)y * width;
+		for (int x = 0; x < width; x++) {
+			row[x] = c;
+		}
 	}
 }
 
 // Each column owns the two half-segments to its neighbours. Fill between
 // their midpoints and the sample so steep peaks stay connected. The horizon
-// clips the stroke against traces already drawn in front of it.
-static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink) {
+// clips the stroke against traces already drawn in front of it. The apex of
+// the stroke is painted in `crest`, a brighter shade of the same ink, so each
+// ridge keeps a thin lit edge above its fill.
+static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink, uint16_t crest) {
 	int left = trace[0];
 	for (int x = 0; x < width; x++) {
 		int sample = trace[x];
@@ -168,11 +187,10 @@ static void draw_pulse_trace(const int *trace, int *horizon, uint16_t ink) {
 			if (y == last && (bottom & (SUBPIXEL - 1))) {
 				coverage = (unsigned)bottom & (SUBPIXEL - 1);
 			}
-			if (coverage == SUBPIXEL) {
-				pixels[y * width + x] = ink;
-			} else {
-				point_coverage(false, x, y, ink, coverage);
-			}
+			alpha_blend(&pixels[y * width + x], ink, coverage);
+		}
+		if (first >= 0 && first <= stop) {
+			alpha_blend(&pixels[first * width + x], crest, SUBPIXEL - (SUBPIXEL * 3) / 5);
 		}
 		horizon[x] = LV_MIN(horizon[x], first);
 	}
@@ -201,7 +219,7 @@ static void init_pulse_ridges(void) {
 
 // Bass occupies the bottom of the stack, with narrower contours near the top.
 static void draw_pulse_lines(void) {
-	memset(pixels, 0, (size_t)width * height * sizeof(*pixels));
+	fill_background();
 
 	int trace[width];
 	int horizon[width];
@@ -224,8 +242,13 @@ static void draw_pulse_lines(void) {
 		float lift = .80f * fminf(height * (.035f + .126f * energy), baseline * .88f);
 		float ripple_rate = 11 + 9 * ridge->phase;
 		float detail_rate = 4.6f + 2.6f * (1 - lane) + 3.5f * ridge->phase;
-		unsigned value = 18 + (unsigned)(6 * lane + 7 * energy);
-		uint16_t ink = (uint16_t)rgb565(value, value * 2, value);
+		// The quietest lanes stay a dim green-grey; peak lanes climb toward
+		// near-white green, with the apex highlight painted just above that.
+		unsigned level = 18 + (unsigned)(8 * lane + 13 * energy);
+		unsigned red = LV_MIN(31, level), green = LV_MIN(63, level * 2);
+		uint16_t ink = (uint16_t)rgb565(red, green, red);
+		unsigned hi = LV_MIN(31, level + 4);
+		uint16_t crest = (uint16_t)rgb565(hi, LV_MIN(63, hi * 2), hi);
 
 		float position[RIDGE_MAX_PEAKS], left_slope[RIDGE_MAX_PEAKS], right_slope[RIDGE_MAX_PEAKS];
 		float amplitude[RIDGE_MAX_PEAKS];
@@ -265,7 +288,7 @@ static void draw_pulse_lines(void) {
 			}
 			trace[x] = (int)(y * SUBPIXEL);
 		}
-		draw_pulse_trace(trace, horizon, ink);
+		draw_pulse_trace(trace, horizon, ink, crest);
 	}
 }
 
