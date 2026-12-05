@@ -1,8 +1,7 @@
-// USB DAC's opt-in low-latency profile: defaults, persistence and the
-// existing explicit output-buffer override. The profile is kept off unless a
-// user enables it; its buffer request is 46 ms instead of the normal 80 ms.
-// (It was 20 ms until issue #545: that forced ~5 ms periods the AIC cannot
-// run, stalling the output and freezing the player on a real V1.)
+// USB DAC's opt-in low-latency profile: defaults, persistence, soc_aic.ko
+// hrtimer safety across all UAC2 sample rates, and the existing explicit
+// output-buffer override. It remains off unless enabled; its request is 46 ms
+// rather than the normal 80 ms, preserving the V1-safe floor from issue #545.
 #define _GNU_SOURCE 1
 #include "../src/system/audio/usbdac.c"
 
@@ -27,6 +26,35 @@ static void reset_buffer_requests(int refuse_ms) {
 	memset(buffer_requests, 0, sizeof(buffer_requests));
 	buffer_request_count = 0;
 	refused_buffer_ms = refuse_ms;
+}
+
+// Reproduces TempoTec V1's soc_aic.ko period rounding (period_bytes_min=4096,
+// 32-byte PERIOD_BYTES step) and hrtimer formula:
+//   hrtimer_ms = ((period_size * 1000) / rate) / frame_bytes
+// Returning 0 reproduces the kernel hard-lockup in aic_hrtimer_callback().
+static unsigned int sim_soc_aic_hrtimer_ms(unsigned int rate, int buffer_ms, unsigned int frame_bytes) {
+	unsigned int period_us = ((unsigned int)buffer_ms * 1000u) / 4u;
+	unsigned int req_frames = (unsigned int)(((unsigned long long)rate * period_us) / 1000000ULL);
+	unsigned int req_bytes = req_frames * frame_bytes;
+	unsigned int period_bytes = (req_bytes / 32u) * 32u;
+	if (period_bytes < 4096u) {
+		period_bytes = 4096u;
+	}
+	unsigned int period_frames = period_bytes / frame_bytes;
+	return ((period_frames * 1000u) / rate) / frame_bytes;
+}
+
+static void test_soc_aic_hrtimer_safety(void) {
+	static const unsigned int rates[] = {
+		44100u, 48000u, 64000u, 88200u, 96000u, 176400u, 192000u, 352800u, 384000u, 705600u, 768000u,
+	};
+	assert(OUTPUT_MS_MIN >= 46);
+	assert(OUTPUT_MS_LOW_LATENCY == OUTPUT_MS_MIN);
+	assert(OUTPUT_MS_LOW_LATENCY < OUTPUT_MS_DEFAULT);
+	for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+		assert(sim_soc_aic_hrtimer_ms(rates[i], OUTPUT_MS_LOW_LATENCY, 8u) >= 1u);
+		assert(sim_soc_aic_hrtimer_ms(rates[i], OUTPUT_MS_DEFAULT, 8u) >= 1u);
+	}
 }
 
 static void test_open_and_fallback(void) {
@@ -77,20 +105,17 @@ static bool file_contains(const char *path, const char *needle) {
 }
 
 int main(void) {
-	// Regression guard for issue #545. audio.c splits the requested buffer into
-	// four periods, and the AIC cannot run the ~5 ms periods a 20 ms request
-	// produced: the output stalled and the player froze on a real V1. The
-	// smallest period proven on the device is ~350 frames (tapepads, 8 ms at
-	// 44.1 kHz). Even at the gadget's lowest advertised rate (32 kHz) the
-	// low-latency buffer -- and the manual-override floor, which is the same
-	// value -- must keep every period at or above that, while still beating the
-	// standard buffer. Lowering either back toward 20 ms fails here.
+	// Preserve the V1-tested floor from issue #545: four periods at the
+	// lowest advertised rate (32 kHz) must remain at least ~350 frames.
 	int ll_period_frames_32k = (OUTPUT_MS_LOW_LATENCY * 32000) / (4 * 1000);
 	int min_period_frames_32k = (OUTPUT_MS_MIN * 32000) / (4 * 1000);
 	assert(ll_period_frames_32k >= 350);
 	assert(min_period_frames_32k >= 350);
 	assert(OUTPUT_MS_LOW_LATENCY < OUTPUT_MS_DEFAULT);
 
+	// Also model the stock AIC's period-byte rounding and hrtimer formula at
+	// every UAC2 rate; both the low-latency and default buffers must avoid zero.
+	test_soc_aic_hrtimer_safety();
 	test_open_and_fallback();
 
 	char dir[] = "/tmp/sonix-usbdac-latency-XXXXXX";
