@@ -194,6 +194,14 @@ static void single_and_album(void) {
 	track(&one, "s1", "Artist", "Album", "Song: one", "al1");
 	assert(subsonicdl_path(&one, q, last_url, sizeof(last_url)));
 	assert(strstr(last_url, "/Music/Subsonic Downloads/Artist/Album/Artist - Song - one.mp3"));
+	subsonic_quality_t raw = {SUBSONIC_FORMAT_RAW, 0};
+	strcpy(one.suffix, "dsf");
+	assert(subsonicdl_path(&one, raw, last_url, sizeof(last_url)) && strstr(last_url, ".dsf"));
+	strcpy(one.suffix, "dff");
+	assert(subsonicdl_path(&one, raw, last_url, sizeof(last_url)) && strstr(last_url, ".dff"));
+	strcpy(one.suffix, "wv");
+	assert(!subsonicdl_path(&one, raw, last_url, sizeof(last_url)));
+	track(&one, "s1", "Artist", "Album", "Song: one", "al1");
 	assert(!subsonicdl_exists(&one, q));
 
 	subsonicdl_request_t request = {.tracks = &one, .count = 1, .start = 0};

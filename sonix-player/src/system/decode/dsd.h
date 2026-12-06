@@ -2,6 +2,7 @@
 #define DSD_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // DSD: .dsf and .dff, up to DSD256.
@@ -26,10 +27,18 @@
 // table lookups and adds and no multiplications (see dsd.c).
 
 typedef struct dsd_file dsd_file_t;
+typedef size_t (*dsd_stream_read_fn)(void *source, void *out, size_t bytes);
+typedef bool (*dsd_stream_seek_fn)(void *source, uint64_t offset);
 
 // Opens a .dsf or .dff. NULL when it is neither, when the rate is not one of
 // the three, or when the file has more channels than can be played.
 dsd_file_t *dsd_open(const char *path);
+// Same decoder over a byte source. Reads and seeks are synchronous; the source
+// must allow forward absolute seeks and short rewinds within its retained
+// header window (for DSF/DFF detection), as the Subsonic ring buffer does.
+// Audio reads themselves remain forward-only. The source stays caller-owned.
+dsd_file_t *dsd_open_stream(void *source, dsd_stream_read_fn read,
+						dsd_stream_seek_fn seek);
 void dsd_close(dsd_file_t *d);
 
 int dsd_channels(const dsd_file_t *d);

@@ -285,14 +285,19 @@ static void test_direct(void) {
 
 	// DSD and USB DAC never treat their audio as the app's PCM tap. The same
 	// PCM rate when handed back to the player can still start pulsing again.
+	// USB DAC mode carries its own DSD flag: a 352.8 kHz DoP carrier must
+	// use the white DSD indicator instead of the high-rate PCM colour.
+	led_set_dac(true, true, 352800, true);
+	start = mark();
+	led_update_playback(false, 0, false, false);
+	wait_frame(start, LEVELS, 13, 13, 13);
+	assert(current_effect == LED_VISUALIZER_NONE);
+	led_set_dac(true, true, 96000, false);
+	start = mark();
+	wait_frame(start, LEVELS, 0, 23, 23);
 	start = mark();
 	led_update_playback(true, 176400, false, true);
 	wait_frame(start, LEVELS, 13, 13, 13);
-	assert(current_effect == LED_VISUALIZER_NONE);
-	led_set_dac(true, true, 96000);
-	start = mark();
-	led_update_playback(false, 0, false, false);
-	wait_frame(start, LEVELS, 0, 23, 23);
 	assert(current_effect == LED_VISUALIZER_NONE);
 	start = mark();
 	led_update_playback(true, 96000, false, false);
