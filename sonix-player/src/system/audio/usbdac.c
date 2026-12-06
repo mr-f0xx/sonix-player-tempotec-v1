@@ -3,6 +3,7 @@
 #include "usbdac.h"
 
 #include "src/system/audio/audio.h"
+#include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/eq.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -650,6 +651,7 @@ static void *audio_main(void *arg) {
 	bool output_open = false;
 	bool realtime_priority = false;
 	bool dop_latched = false; // DoP stays DSD even if a later packet has a bad marker
+	bool dop_enabled = false;
 
 	int idle_us = 0;
 
@@ -684,8 +686,13 @@ static void *audio_main(void *arg) {
 					audio_thread_priority(false);
 					realtime_priority = false;
 				}
+				if (dop_enabled) {
+					set_dac_dop(0);
+					dop_enabled = false;
+				}
 				audio_external_end();
 				output_open = false;
+				dop_latched = false;
 				open_rate = open_bits = open_buffer_ms = 0;
 				pthread_mutex_lock(&lock);
 				state.streaming = false;
@@ -740,6 +747,10 @@ static void *audio_main(void *arg) {
 				realtime_priority = false;
 			}
 			if (output_open) {
+				if (dop_enabled) {
+					set_dac_dop(0);
+					dop_enabled = false;
+				}
 				audio_external_end();
 				output_open = false;
 			}
@@ -807,6 +818,13 @@ static void *audio_main(void *arg) {
 					dop_latched = true;
 					fprintf(stderr, "usbdac: DoP markers detected at %d Hz; preserving DSD frames\n", fmt.rate);
 				}
+				if ((dsd || dop_latched) && !dop_enabled) {
+					// USB DAC streams use the same hardware DOP_EN gate as the
+					// internal playback path. Without it, the codec treats these
+					// marker-bearing PCM words as ordinary PCM rather than DSD.
+					set_dac_dop(1);
+					dop_enabled = true;
+				}
 				dsd = dsd || dop_latched;
 				pthread_mutex_lock(&lock);
 				if (state.dsd != dsd) {
@@ -824,6 +842,10 @@ static void *audio_main(void *arg) {
 		audio_thread_priority(false);
 	}
 	if (output_open) {
+		if (dop_enabled) {
+			set_dac_dop(0);
+			dop_enabled = false;
+		}
 		audio_external_end();
 	}
 	free(buffer);
