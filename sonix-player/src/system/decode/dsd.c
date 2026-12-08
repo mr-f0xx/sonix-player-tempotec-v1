@@ -23,7 +23,10 @@
 #define READ_BYTES 32768
 
 struct dsd_file {
-	int fd;
+	int fd; // -1 for a caller-owned stream
+	void *stream;
+	dsd_stream_read_fn stream_read;
+	dsd_stream_seek_fn stream_seek;
 
 	int channels;
 	uint32_t rate;	 // the DSD rate
@@ -67,14 +70,27 @@ struct dsd_file {
 // containers
 // ---------------------------------------------------------------------------
 
-static bool read_at(int fd, uint64_t off, void *buf, size_t len) {
+static bool read_at(dsd_file_t *d, uint64_t off, void *buf, size_t len) {
 	size_t done = 0;
+	if (d->fd >= 0) {
+		while (done < len) {
+			ssize_t n = pread(d->fd, (char *)buf + done, len - done, (off_t)(off + done));
+			if (n <= 0) {
+				return false;
+			}
+			done += (size_t)n;
+		}
+		return true;
+	}
+	if (!d->stream || !d->stream_read || !d->stream_seek || !d->stream_seek(d->stream, off)) {
+		return false;
+	}
 	while (done < len) {
-		ssize_t n = pread(fd, (char *)buf + done, len - done, (off_t)(off + done));
-		if (n <= 0) {
+		size_t n = d->stream_read(d->stream, (char *)buf + done, len - done);
+		if (n == 0 || n > len - done) {
 			return false;
 		}
-		done += (size_t)n;
+		done += n;
 	}
 	return true;
 }
@@ -90,12 +106,12 @@ static uint64_t be64d(const unsigned char *p) { return ((uint64_t)be32d(p) << 32
 
 static bool parse_dsf(dsd_file_t *d) {
 	unsigned char head[28];
-	if (!read_at(d->fd, 0, head, 28) || memcmp(head, "DSD ", 4) != 0) {
+	if (!read_at(d, 0, head, 28) || memcmp(head, "DSD ", 4) != 0) {
 		return false;
 	}
 
 	unsigned char fmt[52];
-	if (!read_at(d->fd, 28, fmt, 52) || memcmp(fmt, "fmt ", 4) != 0) {
+	if (!read_at(d, 28, fmt, 52) || memcmp(fmt, "fmt ", 4) != 0) {
 		return false;
 	}
 
@@ -113,7 +129,7 @@ static bool parse_dsf(dsd_file_t *d) {
 
 	uint64_t data_at = 28 + le64(fmt + 4);
 	unsigned char dh[12];
-	if (!read_at(d->fd, data_at, dh, 12) || memcmp(dh, "data", 4) != 0) {
+	if (!read_at(d, data_at, dh, 12) || memcmp(dh, "data", 4) != 0) {
 		return false;
 	}
 	d->data_offset = data_at + 12;
@@ -126,7 +142,7 @@ static bool parse_dsf(dsd_file_t *d) {
 
 static bool parse_dff(dsd_file_t *d) {
 	unsigned char head[16];
-	if (!read_at(d->fd, 0, head, 16) || memcmp(head, "FRM8", 4) != 0 || memcmp(head + 12, "DSD ", 4) != 0) {
+	if (!read_at(d, 0, head, 16) || memcmp(head, "FRM8", 4) != 0 || memcmp(head + 12, "DSD ", 4) != 0) {
 		return false;
 	}
 
@@ -158,13 +174,13 @@ static bool parse_dff(dsd_file_t *d) {
 		// Sixteen, not twelve: PROP carries a four-byte type after its header
 		// and it has to be read, not looked for past the end of the buffer.
 		unsigned char ch[16] = {0};
-		if (!read_at(d->fd, pos, ch, 12)) {
+		if (!read_at(d, pos, ch, 12)) {
 			return false;
 		}
 		uint64_t size = be64d(ch + 4);
 		uint64_t body = pos + 12;
 		if (memcmp(ch, "PROP", 4) == 0 && size >= 4) {
-			(void)read_at(d->fd, body, ch + 12, 4);
+			(void)read_at(d, body, ch + 12, 4);
 		}
 
 		if (!inside && memcmp(ch, "PROP", 4) == 0 && memcmp(ch + 12, "SND ", 4) == 0) {
@@ -178,12 +194,12 @@ static bool parse_dff(dsd_file_t *d) {
 		}
 		if (memcmp(ch, "FS  ", 4) == 0 && size >= 4) {
 			unsigned char v[4];
-			if (read_at(d->fd, body, v, 4)) {
+			if (read_at(d, body, v, 4)) {
 				d->rate = be32d(v);
 			}
 		} else if (memcmp(ch, "CHNL", 4) == 0 && size >= 2) {
 			unsigned char v[2];
-			if (read_at(d->fd, body, v, 2)) {
+			if (read_at(d, body, v, 2)) {
 				d->channels = (v[0] << 8) | v[1];
 			}
 		} else if (memcmp(ch, "DSD ", 4) == 0) {
@@ -232,7 +248,7 @@ static bool fill_channels(dsd_file_t *d) {
 		if (blocks > 0) {
 			size_t span = (size_t)blocks * d->block;
 			uint64_t off = d->data_offset + block_index * d->channels * (uint64_t)d->block;
-			if (!read_at(d->fd, off, d->raw, span * d->channels)) {
+			if (!read_at(d, off, d->raw, span * d->channels)) {
 				return false;
 			}
 			for (int b = 0; b < blocks; b++) {
@@ -249,7 +265,7 @@ static bool fill_channels(dsd_file_t *d) {
 			}
 			for (int c = 0; c < d->channels; c++) {
 				uint64_t off = d->data_offset + (block_index * d->channels + c) * (uint64_t)d->block + in_block;
-				if (!read_at(d->fd, off, d->chan[c], (size_t)want)) {
+				if (!read_at(d, off, d->chan[c], (size_t)want)) {
 					return false;
 				}
 			}
@@ -258,7 +274,7 @@ static bool fill_channels(dsd_file_t *d) {
 		// .dff: one byte per channel, round and round.
 		unsigned char *raw = d->raw;
 		size_t bytes = (size_t)want * d->channels;
-		if (!read_at(d->fd, d->data_offset + d->pos_bytes * d->channels, raw, bytes)) {
+		if (!read_at(d, d->data_offset + d->pos_bytes * d->channels, raw, bytes)) {
 			return false;
 		}
 		for (int i = 0; i < want; i++) {
@@ -516,24 +532,13 @@ bool dsd_is_pcm(const dsd_file_t *d) { return d && d->pcm_mode; }
 // public
 // ---------------------------------------------------------------------------
 
-dsd_file_t *dsd_open(const char *path) {
-	dsd_file_t *d = calloc(1, sizeof(*d));
-	if (!d) {
-		return NULL;
-	}
-	d->fd = open(path, O_RDONLY);
-	if (d->fd < 0) {
-		free(d);
-		return NULL;
-	}
-
+static bool finish_open(dsd_file_t *d) {
 	bool ok = parse_dsf(d);
 	if (!ok) {
 		ok = parse_dff(d);
 	}
 	if (!ok || d->channels < 1 || d->channels > MAX_CHANNELS || d->bytes_per_ch == 0) {
-		dsd_close(d);
-		return NULL;
+		return false;
 	}
 
 	// 64, 128 or 256, and nothing else: a rate that is not 44.1 kHz times one
@@ -541,37 +546,64 @@ dsd_file_t *dsd_open(const char *path) {
 	d->multiple = (int)(d->rate / (DSD64_RATE / 64));
 	if (d->multiple != 64 && d->multiple != 128 && d->multiple != 256) {
 		fprintf(stderr, "dsd: %u Hz is not DSD64/128/256\n", d->rate);
-		dsd_close(d);
-		return NULL;
+		return false;
 	}
 
 	d->out_rate = (int)(d->rate / 16);
-
 	d->total_out = (d->bytes_per_ch * 8ull) / (uint64_t)(d->rate / (uint32_t)d->out_rate);
-
 	d->pcm_capacity = 4096;
 	d->pcm = calloc((size_t)d->pcm_capacity * d->channels, sizeof(int32_t));
 	for (int c = 0; c < d->channels; c++) {
 		d->chan[c] = malloc(READ_BYTES);
 		if (!d->chan[c]) {
-			dsd_close(d);
-			return NULL;
+			return false;
 		}
 	}
 	// Both containers need it now: .dff to split the round-robin bytes, .dsf to
 	// hold the block group before it is split.
 	d->raw = malloc((size_t)READ_BYTES * d->channels);
-	if (!d->raw) {
-		dsd_close(d);
-		return NULL;
-	}
-	if (!d->pcm) {
-		dsd_close(d);
-		return NULL;
+	if (!d->raw || !d->pcm) {
+		return false;
 	}
 
 	printf("dsd: %s DSD%d %u Hz %d ch -> DoP %d Hz\n", d->planar ? "dsf" : "dff", d->multiple, d->rate,
 		   d->channels, d->out_rate);
+	return true;
+}
+
+dsd_file_t *dsd_open(const char *path) {
+	if (!path) {
+		return NULL;
+	}
+	dsd_file_t *d = calloc(1, sizeof(*d));
+	if (!d) {
+		return NULL;
+	}
+	d->fd = -1;
+	d->fd = open(path, O_RDONLY);
+	if (d->fd < 0 || !finish_open(d)) {
+		dsd_close(d);
+		return NULL;
+	}
+	return d;
+}
+
+dsd_file_t *dsd_open_stream(void *source, dsd_stream_read_fn read, dsd_stream_seek_fn seek) {
+	if (!source || !read || !seek) {
+		return NULL;
+	}
+	dsd_file_t *d = calloc(1, sizeof(*d));
+	if (!d) {
+		return NULL;
+	}
+	d->fd = -1;
+	d->stream = source;
+	d->stream_read = read;
+	d->stream_seek = seek;
+	if (!finish_open(d)) {
+		dsd_close(d);
+		return NULL;
+	}
 	return d;
 }
 

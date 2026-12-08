@@ -128,7 +128,9 @@ Checks include:
 - chunk extensions/trailers, transfer framing never reaching the reader, truncation/empty bodies/error pages, and retry after timeouts inside a chunk size, CRLF and trailer;
 - cancellation during HTTP header setup, a stalled body, and reader starvation, followed by generation-safe reuse;
 - nonmutating playlist next-track look-ahead across repeat/shuffle/ordered modes;
-- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup and unsupported raw codecs.
+- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup, and queueing DSF/DFF as original raw streams.
+
+`make -C sonix-player/tests dsd-stream` also verifies forward-readable DSF and DFF headers and confirms the decoder emits the original DSD bits in alternating DoP frames without requiring a seek back into consumed audio.
 
 ## Bluetooth startup, receive links and coexistence
 
@@ -266,9 +268,11 @@ The config store is a temporary file; nothing else is stubbed.
 
 `make -C sonix-player/tests usbdac-eq` includes the production USB DAC input
 handler and links the real DSP engine. It checks that signed 32-bit PCM changes
-with GEQ, PEQ or MSEB enabled, off-state PCM is unchanged, and DSD words remain
-bit-for-bit intact with all three effects enabled. It builds no gadget and
-opens no ALSA device.
+with GEQ, PEQ or MSEB enabled, off-state PCM is unchanged, native DSD remains
+bit-for-bit intact, and alternating DoP markers in both channels are detected.
+Right-aligned DoP is normalized to the left-aligned S32 layout expected by the
+onboard DAC before the bit-perfect external-write path bypasses software volume,
+visualization and DSP. It builds no gadget and opens no ALSA device.
 
 `make -C sonix-player/tests usbdac-latency` checks the saved profile is off by
 default, selects the 46 ms request when enabled, survives a simulated restart,

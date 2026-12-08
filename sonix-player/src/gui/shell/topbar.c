@@ -25,6 +25,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
+#include "src/system/core/utils.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/device/led.h"
@@ -911,9 +912,15 @@ static void jack_timer_cb(lv_timer_t *timer) {
 	// The status LED needs to follow PCM changes even outside Now Playing and
 	// when the battery has not changed. Reuse the same device-state snapshot.
 	bool playing = state.status == AUDIO_STATUS_PLAYING;
+	// The decoder's DSD multiplier is the primary signal. Also use the
+	// container suffix as a fallback: DSF/DFF can arrive through a virtual
+	// Subsonic path, and the LED should still identify the source as DSD if
+	// decoder telemetry is momentarily unavailable at this poll boundary.
+	bool dsd_source = audio_get_dsd_multiple() > 0 || has_extension(state.current_file, ".dsf") ||
+				  has_extension(state.current_file, ".dff");
 	led_update_playback(playing, state.stream_sample_rate,
 						playing && !state.live && podcastcache_is_episode(state.current_file),
-						playing && !state.live && audio_get_dsd_multiple() > 0);
+						playing && !state.live && dsd_source);
 }
 
 // The slower poll: volume persistence, playback glyph and special LED modes.
@@ -952,7 +959,7 @@ static void timer_update_cb(lv_timer_t *timer) {
 	usbdac_state_t dac;
 	usbdac_get_state(&dac);
 	bool dac_live = dac.active && usb_vbus_present();
-	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate);
+	led_set_dac(dac_live, dac_live && dac.streaming, dac.sample_rate, dac.dsd);
 }
 
 // The edge of a side group that faces the clock: the right edge of the

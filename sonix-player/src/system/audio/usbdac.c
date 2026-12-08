@@ -3,6 +3,7 @@
 #include "usbdac.h"
 
 #include "src/system/audio/audio.h"
+#include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/eq.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -17,6 +18,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -554,9 +556,59 @@ static bool wait_for_node(void) {
 	return access(UAC_NODE, F_OK) == 0;
 }
 
+// DoP is an ordinary 24-bit PCM transport, so the USB gadget reports it as
+// PCM even though those words are a DSD bitstream. Identify the marker sequence
+// before any DSP sees it. The gadget advertises the two supported standard
+// DoP carrier rates, for DSD64/128; checking 32 stereo frames makes an
+// accidental PCM match vanishingly unlikely while keeping the probe cheap.
+static bool dop_carrier_rate(int rate) {
+	return rate == 176400 || rate == 352800;
+}
+
+static bool dop_markers_at_shift(const int32_t *frames, int shift) {
+	uint8_t first_left = (uint8_t)((uint32_t)frames[0] >> shift);
+	uint8_t first_right = (uint8_t)((uint32_t)frames[1] >> shift);
+	if ((first_left != 0x05 && first_left != 0xFA) || (first_right != 0x05 && first_right != 0xFA)) {
+		return false;
+	}
+	for (int i = 0; i < 32; i++) {
+		uint8_t expected_left = (i & 1) ? (first_left == 0x05 ? 0xFA : 0x05) : first_left;
+		uint8_t expected_right = (i & 1) ? (first_right == 0x05 ? 0xFA : 0x05) : first_right;
+		if ((uint8_t)((uint32_t)frames[i * 2] >> shift) != expected_left ||
+			(uint8_t)((uint32_t)frames[i * 2 + 1] >> shift) != expected_right) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static int usb_dac_dop_marker_shift(const int32_t *frames, int frame_count) {
+	if (!frames || frame_count < 32) {
+		return 0;
+	}
+	// The gadget normalizes samples to 32-bit words, but UAC hosts may place
+	// the 24-bit payload at either end of that word. A right-aligned 24-bit
+	// sample has its marker at bit 23:16; S32_LE output expects the whole
+	// 24-bit sample left-aligned, so the caller must move it before writing.
+	if (dop_markers_at_shift(frames, 24)) {
+		return 24;
+	}
+	if (dop_markers_at_shift(frames, 16)) {
+		return 16;
+	}
+	return 0;
+}
+
+static void usb_dac_dop_left_align(int32_t *frames, int frame_count) {
+	for (int i = 0; i < frame_count * 2; i++) {
+		frames[i] = (int32_t)((uint32_t)frames[i] << 8);
+	}
+}
+
 // The USB host supplies PCM, so it needs the same software equaliser as a
-// decoded track. DSD is a bitstream, not PCM: passing those words through the
-// filters would corrupt it, so it stays byte-for-byte untouched.
+// decoded track. Native DSD and marker-confirmed DoP are bitstreams, not PCM:
+// passing those words through the filters would corrupt them, so they remain
+// byte-for-byte untouched.
 static void process_usb_dac_audio(int32_t *frames, int frame_count, int sample_rate, bool dsd) {
 	if (!dsd) {
 		eq_process_s32(frames, frame_count, 2, sample_rate);
@@ -613,6 +665,9 @@ static void *audio_main(void *arg) {
 	int open_rate = 0, open_bits = 0, open_buffer_ms = 0;
 	bool output_open = false;
 	bool realtime_priority = false;
+	bool dop_latched = false; // DoP stays DSD even if a later packet has a bad marker
+	int dop_marker_shift = 0; // 16 means right-aligned input; output must be left-aligned S32
+	bool dop_enabled = false;
 
 	int idle_us = 0;
 
@@ -647,8 +702,14 @@ static void *audio_main(void *arg) {
 					audio_thread_priority(false);
 					realtime_priority = false;
 				}
+				if (dop_enabled) {
+					set_dac_dop(0);
+					dop_enabled = false;
+				}
 				audio_external_end();
 				output_open = false;
+				dop_latched = false;
+				dop_marker_shift = 0;
 				open_rate = open_bits = open_buffer_ms = 0;
 				pthread_mutex_lock(&lock);
 				state.streaming = false;
@@ -694,6 +755,8 @@ static void *audio_main(void *arg) {
 		}
 
 		if (!output_open || fmt.rate != open_rate || bits != open_bits || requested_buffer_ms != open_buffer_ms) {
+			dop_latched = false;
+			dop_marker_shift = 0;
 			// Run PCM teardown and open at normal priority so we do not preempt
 			// the kernel's aic_work kworker (stop_work / start_work) or the UI
 			// while switching buffers live on a single core.
@@ -702,6 +765,10 @@ static void *audio_main(void *arg) {
 				realtime_priority = false;
 			}
 			if (output_open) {
+				if (dop_enabled) {
+					set_dac_dop(0);
+					dop_enabled = false;
+				}
 				audio_external_end();
 				output_open = false;
 			}
@@ -764,8 +831,41 @@ static void *audio_main(void *arg) {
 		if (output_open) {
 			int frame_count = (int)(got / 8);
 			if (frame_count > 0) {
+				if (!dsd && !dop_latched && dop_carrier_rate(fmt.rate)) {
+					dop_marker_shift = usb_dac_dop_marker_shift((const int32_t *)buffer, frame_count);
+					if (dop_marker_shift) {
+						dop_latched = true;
+						fprintf(stderr, "usbdac: DoP markers detected at %d Hz (marker shift %d); preserving DSD frames\n",
+								fmt.rate, dop_marker_shift);
+					}
+				}
+				if (dop_latched && dop_marker_shift == 16) {
+					// Some UAC hosts pack 24-bit DoP into the low 24 bits of
+					// S32. The onboard DAC consumes left-aligned S32 (the DSD
+					// decoder emits marker@31:24), so normalize the entire
+					// packet before it reaches either volume/DSP or ALSA.
+					usb_dac_dop_left_align((int32_t *)buffer, frame_count);
+				}
+				if ((dsd || dop_latched) && !dop_enabled) {
+					// USB DAC streams use the same hardware DOP_EN gate as the
+					// internal playback path. Without it, the codec treats these
+					// marker-bearing PCM words as ordinary PCM rather than DSD.
+					set_dac_dop(1);
+					dop_enabled = true;
+				}
+				dsd = dsd || dop_latched;
+				pthread_mutex_lock(&lock);
+				if (state.dsd != dsd) {
+					state.dsd = dsd;
+					touch();
+				}
+				pthread_mutex_unlock(&lock);
 				process_usb_dac_audio((int32_t *)buffer, frame_count, fmt.rate, dsd);
-				audio_external_write(buffer, frame_count);
+				if (dsd) {
+					audio_external_write_bitperfect(buffer, frame_count);
+				} else {
+					audio_external_write(buffer, frame_count);
+				}
 			}
 		}
 	}
@@ -774,6 +874,10 @@ static void *audio_main(void *arg) {
 		audio_thread_priority(false);
 	}
 	if (output_open) {
+		if (dop_enabled) {
+			set_dac_dop(0);
+			dop_enabled = false;
+		}
 		audio_external_end();
 	}
 	free(buffer);

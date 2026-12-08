@@ -94,8 +94,9 @@ void led_set_bt_receiver(bool active);
 // with the computer still sending music. While the host streams, the rate gets
 // the colour a local track of that rate would; while the mode is merely up, the
 // LED stays on the idle colour rather than being darkened by the standby
-// option -- the same reasoning as the transfer above.
-void led_set_dac(bool active, bool streaming, int sample_rate);
+// option -- the same reasoning as the transfer above. DoP's carrier rate is
+// not its PCM sample rate, so `dsd` selects the white DSD indication directly.
+void led_set_dac(bool active, bool streaming, int sample_rate, bool dsd);
 
 // The LED master switch. Off keeps the LED dark whatever else is
 // going on -- with one exception, the same one the stock player makes: a
