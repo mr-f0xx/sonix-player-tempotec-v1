@@ -5419,9 +5419,11 @@ alone therefore missed HiFier's DoP output, leaving the LED in the PCM color and
 allowing DSP to corrupt the payload. The USB-DAC worker now validates the
 alternating DoP marker bytes in both channels at its supported 176.4/352.8 kHz
 carrier rates before any DSP, then latches the stream as DSD until the USB format
-changes. This preserves the words bit-for-bit and updates `usbdac_state_t`, so
-the LED uses steady white and the DAC page reports the inferred DSD multiplier
-and source rate (for example, `DSD128 5.6 MHz`) instead of the carrier rate.
+changes. It normalizes right-aligned 24-bit DoP in S32 to the left-aligned form
+consumed by the onboard DAC, then bypasses software volume, visualization and
+DSP so the DSD payload cannot be altered. It updates `usbdac_state_t`, so the
+LED uses steady white and the DAC page reports the inferred DSD multiplier and
+source rate (for example, `DSD128 5.6 MHz`) instead of the carrier rate.
 
 Raw Subsonic streaming and downloads previously rejected DSF/DFF by suffix,
 even though the local DSD decoder already understands both containers. The DSD

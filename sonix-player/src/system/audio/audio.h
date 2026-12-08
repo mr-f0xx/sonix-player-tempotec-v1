@@ -286,6 +286,9 @@ void audio_external_end_owned(const void *owner);
 // copy here so external sources (including Bluetooth RX) follow the same level
 // as decoded tracks.
 int audio_external_write(const void *frames, int count);
+// Bit-perfect counterpart for DoP/DSD-shaped frames: skips software volume
+// and PCM visualization so no processing can alter the bitstream.
+int audio_external_write_bitperfect(const void *frames, int count);
 void audio_external_end(void);
 
 typedef void (*audio_pcm_tap_cb_t)(const void *buf, int frames, int sample_rate, int channels, int bits);

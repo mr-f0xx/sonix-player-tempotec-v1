@@ -89,24 +89,31 @@ int main(void) {
 	}
 	assert(dop_carrier_rate(176400) && dop_carrier_rate(352800));
 	assert(!dop_carrier_rate(96000) && !dop_carrier_rate(705600));
-	assert(usb_dac_dop_markers(dop, 64));
-	assert(!usb_dac_dop_markers(dop, 31));
+	assert(usb_dac_dop_marker_shift(dop, 64) == 24);
+	assert(usb_dac_dop_marker_shift(dop, 31) == 0);
 	int32_t bad_dop[64 * 2];
 	memcpy(bad_dop, dop, sizeof(dop));
 	bad_dop[2 * 9] ^= INT32_C(0x01000000); // one broken marker/channel
-	assert(!usb_dac_dop_markers(bad_dop, 64));
+	assert(usb_dac_dop_marker_shift(bad_dop, 64) == 0);
 	memcpy(bad_dop, dop, sizeof(dop));
-	bad_dop[2 * 9 + 1] ^= INT32_C(0x01000000); // stereo markers must match
-	assert(!usb_dac_dop_markers(bad_dop, 64));
+	bad_dop[2 * 9 + 1] ^= INT32_C(0x01000000); // one broken marker in the right channel
+	assert(usb_dac_dop_marker_shift(bad_dop, 64) == 0);
 	memcpy(pcm, dop, sizeof(dop));
-	process_usb_dac_audio(pcm, 64, 352800, usb_dac_dop_markers(pcm, 64));
+	process_usb_dac_audio(pcm, 64, 352800, usb_dac_dop_marker_shift(pcm, 64) != 0);
 	assert(memcmp(pcm, dop, sizeof(dop)) == 0);
 	for (int i = 0; i < 64; i++) {
 		uint32_t marker = (i & 1) ? 0x00FA0000u : 0x00050000u;
 		dop[i * 2] = (int32_t)(marker | (uint32_t)i);
 		dop[i * 2 + 1] = (int32_t)(marker | (uint32_t)(i + 0x100));
 	}
-	assert(usb_dac_dop_markers(dop, 64)); // 24-bit payload right-aligned in S32
+	assert(usb_dac_dop_marker_shift(dop, 64) != 0); // 24-bit payload right-aligned in S32
+	assert(usb_dac_dop_marker_shift(dop, 64) == 16);
+	int32_t aligned_dop[64 * 2];
+	memcpy(aligned_dop, dop, sizeof(dop));
+	usb_dac_dop_left_align(aligned_dop, 64);
+	for (int i = 0; i < 64 * 2; i++) {
+		assert((uint32_t)aligned_dop[i] == (uint32_t)dop[i] << 8);
+	}
 
 	// Native DSD shares the USB input node but is not PCM. Even with all three
 	// effects enabled, preserve every bit for the DAC's native DSD handling.

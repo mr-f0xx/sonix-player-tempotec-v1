@@ -566,28 +566,43 @@ static bool dop_carrier_rate(int rate) {
 }
 
 static bool dop_markers_at_shift(const int32_t *frames, int shift) {
-	uint8_t first = (uint8_t)((uint32_t)frames[0] >> shift);
-	if (first != 0x05 && first != 0xFA) {
+	uint8_t first_left = (uint8_t)((uint32_t)frames[0] >> shift);
+	uint8_t first_right = (uint8_t)((uint32_t)frames[1] >> shift);
+	if ((first_left != 0x05 && first_left != 0xFA) || (first_right != 0x05 && first_right != 0xFA)) {
 		return false;
 	}
 	for (int i = 0; i < 32; i++) {
-		uint8_t expected = (i & 1) ? (first == 0x05 ? 0xFA : 0x05) : first;
-		if ((uint8_t)((uint32_t)frames[i * 2] >> shift) != expected ||
-			(uint8_t)((uint32_t)frames[i * 2 + 1] >> shift) != expected) {
+		uint8_t expected_left = (i & 1) ? (first_left == 0x05 ? 0xFA : 0x05) : first_left;
+		uint8_t expected_right = (i & 1) ? (first_right == 0x05 ? 0xFA : 0x05) : first_right;
+		if ((uint8_t)((uint32_t)frames[i * 2] >> shift) != expected_left ||
+			(uint8_t)((uint32_t)frames[i * 2 + 1] >> shift) != expected_right) {
 			return false;
 		}
 	}
 	return true;
 }
 
-static bool usb_dac_dop_markers(const int32_t *frames, int frame_count) {
+static int usb_dac_dop_marker_shift(const int32_t *frames, int frame_count) {
 	if (!frames || frame_count < 32) {
-		return false;
+		return 0;
 	}
 	// The gadget normalizes samples to 32-bit words, but UAC hosts may place
-	// the 24-bit payload at either end of that word. Check the DoP marker byte
-	// in both standard alignments.
-	return dop_markers_at_shift(frames, 24) || dop_markers_at_shift(frames, 16);
+	// the 24-bit payload at either end of that word. A right-aligned 24-bit
+	// sample has its marker at bit 23:16; S32_LE output expects the whole
+	// 24-bit sample left-aligned, so the caller must move it before writing.
+	if (dop_markers_at_shift(frames, 24)) {
+		return 24;
+	}
+	if (dop_markers_at_shift(frames, 16)) {
+		return 16;
+	}
+	return 0;
+}
+
+static void usb_dac_dop_left_align(int32_t *frames, int frame_count) {
+	for (int i = 0; i < frame_count * 2; i++) {
+		frames[i] = (int32_t)((uint32_t)frames[i] << 8);
+	}
 }
 
 // The USB host supplies PCM, so it needs the same software equaliser as a
@@ -651,6 +666,7 @@ static void *audio_main(void *arg) {
 	bool output_open = false;
 	bool realtime_priority = false;
 	bool dop_latched = false; // DoP stays DSD even if a later packet has a bad marker
+	int dop_marker_shift = 0; // 16 means right-aligned input; output must be left-aligned S32
 	bool dop_enabled = false;
 
 	int idle_us = 0;
@@ -693,6 +709,7 @@ static void *audio_main(void *arg) {
 				audio_external_end();
 				output_open = false;
 				dop_latched = false;
+				dop_marker_shift = 0;
 				open_rate = open_bits = open_buffer_ms = 0;
 				pthread_mutex_lock(&lock);
 				state.streaming = false;
@@ -739,6 +756,7 @@ static void *audio_main(void *arg) {
 
 		if (!output_open || fmt.rate != open_rate || bits != open_bits || requested_buffer_ms != open_buffer_ms) {
 			dop_latched = false;
+			dop_marker_shift = 0;
 			// Run PCM teardown and open at normal priority so we do not preempt
 			// the kernel's aic_work kworker (stop_work / start_work) or the UI
 			// while switching buffers live on a single core.
@@ -813,10 +831,20 @@ static void *audio_main(void *arg) {
 		if (output_open) {
 			int frame_count = (int)(got / 8);
 			if (frame_count > 0) {
-				if (!dsd && !dop_latched && dop_carrier_rate(fmt.rate) &&
-					usb_dac_dop_markers((const int32_t *)buffer, frame_count)) {
-					dop_latched = true;
-					fprintf(stderr, "usbdac: DoP markers detected at %d Hz; preserving DSD frames\n", fmt.rate);
+				if (!dsd && !dop_latched && dop_carrier_rate(fmt.rate)) {
+					dop_marker_shift = usb_dac_dop_marker_shift((const int32_t *)buffer, frame_count);
+					if (dop_marker_shift) {
+						dop_latched = true;
+						fprintf(stderr, "usbdac: DoP markers detected at %d Hz (marker shift %d); preserving DSD frames\n",
+								fmt.rate, dop_marker_shift);
+					}
+				}
+				if (dop_latched && dop_marker_shift == 16) {
+					// Some UAC hosts pack 24-bit DoP into the low 24 bits of
+					// S32. The onboard DAC consumes left-aligned S32 (the DSD
+					// decoder emits marker@31:24), so normalize the entire
+					// packet before it reaches either volume/DSP or ALSA.
+					usb_dac_dop_left_align((int32_t *)buffer, frame_count);
 				}
 				if ((dsd || dop_latched) && !dop_enabled) {
 					// USB DAC streams use the same hardware DOP_EN gate as the
@@ -833,7 +861,11 @@ static void *audio_main(void *arg) {
 				}
 				pthread_mutex_unlock(&lock);
 				process_usb_dac_audio((int32_t *)buffer, frame_count, fmt.rate, dsd);
-				audio_external_write(buffer, frame_count);
+				if (dsd) {
+					audio_external_write_bitperfect(buffer, frame_count);
+				} else {
+					audio_external_write(buffer, frame_count);
+				}
 			}
 		}
 	}

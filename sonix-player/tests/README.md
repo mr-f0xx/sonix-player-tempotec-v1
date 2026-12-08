@@ -269,8 +269,10 @@ The config store is a temporary file; nothing else is stubbed.
 `make -C sonix-player/tests usbdac-eq` includes the production USB DAC input
 handler and links the real DSP engine. It checks that signed 32-bit PCM changes
 with GEQ, PEQ or MSEB enabled, off-state PCM is unchanged, native DSD remains
-bit-for-bit intact, and alternating DoP markers in both channels are detected
-and preserved before DSP. It builds no gadget and opens no ALSA device.
+bit-for-bit intact, and alternating DoP markers in both channels are detected.
+Right-aligned DoP is normalized to the left-aligned S32 layout expected by the
+onboard DAC before the bit-perfect external-write path bypasses software volume,
+visualization and DSP. It builds no gadget and opens no ALSA device.
 
 `make -C sonix-player/tests usbdac-latency` checks the saved profile is off by
 default, selects the 46 ms request when enabled, survives a simulated restart,

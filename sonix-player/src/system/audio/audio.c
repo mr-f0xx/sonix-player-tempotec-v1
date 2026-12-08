@@ -5908,10 +5908,10 @@ static bool external_wait_room(long *last_progress_ms) {
 	return true;
 }
 
-static int external_write(const void *owner, const void *frames, int count) {
+static int external_write(const void *owner, const void *frames, int count, bool bitperfect) {
 	pthread_mutex_lock(&external_lock);
 
-	if (external_owner != owner || !external_pcm || count <= 0) {
+	if (external_owner != owner || !external_pcm || !frames || count <= 0) {
 		pthread_mutex_unlock(&external_lock);
 		return 0;
 	}
@@ -5929,7 +5929,7 @@ static int external_write(const void *owner, const void *frames, int count) {
 	// hardware attenuation is doing all the work, and otherwise gives us a
 	// private scaled copy so callers retain their original PCM.
 	static bool volume_prepare_warned;
-	const void *volume_frames = swvolume_external_prepare(frames, count, external_channels, external_bits);
+	const void *volume_frames = bitperfect ? frames : swvolume_external_prepare(frames, count, external_channels, external_bits);
 	if (!volume_frames) {
 		if (!volume_prepare_warned) {
 			volume_prepare_warned = true;
@@ -5984,7 +5984,10 @@ static int external_write(const void *owner, const void *frames, int count) {
 		}
 		snd_pcm_sframes_t got = chunk ? snd_pcm_writei(external_pcm, chunk, (snd_pcm_uframes_t)(count - written)) : -ENOMEM;
 		if (got > 0) {
-			visualizer_feed((const char *)volume_frames + (size_t)written * external_frame_bytes, (int)got, external_channels, external_bits, external_rate);
+			if (!bitperfect) {
+				visualizer_feed((const char *)volume_frames + (size_t)written * external_frame_bytes, (int)got,
+							external_channels, external_bits, external_rate);
+			}
 			written += (int)got;
 			last_progress_ms = log_ms();
 			continue;
@@ -6026,10 +6029,12 @@ static int external_write(const void *owner, const void *frames, int count) {
 	return written;
 }
 
-int audio_external_write(const void *frames, int count) { return external_write(NULL, frames, count); }
+int audio_external_write(const void *frames, int count) { return external_write(NULL, frames, count, false); }
+
+int audio_external_write_bitperfect(const void *frames, int count) { return external_write(NULL, frames, count, true); }
 
 int audio_external_write_owned(const void *owner, const void *frames, int count) {
-	return owner ? external_write(owner, frames, count) : 0;
+	return owner ? external_write(owner, frames, count, false) : 0;
 }
 
 static void external_end(const void *owner, bool force) {
