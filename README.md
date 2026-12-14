@@ -25,6 +25,9 @@ Also created a Sonix V1's **[webpage.](https://mr-f0xx.github.io/sonix-player-te
 
 The web workbench also has a [Live USB tab](tools/v1-emulator/README.md#live-usb-connect-a-physical-v1) for editing PEQ presets, Tape Deck kits, and playlists on a physical V1 and downloading its debug log.
 
+<a id="previews"></a>
+<a id="themes-showcase"></a>
+
 ## Themes Showcase
 
 Expand a theme to see its screenshots. Select a screenshot to view it full size.
@@ -220,7 +223,7 @@ Showcase of **OLED** appearance: true black backgrounds with white as the accent
 ## Documentation
 - [Target device](#target-device)
 - [Features](#features)
-- [Themes Showcase](#previews)
+- [Themes Showcase](#themes-showcase)
   - [Default theme](#default-theme)
   - [Tokyo Night theme](#tokyo-night-theme)
   - [Amber on Black theme](#amber-on-black-theme)
