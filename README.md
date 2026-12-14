@@ -7,6 +7,7 @@
   <br>
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/stargazers"><img src="https://img.shields.io/github/stars/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=stars&amp;labelColor=302d41&amp;color=c6a0f6" alt="GitHub stars"></a>
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/issues"><img src="https://img.shields.io/github/issues/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=issues&amp;labelColor=302d41&amp;color=f4dbd6" alt="Open issues"></a>
+  <a href="https://mr-f0xx.github.io/sonix-player-tempotec-v1/"><img src="https://img.shields.io/badge/website-visit-91d7e3?style=for-the-badge&amp;logo=githubpages&amp;logoColor=d9e0ee&amp;labelColor=302d41" alt="Visit the Sonix V1 website"></a>
 </p>
 
 This repository is originally a **TempoTec Variations V1** community port of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project by **[Jepl4r](https://github.com/Jepl4r)** (now **[Tartarus](https://github.com/Tartarus6)**) made for the Hiby R1 & the HiBy R3 Pro II, before it became much more than just a simple *port*, it's almost a brand new firmware and is basically Sonix but on *steroids*,perfectly optimized for v1's small little screen,with tons of features, you wouldn't have suspected your DAP could have!
