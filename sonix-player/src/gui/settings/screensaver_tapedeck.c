@@ -58,13 +58,17 @@ static void build(lv_obj_t *parent, int w, int h) {
     lv_obj_set_style_border_color(window, lv_color_hex(0x5c6560), 0);
     lv_obj_set_style_border_width(window, 1, 0);
     box(window, unit/35, unit/45, unit*69/100, 1, 0x4a5450, 0);
-    box(deck, left+unit/10, top+unit/8, unit*4/5, unit/10, 0xd9c6a3, 2);
+    lv_obj_t *label_field = box(deck, left+unit/10, top+unit/8, unit*4/5, unit/10, 0xd9c6a3, 2);
     lv_obj_t *side_label = lv_label_create(deck); lv_label_set_text(side_label, "SIDE A");
     lv_obj_set_style_text_color(side_label, lv_color_hex(0x302d29), 0);
-    lv_obj_set_pos(side_label, left+unit/8, top+unit/8);
     lv_obj_t *name = lv_label_create(deck); lv_label_set_text(name, "SONIX TAPE");
     lv_obj_set_style_text_color(name, lv_color_hex(0x302d29), 0);
-    lv_obj_align_to(name, side_label, LV_ALIGN_OUT_RIGHT_MID, unit/18, 0);
+    // Center both pieces as one title, horizontally and vertically in the
+    // label. Measure the actual font so alignment also holds on larger panels.
+    lv_obj_update_layout(deck);
+    int gap = unit/18;
+    lv_obj_align_to(side_label, label_field, LV_ALIGN_CENTER, -(lv_obj_get_width(name)+gap)/2, 0);
+    lv_obj_align_to(name, side_label, LV_ALIGN_OUT_RIGHT_MID, gap, 0);
     cx[0]=left+unit*3/10; cx[1]=left+unit*7/10; cy=top+unit*37/100;
     radius=unit*16/100;
     // Tape is visible only through the central aperture, never around the

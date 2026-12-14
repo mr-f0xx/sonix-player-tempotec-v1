@@ -1438,6 +1438,18 @@ int main(int argc, char **argv) {
 	lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_width(deck) == screen_w);
 	assert(lv_obj_get_height(deck) == screen_h - strip_h);
+	// Both parts of the title are centered as a single group in the label.
+	lv_obj_t *title_field = lv_obj_get_child(deck, 2);
+	lv_obj_t *side_text = lv_obj_get_child(deck, 3);
+	lv_obj_t *name_text = lv_obj_get_child(deck, 4);
+	int field_mid_x = 2 * lv_obj_get_x(title_field) + lv_obj_get_width(title_field);
+	int text_mid_x = lv_obj_get_x(side_text) + lv_obj_get_x(name_text) + lv_obj_get_width(name_text);
+	assert(abs(field_mid_x - text_mid_x) <= 2);
+	assert(abs(2 * lv_obj_get_y(side_text) + lv_obj_get_height(side_text) -
+	           (2 * lv_obj_get_y(title_field) + lv_obj_get_height(title_field))) <= 2);
+	assert(lv_obj_get_x(side_text) >= lv_obj_get_x(title_field));
+	assert(lv_obj_get_x(name_text) + lv_obj_get_width(name_text) <=
+	       lv_obj_get_x(title_field) + lv_obj_get_width(title_field));
 	// Tape area follows progress, and all eight EQ bars fit below the shell.
 	lv_obj_t *aperture = lv_obj_get_child(deck, 5);
 	lv_obj_t *supply = lv_obj_get_child(aperture, 0);
