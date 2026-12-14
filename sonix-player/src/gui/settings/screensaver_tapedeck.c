@@ -6,14 +6,13 @@
 #include "src/system/playback/device_state.h"
 #include <stdint.h>
 
-static lv_obj_t *deck, *pack[2], *hub[2], *spoke[2][6], *roller[4], *mark[4];
+static lv_obj_t *deck, *pack[2], *hub[2], *spoke[2][6];
 static lv_obj_t *eq[8], *winding[2][4];
 static int width, height, unit, cx[2], cy, radius, window_x, window_y;
-static uint32_t last_tick, phase[2], roller_phase;
+static uint32_t last_tick, phase[2], flutter_phase;
 // One turn, Q8. Quarter-turn offset supplies cosine; no floating point trig.
 static const int16_t sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
 static int sin32(unsigned a) { return sine[a & 31]; }
-static int cos32(unsigned a) { return sine[(a + 8) & 31]; }
 // Interpolate the 32-entry LUT with the fractional Q16 phase. This keeps
 // the small V1-friendly table without snapping the hubs to its 32 positions.
 static int sin_phase(uint32_t angle) {
@@ -44,6 +43,26 @@ static void use_accent(lv_obj_t *o) {
 }
 static void circle(lv_obj_t *o, int x, int y, int r) {
     lv_obj_set_pos(o, x-r, y-r); lv_obj_set_size(o, 2*r, 2*r);
+}
+// Draw a shallow trapezoidal pressure-pad plate, under its holes and screw.
+// Drawing in the object's own coordinates keeps it correct while the saver
+// slides on and off screen, without allocating a bitmap or animation timer.
+static void plate_draw(lv_event_t *event) {
+    lv_obj_t *obj=lv_event_get_target_obj(event);
+    lv_layer_t *layer=lv_event_get_layer(event);
+    lv_area_t a; lv_obj_get_coords(obj, &a);
+    int inset=lv_area_get_width(&a)/10;
+    lv_point_precise_t p[4]={{a.x1+inset,a.y1},{a.x2-inset,a.y1},
+                             {a.x2,a.y2},{a.x1,a.y2}};
+    lv_draw_triangle_dsc_t triangle; lv_draw_triangle_dsc_init(&triangle);
+    triangle.color=lv_color_hex(0x222e2b); triangle.opa=LV_OPA_COVER;
+    triangle.p[0]=p[0]; triangle.p[1]=p[1]; triangle.p[2]=p[2];
+    lv_draw_triangle(layer,&triangle);
+    triangle.p[1]=p[2]; triangle.p[2]=p[3];
+    lv_draw_triangle(layer,&triangle);
+    lv_draw_line_dsc_t line; lv_draw_line_dsc_init(&line);
+    line.color=lv_color_hex(0x65736b); line.width=1; line.opa=LV_OPA_COVER;
+    for (int i=0;i<4;i++) { line.p1=p[i]; line.p2=p[(i+1)%4]; lv_draw_line(layer,&line); }
 }
 static void build(lv_obj_t *parent, int w, int h) {
     width = w; height = h; unit = w < h * 100 / 94 ? w : h * 100 / 94;
@@ -99,14 +118,31 @@ static void build(lv_obj_t *parent, int w, int h) {
         lv_obj_set_style_outline_color(hub[i], lv_color_hex(0x111b1b), 0);
         circle(hub[i],cx[i],cy,hub_radius);
         lv_obj_t *well=box(hub[i],0,0,2,2,0x1b252d,LV_RADIUS_CIRCLE);
-        circle(well,hub_radius,hub_radius,hub_radius*80/100);
+        // Child coordinates start inside the hub's one-pixel border. Offset
+        // that inset so the dark well and the rotating teeth share its center.
+        circle(well,hub_radius-1,hub_radius-1,hub_radius*80/100);
         for(int j=0;j<6;j++) {
             spoke[i][j]=box(deck,0,0,unit*18/1000+1,unit*3/100,0xe3d8bd,0);
             lv_obj_set_style_transform_pivot_x(spoke[i][j],lv_pct(50),0);
             lv_obj_set_style_transform_pivot_y(spoke[i][j],lv_pct(50),0);
         }
     }
-    for(int i=0;i<4;i++) { roller[i]=box(deck,0,0,2,2, i==3?0x1b1b1a:0xa19b8b,LV_RADIUS_CIRCLE); mark[i]=box(deck,0,0,2,2,0xd8c9a9,LV_RADIUS_CIRCLE); }
+    // The moulded pad plate replaces the four decorative roller dots.
+    int plate_w=unit*60/100, plate_h=unit*13/100;
+    lv_obj_t *plate=box(deck, left+unit*20/100, top+unit*53/100,
+                        plate_w, plate_h, 0, 0);
+    lv_obj_set_style_bg_opa(plate, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(plate, plate_draw, LV_EVENT_DRAW_MAIN, NULL);
+    int hole_r=unit/100+1;
+    for (int i=0;i<2;i++) {
+        int x=plate_w*(i ? 82 : 18)/100, y=plate_h*70/100;
+        box(plate, x-hole_r, y-hole_r, 2*hole_r, 2*hole_r, 0x080e0e, LV_RADIUS_CIRCLE);
+    }
+    int screw_r=unit/120+1;
+    lv_obj_t *center_screw=box(plate, plate_w/2-screw_r, plate_h/4-screw_r,
+                                2*screw_r, 2*screw_r, 0xaaa99b, LV_RADIUS_CIRCLE);
+    box(center_screw, screw_r/2, screw_r, screw_r, 1, 0x3b4440, 0);
+    box(center_screw, screw_r, screw_r/2, 1, screw_r, 0x3b4440, 0);
     // Give the eight bands their own recessed strip below the cassette.
     box(deck, left+unit/10, top+unit*70/100, unit*4/5, unit*23/100, 0x222b2a, 4);
     for (int i=0; i<8; i++) {
@@ -122,9 +158,6 @@ static void build(lv_obj_t *parent, int w, int h) {
         lv_obj_t *screw=box(deck, x-r, y-r, 2*r, 2*r, 0xb9b5a7, LV_RADIUS_CIRCLE);
         box(screw, r/2, r, r, 1, 0x515653, 0);
     }
-    for (int i=0; i<3; i++)
-        box(deck, left+unit*37/100+i*unit*10/100, top+unit*63/100,
-            unit*6/100, unit/45+1, 0x171c1b, 1);
     last_tick=lv_tick_get();
 }
 void tapedeck_draw(lv_obj_t *parent, int w, int h) {
@@ -145,7 +178,7 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
     r[1]=isqrt(core*core+(radius*radius-core*core)*progress/1000);
     uint32_t now=lv_tick_get(), dt=now-last_tick; last_tick=now; if(dt>200) dt=200;
     uint8_t bands[8]; visualizer_levels(bands);
-    int flutter=(int)sin32(roller_phase>>16)*bands[0]/(256*100);
+    int flutter=(int)sin32(flutter_phase>>16)*bands[0]/(256*100);
     for(int i=0;i<2;i++) {
         // Phase is Q16 in LUT steps. Both hubs follow the same slow
         // linear tape speed, so the smaller pack still turns faster.
@@ -165,10 +198,7 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
             lv_obj_set_style_transform_rotation(spoke[i][j], (int)((uint64_t)a*3600/(32u << 16))+900, 0);
         }
     }
-    roller_phase += dt*3000;
-    for(int i=0;i<4;i++) { int x=cx[0]+unit/30+i*unit/10, y=cy+unit*18/100, rr=unit/40+1;
-        unsigned a=roller_phase>>16; if (i==3) a = 0u-a;
-        circle(roller[i],x,y,rr); circle(mark[i],x+cos32(a)*rr/512,y+sin32(a)*rr/512,unit/150+1); }
+    flutter_phase += dt*3000;
     int base=(height-unit*94/100)/2+unit*90/100;
     for(int i=0;i<8;i++) { int eh=2+bands[i]*unit*17/(255*100); lv_obj_set_height(eq[i],eh); lv_obj_set_y(eq[i],base-eh); }
 }

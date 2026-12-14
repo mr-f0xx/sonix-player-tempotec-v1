@@ -1455,13 +1455,23 @@ int main(int argc, char **argv) {
 	lv_obj_t *supply = lv_obj_get_child(aperture, 0);
 	lv_obj_t *takeup = lv_obj_get_child(aperture, 1);
 	assert(lv_obj_get_width(supply) > lv_obj_get_width(takeup));
-	// A reel and a guide roller keep rotating after the shell details are added.
+	// The inner dark wells and rings must have the same center in both hubs;
+	// an LVGL border insets child coordinates by one pixel on each axis.
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *hub = lv_obj_get_child(deck, i ? 13 : 6);
+		lv_obj_t *well = lv_obj_get_child(hub, 0);
+		lv_area_t outer, inner;
+		lv_obj_get_coords(hub, &outer); lv_obj_get_coords(well, &inner);
+		assert(outer.x1 + outer.x2 == inner.x1 + inner.x2);
+		assert(outer.y1 + outer.y2 == inner.y1 + inner.y2);
+	}
+	// The reel keeps rotating; the new plate has two holes and a screw.
 	lv_obj_t *spoke = lv_obj_get_child(deck, 7);
-	lv_obj_t *mark = lv_obj_get_child(deck, 21);
+	lv_obj_t *plate = lv_obj_get_child(deck, 20);
+	assert(lv_obj_get_child_count(plate) == 3);
 	int spoke_x = lv_obj_get_x(spoke), spoke_y = lv_obj_get_y(spoke);
 	int spoke_angle = lv_obj_get_style_transform_rotation(spoke, 0);
 	assert(lv_obj_get_width(spoke) < lv_obj_get_height(spoke));
-	int mark_x = lv_obj_get_x(mark), mark_y = lv_obj_get_y(mark);
 	// Each 50 ms frame advances by less than a full 32-step LUT slot,
 	// rather than pausing and jumping to the next discrete angle.
 	for (int frame = 0; frame < 4; frame++) {
@@ -1473,13 +1483,12 @@ int main(int argc, char **argv) {
 	pump(200); lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_x(spoke) != spoke_x || lv_obj_get_y(spoke) != spoke_y);
 	assert(lv_obj_get_style_transform_rotation(spoke, 0) != spoke_angle);
-	assert(lv_obj_get_x(mark) != mark_x || lv_obj_get_y(mark) != mark_y);
 	state.progress_current_secs = 75;
 	pump(50); lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_width(supply) < lv_obj_get_width(takeup));
-	assert(lv_obj_get_child_count(deck) == 44); // details, but no transport buttons
+	assert(lv_obj_get_child_count(deck) == 34); // details, but no transport buttons
 	for (int i = 0; i < 8; i++) {
-		lv_obj_t *bar = lv_obj_get_child(deck, 29 + i);
+		lv_obj_t *bar = lv_obj_get_child(deck, 22 + i);
 		assert(lv_obj_get_width(bar) > 0 && lv_obj_get_height(bar) >= 2);
 		assert(lv_obj_get_y(bar) >= 0 && lv_obj_get_y(bar) + lv_obj_get_height(bar) <= lv_obj_get_height(deck));
 	}
@@ -1493,7 +1502,7 @@ int main(int argc, char **argv) {
 	theme_set_accent(1);
 	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x555b59)));
 	for (int i = 0; i < 8; i++)
-		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 29+i), 0), theme()->accent));
+		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 22+i), 0), theme()->accent));
 	theme_set_accent(0);
 	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x555b59)));
 	dump_snapshot("tape-deck");
