@@ -1439,12 +1439,13 @@ int main(int argc, char **argv) {
 	assert(lv_obj_get_width(deck) == screen_w);
 	assert(lv_obj_get_height(deck) == screen_h - strip_h);
 	// Tape area follows progress, and all eight EQ bars fit below the shell.
-	lv_obj_t *supply = lv_obj_get_child(deck, 6);
-	lv_obj_t *takeup = lv_obj_get_child(deck, 11);
+	lv_obj_t *aperture = lv_obj_get_child(deck, 5);
+	lv_obj_t *supply = lv_obj_get_child(aperture, 0);
+	lv_obj_t *takeup = lv_obj_get_child(aperture, 1);
 	assert(lv_obj_get_width(supply) > lv_obj_get_width(takeup));
 	// A reel and a guide roller keep rotating after the shell details are added.
-	lv_obj_t *spoke = lv_obj_get_child(deck, 8);
-	lv_obj_t *mark = lv_obj_get_child(deck, 17);
+	lv_obj_t *spoke = lv_obj_get_child(deck, 7);
+	lv_obj_t *mark = lv_obj_get_child(deck, 21);
 	int spoke_x = lv_obj_get_x(spoke), spoke_y = lv_obj_get_y(spoke);
 	int mark_x = lv_obj_get_x(mark), mark_y = lv_obj_get_y(mark);
 	pump(200); lv_obj_update_layout(saver_obj());
@@ -1453,9 +1454,9 @@ int main(int argc, char **argv) {
 	state.progress_current_secs = 75;
 	pump(50); lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_width(supply) < lv_obj_get_width(takeup));
-	assert(lv_obj_get_child_count(deck) == 40); // details, but no transport buttons
+	assert(lv_obj_get_child_count(deck) == 44); // details, but no transport buttons
 	for (int i = 0; i < 8; i++) {
-		lv_obj_t *bar = lv_obj_get_child(deck, 25 + i);
+		lv_obj_t *bar = lv_obj_get_child(deck, 29 + i);
 		assert(lv_obj_get_width(bar) > 0 && lv_obj_get_height(bar) >= 2);
 		assert(lv_obj_get_y(bar) >= 0 && lv_obj_get_y(bar) + lv_obj_get_height(bar) <= lv_obj_get_height(deck));
 	}
@@ -1464,11 +1465,12 @@ int main(int argc, char **argv) {
 	state.progress_current_secs = 0;
 	pump(50); lv_obj_update_layout(saver_obj());
 	lv_obj_t *label_field = lv_obj_get_child(deck, 2);
-	assert(lv_obj_get_y(supply) >= lv_obj_get_y(label_field) + lv_obj_get_height(label_field));
+	assert(lv_obj_get_y(aperture) >= lv_obj_get_y(label_field) + lv_obj_get_height(label_field));
+	assert(lv_obj_get_parent(supply) == aperture && lv_obj_get_parent(takeup) == aperture);
 	theme_set_accent(1);
 	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), theme()->accent));
 	for (int i = 0; i < 8; i++)
-		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 25+i), 0), theme()->accent));
+		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 29+i), 0), theme()->accent));
 	theme_set_accent(0);
 	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), theme()->accent));
 	dump_snapshot("tape-deck");
