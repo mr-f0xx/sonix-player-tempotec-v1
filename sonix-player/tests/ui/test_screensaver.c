@@ -1450,6 +1450,14 @@ int main(int argc, char **argv) {
 	int spoke_angle = lv_obj_get_style_transform_rotation(spoke, 0);
 	assert(lv_obj_get_width(spoke) < lv_obj_get_height(spoke));
 	int mark_x = lv_obj_get_x(mark), mark_y = lv_obj_get_y(mark);
+	// Each 50 ms frame advances by less than a full 32-step LUT slot,
+	// rather than pausing and jumping to the next discrete angle.
+	for (int frame = 0; frame < 4; frame++) {
+		int before = lv_obj_get_style_transform_rotation(spoke, 0);
+		pump(50);
+		int delta = (lv_obj_get_style_transform_rotation(spoke, 0) - before + 3600) % 3600;
+		assert(delta > 0 && delta < 112);
+	}
 	pump(200); lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_x(spoke) != spoke_x || lv_obj_get_y(spoke) != spoke_y);
 	assert(lv_obj_get_style_transform_rotation(spoke, 0) != spoke_angle);

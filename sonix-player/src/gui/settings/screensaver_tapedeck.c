@@ -14,6 +14,13 @@ static uint32_t last_tick, phase[2], roller_phase;
 static const int16_t sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
 static int sin32(unsigned a) { return sine[a & 31]; }
 static int cos32(unsigned a) { return sine[(a + 8) & 31]; }
+// Interpolate the 32-entry LUT with the fractional Q16 phase. This keeps
+// the small V1-friendly table without snapping the hubs to its 32 positions.
+static int sin_phase(uint32_t angle) {
+    unsigned slot = (angle >> 16) & 31;
+    int fraction = angle & 0xffff;
+    return sine[slot] + (sine[(slot + 1) & 31] - sine[slot]) * fraction / 65536;
+}
 static unsigned isqrt(unsigned n) {
     unsigned x = 0, bit = 1u << 30;
     while (bit > n) bit >>= 2;
@@ -145,12 +152,13 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
             circle(winding[i][j], r[i], r[i], ring_r);
         }
         for(int j=0;j<6;j++) {
-            unsigned a=((phase[i]>>16)+j*32/6) & 31; int orbit=unit*68/1000;
+            uint32_t a=(phase[i]+j*(32u << 16)/6) & ((32u << 16)-1);
+            int orbit=unit*68/1000;
             int tooth_w=unit*18/1000+1, tooth_h=unit*3/100;
-            lv_obj_set_pos(spoke[i][j],cx[i]+cos32(a)*orbit/256-tooth_w/2,
-                           cy+sin32(a)*orbit/256-tooth_h/2);
-            // The long axis points radially into the hub, rotating with it.
-            lv_obj_set_style_transform_rotation(spoke[i][j], (int)a*3600/32+900, 0);
+            lv_obj_set_pos(spoke[i][j],cx[i]+sin_phase(a+(8u << 16))*orbit/256-tooth_w/2,
+                           cy+sin_phase(a)*orbit/256-tooth_h/2);
+            // The long axis follows the fractional phase, not just a LUT step.
+            lv_obj_set_style_transform_rotation(spoke[i][j], (int)((uint64_t)a*3600/(32u << 16))+900, 0);
         }
     }
     roller_phase += dt*3000;
