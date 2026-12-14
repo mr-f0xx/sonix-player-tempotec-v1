@@ -1,3 +1,5 @@
+![Sonix Player for TempoTec Variations V1 cycling through the Tokyo Night, Amber on Black and OLED main menus](screenshots/readme-banner.gif)
+
 <p align="center">
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/releases/latest"><img src="https://img.shields.io/github/v/release/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=release&amp;labelColor=302d41&amp;color=c9cbff" alt="Latest release"></a>
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/commits"><img src="https://img.shields.io/github/last-commit/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=last%20commit&amp;labelColor=302d41&amp;color=8bd5ca" alt="Last commit"></a>
@@ -6,8 +8,6 @@
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/stargazers"><img src="https://img.shields.io/github/stars/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=stars&amp;labelColor=302d41&amp;color=c6a0f6" alt="GitHub stars"></a>
   <a href="https://github.com/mr-f0xx/sonix-player-tempotec-v1/issues"><img src="https://img.shields.io/github/issues/mr-f0xx/sonix-player-tempotec-v1?style=for-the-badge&amp;logo=github&amp;logoColor=d9e0ee&amp;label=issues&amp;labelColor=302d41&amp;color=f4dbd6" alt="Open issues"></a>
 </p>
-
-![Sonix Player for TempoTec Variations V1 cycling through the Tokyo Night, Amber on Black and OLED main menus](screenshots/readme-banner.gif)
 
 This repository is originally a **TempoTec Variations V1** community port of the original **[Sonix Player](https://github.com/Jepl4r/sonix-player)** project by **[Jepl4r](https://github.com/Jepl4r)** (now **[Tartarus](https://github.com/Tartarus6)**) made for the Hiby R1 & the HiBy R3 Pro II, before it became much more than just a simple *port*, it's almost a brand new firmware and is basically Sonix but on *steroids*,perfectly optimized for v1's small little screen,with tons of features, you wouldn't have suspected your DAP could have!
 
