@@ -1455,6 +1455,16 @@ int main(int argc, char **argv) {
 	lv_obj_t *supply = lv_obj_get_child(aperture, 0);
 	lv_obj_t *takeup = lv_obj_get_child(aperture, 1);
 	assert(lv_obj_get_width(supply) > lv_obj_get_width(takeup));
+	// The inner dark wells and rings must have the same center in both hubs;
+	// an LVGL border insets child coordinates by one pixel on each axis.
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *hub = lv_obj_get_child(deck, i ? 13 : 6);
+		lv_obj_t *well = lv_obj_get_child(hub, 0);
+		lv_area_t outer, inner;
+		lv_obj_get_coords(hub, &outer); lv_obj_get_coords(well, &inner);
+		assert(outer.x1 + outer.x2 == inner.x1 + inner.x2);
+		assert(outer.y1 + outer.y2 == inner.y1 + inner.y2);
+	}
 	// The reel keeps rotating; the new plate has two holes and a screw.
 	lv_obj_t *spoke = lv_obj_get_child(deck, 7);
 	lv_obj_t *plate = lv_obj_get_child(deck, 20);

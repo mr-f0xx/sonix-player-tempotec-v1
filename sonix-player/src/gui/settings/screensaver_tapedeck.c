@@ -118,7 +118,9 @@ static void build(lv_obj_t *parent, int w, int h) {
         lv_obj_set_style_outline_color(hub[i], lv_color_hex(0x111b1b), 0);
         circle(hub[i],cx[i],cy,hub_radius);
         lv_obj_t *well=box(hub[i],0,0,2,2,0x1b252d,LV_RADIUS_CIRCLE);
-        circle(well,hub_radius,hub_radius,hub_radius*80/100);
+        // Child coordinates start inside the hub's one-pixel border. Offset
+        // that inset so the dark well and the rotating teeth share its center.
+        circle(well,hub_radius-1,hub_radius-1,hub_radius*80/100);
         for(int j=0;j<6;j++) {
             spoke[i][j]=box(deck,0,0,unit*18/1000+1,unit*3/100,0xe3d8bd,0);
             lv_obj_set_style_transform_pivot_x(spoke[i][j],lv_pct(50),0);
