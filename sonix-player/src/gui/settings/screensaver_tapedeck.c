@@ -42,7 +42,7 @@ static void build(lv_obj_t *parent, int w, int h) {
     width = w; height = h; unit = w < h * 100 / 94 ? w : h * 100 / 94;
     int left = (w-unit)/2, top = (h-unit*94/100)/2;
     if (top < 0) top = 0;
-    deck = box(parent, 0, 0, w, h, 0x151b1c, 0);
+    deck = box(parent, 0, 0, w, h, 0x000000, 0);
     lv_obj_t *shell = box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0, 9);
     use_accent(shell);
     lv_obj_t *face = box(deck, left+unit/18, top+unit/9, unit*8/9, unit/2, 0x292f2e, 6);
