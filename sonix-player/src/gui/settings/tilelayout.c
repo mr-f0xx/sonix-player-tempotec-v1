@@ -32,14 +32,14 @@ static const char *const SLUGS[MUSIC_TILE_COUNT] = {
 	[MUSIC_TILE_ARTISTS] = "artists",		 [MUSIC_TILE_ALBUM_ARTISTS] = "album_artists",
 	[MUSIC_TILE_GENRES] = "genres",			 [MUSIC_TILE_YEARS] = "years",
 	[MUSIC_TILE_PLAYLISTS] = "playlists",	 [MUSIC_TILE_MOST_PLAYED] = "most_played",
-	[MUSIC_TILE_BROWSE] = "browse",
+	[MUSIC_TILE_BROWSE] = "browse",	 [MUSIC_TILE_FAVOURITES] = "favourites",
 };
 
 // What the page offers, in the order an arrangement that says nothing is read
-// in: the library's own index first, then the browser.
+// in: the library's own index first, then the browser, then Favourites.
 static const music_tile_id_t OFFERED[] = {
 	MUSIC_TILE_ALL_TRACKS, MUSIC_TILE_ALBUMS,	  MUSIC_TILE_ARTISTS, MUSIC_TILE_ALBUM_ARTISTS, MUSIC_TILE_GENRES,
-	MUSIC_TILE_YEARS,	   MUSIC_TILE_PLAYLISTS, MUSIC_TILE_BROWSE,
+	MUSIC_TILE_YEARS,	   MUSIC_TILE_PLAYLISTS, MUSIC_TILE_BROWSE, MUSIC_TILE_FAVOURITES,
 };
 #define OFFERED_COUNT ((int)(sizeof(OFFERED) / sizeof(OFFERED[0])))
 

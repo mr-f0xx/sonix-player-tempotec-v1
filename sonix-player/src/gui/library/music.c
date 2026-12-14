@@ -35,7 +35,7 @@ lv_obj_t *music_screen;
 
 #define TOKYO_RECENT_COUNT 2
 #define TOKYO_BROWSE_COUNT 4
-#define TOKYO_SHORTCUT_COUNT (MUSIC_TILE_COUNT + 1)
+#define TOKYO_SHORTCUT_COUNT MUSIC_TILE_COUNT
 
 typedef struct {
 	lv_obj_t *button;
@@ -93,6 +93,9 @@ static void open_years(void) { medialist_open_years(); }
 static void open_playlists(void) { playlistpage_open(); }
 static void open_most_played(void) { medialist_open_most_played(); }
 static void open_browse(void) { switch_screen(browser_screen); }
+static void open_favourites(void) {
+	medialist_open(tr("favourites"), LIBRARY_LIST_FAVOURITES, LIBRARY_FILTER_NONE, NULL);
+}
 
 static grid_entry_t entry_for_tile(music_tile_id_t id) {
 	switch (id) {
@@ -112,6 +115,8 @@ static grid_entry_t entry_for_tile(music_tile_id_t id) {
 		return (grid_entry_t){"playlists", &icon_menu_playlist, NULL, open_playlists};
 	case MUSIC_TILE_MOST_PLAYED:
 		return (grid_entry_t){"music_most_played", &icon_menu_most_played, NULL, open_most_played};
+	case MUSIC_TILE_FAVOURITES:
+		return (grid_entry_t){"favourites", &icon_star, NULL, open_favourites};
 	case MUSIC_TILE_BROWSE:
 	default:
 		return (grid_entry_t){"music_browse", &icon_menu_explorer, NULL, open_browse};
@@ -146,7 +151,7 @@ static void search_cb(lv_event_t *e) {
 
 static void favourites_cb(lv_event_t *e) {
 	(void)e;
-	medialist_open(tr("favourites"), LIBRARY_LIST_FAVOURITES, LIBRARY_FILTER_NONE, NULL);
+	open_favourites();
 }
 
 static void scan_cb(lv_event_t *e) {
@@ -217,6 +222,8 @@ static popover_item_t popover_item_for_tile(music_tile_id_t id) {
 		return (popover_item_t){"playlists", compact_playlists_action, NULL, false, false};
 	case MUSIC_TILE_MOST_PLAYED:
 		return (popover_item_t){"music_most_played", compact_most_played_action, NULL, false, false};
+	case MUSIC_TILE_FAVOURITES:
+		return (popover_item_t){"favourites", compact_favourites_action, NULL, false, false};
 	case MUSIC_TILE_BROWSE:
 	default:
 		return (popover_item_t){"music_browse", compact_browse_action, NULL, false, false};
@@ -251,10 +258,17 @@ static void compact_more_cb(lv_event_t *e) {
 	int active_n = musicsettings_main_tiles(active, MUSIC_TILE_COUNT);
 	popover_item_t items[MUSIC_TILE_COUNT + 2];
 	int n = 0;
+	bool favourites_in_active = false;
 	for (int i = 0; i < active_n && n < MUSIC_TILE_COUNT; i++) {
+		favourites_in_active |= active[i] == MUSIC_TILE_FAVOURITES;
 		items[n++] = popover_item_for_tile(active[i]);
 	}
-	items[n++] = (popover_item_t){"favourites", compact_favourites_action, NULL, false, false};
+	// Keep Favourites reachable from the overflow menu even when it is hidden
+	// from the page, but let an arranged tile keep its place rather than showing
+	// up twice.
+	if (!favourites_in_active) {
+		items[n++] = (popover_item_t){"favourites", compact_favourites_action, NULL, false, false};
+	}
 	if (!compact_search_in_corner()) {
 		items[n++] = (popover_item_t){"search", compact_search_action, NULL, false, false};
 	}
@@ -419,6 +433,8 @@ static tokyo_tile_spec_t tokyo_spec_for_tile(music_tile_id_t id) {
 	case MUSIC_TILE_MOST_PLAYED:
 		return (tokyo_tile_spec_t){"music_most_played", &icon_most_played, THEME_SEMANTIC_PURPLE, false,
 								   shortcut_most_played_cb};
+	case MUSIC_TILE_FAVOURITES:
+		return (tokyo_tile_spec_t){"favourites", &icon_star, THEME_SEMANTIC_RED, false, favourites_cb};
 	case MUSIC_TILE_BROWSE:
 	default:
 		return (tokyo_tile_spec_t){"music_browse", &icon_folder, THEME_SEMANTIC_GREEN, false, browse_music_cb};
@@ -515,8 +531,6 @@ static void tokyo_music_populate(void) {
 		add_shortcut_row(tokyo_shortcut_card, spec.label, spec.icon, spec.tone, spec.wrap_shortcut, spec.callback,
 						 row_idx++);
 	}
-	add_shortcut_row(tokyo_shortcut_card, "favourites", &icon_star, THEME_SEMANTIC_RED, false, favourites_cb,
-					 row_idx++);
 	if (tokyo_music_panel) {
 		lv_obj_update_layout(tokyo_music_panel);
 	}

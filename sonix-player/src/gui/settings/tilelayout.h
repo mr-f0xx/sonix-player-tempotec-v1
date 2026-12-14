@@ -14,10 +14,10 @@
 // what happens to a tile it no longer does. It reads and writes the config
 // itself, so the page, the rearrange screen and the tests all agree.
 //
-// The names are what the setting holds ("albums", "most_played"), and they
-// outlive the tiles: "Most played" left the page in favour of Music > Stats,
-// and an arrangement written before that still has to be read and written back
-// as it was. See tilelayout.c.
+// The names are what the setting holds ("albums", "most_played", "favourites"),
+// and they outlive the tiles: "Most played" left the page in favour of Music >
+// Stats, and an arrangement written before that still has to be read and written
+// back as it was. Favourites is an orderable Music page tile. See tilelayout.c.
 
 // The tiles a build offers on the page, in the order an arrangement that says
 // nothing is read in. "Most played" is not among them.

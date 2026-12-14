@@ -2021,8 +2021,8 @@ static void aam_leftie_cb(lv_event_t *e) {
 
 // What a row of "Rearrange main page" needs: the words it is labelled with and
 // the glyph it wears. The name it is saved under, and the rule about which
-// tiles are offered at all, live in tilelayout.c -- see the note there about
-// "Most played".
+// tiles are offered at all, live in tilelayout.c -- including the retired
+// "Most played" tile and the newly orderable Favourites tile.
 typedef struct {
 	const char *label;
 	const lv_image_dsc_t *icon;
@@ -2038,6 +2038,7 @@ static const tile_info_t TILE_INFO[MUSIC_TILE_COUNT] = {
 	[MUSIC_TILE_PLAYLISTS] = {"playlists", &icon_list_music},
 	[MUSIC_TILE_MOST_PLAYED] = {"music_most_played", &icon_most_played},
 	[MUSIC_TILE_BROWSE] = {"music_browse", &icon_folder},
+	[MUSIC_TILE_FAVOURITES] = {"favourites", &icon_star},
 };
 
 int musicsettings_main_tiles(music_tile_id_t *out, int max) { return tilelayout_active(out, max); }
