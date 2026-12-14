@@ -543,6 +543,7 @@ static void add_row(lv_obj_t *parent, const bt_device_t *device, bool paired_sec
 		lv_obj_t *dots = lv_image_create(menu_btn);
 		lv_image_set_src(dots, &icon_ellipsis_vertical);
 		lv_obj_add_style(dots, &theme_style_icon, 0);
+		theme_icon_fit_scale(dots, &icon_ellipsis_vertical, 22);
 		lv_obj_set_style_image_opa(dots, LV_OPA_70, 0);
 		lv_obj_center(dots);
 	}

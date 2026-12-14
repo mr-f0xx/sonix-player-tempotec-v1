@@ -350,11 +350,14 @@ static void paint_thumb(lv_obj_t *thumb, const cover_image_t *image) {
 		lv_obj_remove_style(thumb, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_TRANSP, 0);
 		lv_image_set_src(thumb, &image->dsc);
+		// Undo whatever the glyph path may have shrunk the drawing to.
+		lv_image_set_scale(thumb, LV_SCALE_NONE);
 		lv_obj_set_style_radius(thumb, bp_pick(6, 8), 0);
 		lv_obj_set_style_clip_corner(thumb, true, 0);
 		return;
 	}
 	lv_image_set_src(thumb, &icon_podcast_list);
+	theme_icon_fit_scale(thumb, &icon_podcast_list, SAVED_THUMB);
 	lv_obj_add_style(thumb, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
 	lv_obj_set_style_clip_corner(thumb, false, 0);
@@ -473,7 +476,7 @@ static lv_obj_t *make_row(lv_obj_t *parent, const cover_image_t *image, const ch
 		lv_image_set_src(badge_tick, &icon_check);
 		lv_obj_add_style(badge_tick, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(badge_tick, LV_OPA_COVER, 0);
-		lv_image_set_scale(badge_tick, (uint32_t)(LV_SCALE_NONE * bp_pick(14, 20) / 36));
+		theme_icon_fit_scale(badge_tick, &icon_check, bp_pick(14, 20));
 		lv_obj_center(badge_tick);
 
 		if (!selecting) {
@@ -496,7 +499,7 @@ static lv_obj_t *make_row(lv_obj_t *parent, const cover_image_t *image, const ch
 		lv_obj_add_style(tick, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor(tick, theme()->accent, 0);
 		lv_obj_set_style_image_recolor_opa(tick, LV_OPA_COVER, 0);
-		lv_image_set_scale(tick, (uint32_t)(LV_SCALE_NONE * 20 / 36));
+		theme_icon_fit_scale(tick, &icon_check, 20);
 		lv_obj_set_event_bubble(tick, true);
 	}
 
@@ -515,7 +518,7 @@ static lv_obj_t *make_row(lv_obj_t *parent, const cover_image_t *image, const ch
 		lv_obj_t *dots_icon = lv_image_create(dots);
 		lv_image_set_src(dots_icon, &icon_ellipsis_vertical);
 		lv_obj_add_style(dots_icon, &theme_style_icon, 0);
-		lv_image_set_scale(dots_icon, (uint32_t)(LV_SCALE_NONE * 20 / 36));
+		theme_icon_fit_scale(dots_icon, &icon_ellipsis_vertical, 20);
 		lv_obj_center(dots_icon);
 		lv_obj_set_hidden(dots, selecting);
 	}

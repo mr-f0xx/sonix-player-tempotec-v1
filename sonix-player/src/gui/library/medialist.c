@@ -813,7 +813,19 @@ static const lv_image_dsc_t *glyph_for(const panel_t *p) {
 }
 
 static void row_show_glyph(panel_t *p, row_t *row) {
-	lv_image_set_src(row->icon, glyph_for(p));
+	const lv_image_dsc_t *glyph = glyph_for(p);
+	lv_image_set_src(row->icon, glyph);
+	// The tracks glyph can arrive as full-resolution art from an icon
+	// set; draw it at the built-in's visible size, not at the file's. In the
+	// cover-grid that is a share of the tile, not a row-sized glyph: the box
+	// it sits in is m.cover on a side there.
+	int target = 32;
+	if (row->cover_only) {
+		albumgrid_metrics_t m;
+		panel_grid_metrics(p, &m);
+		target = LV_MAX(32, m.cover * 3 / 5);
+	}
+	theme_icon_fit_scale(row->icon, glyph, target);
 	lv_obj_add_style(row->icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 }
@@ -841,6 +853,8 @@ static bool panel_shows_icons(const panel_t *p) {
 // switched off for as long as a picture is on the row.
 static void row_show_cover(row_t *row, const lv_image_dsc_t *dsc) {
 	lv_image_set_src(row->icon, dsc);
+	// Jackets arrive at THUMB_SIZE already; undo whatever the glyph path set.
+	lv_image_set_scale(row->icon, LV_SCALE_NONE);
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_TRANSP, 0);
 }
 
@@ -2950,9 +2964,13 @@ static void row_apply_reorder_look(const panel_t *p, const row_t *row) {
 	if (!row->menu_btn) {
 		return;
 	}
+	// The glyph swaps between the vertical ellipsis and the reorder grip; each
+	// artwork can arrive at its own resolution, so the drawn size follows the
+	// source that is on screen now.
 	lv_obj_t *glyph = lv_obj_get_child(row->menu_btn, 0);
 	if (glyph) {
 		lv_image_set_src(glyph, p->reordering ? &icon_grip : &icon_ellipsis_vertical);
+		theme_icon_fit_scale(glyph, lv_image_get_src(glyph), 22);
 	}
 	if (p->reordering) {
 		lv_obj_set_scroll_chain_ver(row->menu_btn, false);
@@ -4198,7 +4216,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 			// Match Tidal's native rows exactly: both lists point at the one
 			// vertical-ellipsis asset, at the same visible 22 px size.  The old
 			// unscaled library copy made Downloaded look like it had another icon.
-			lv_image_set_scale(dots, (uint32_t)(LV_SCALE_NONE * 22 / 36));
+			theme_icon_fit_scale(dots, &icon_ellipsis_vertical, 22);
 			lv_obj_center(dots);
 		}
 

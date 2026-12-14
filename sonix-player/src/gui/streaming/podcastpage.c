@@ -460,11 +460,14 @@ static void paint_thumb(lv_obj_t *thumb, int index) {
 		lv_obj_set_style_radius(thumb, 6, 0);
 		lv_obj_set_style_clip_corner(thumb, true, 0);
 		lv_image_set_src(thumb, &row_images[row_image_source[index]].dsc);
+		// Undo whatever the glyph path shrunk the drawing to.
+		lv_image_set_scale(thumb, LV_SCALE_NONE);
 		return;
 	}
 	// The microphone, not the musical note: a podcast row without a cover is
 	// not a track. The icon is the one supplied by the user (podcast-list.svg).
 	lv_image_set_src(thumb, &icon_podcast_list);
+	theme_icon_fit_scale(thumb, &icon_podcast_list, ROW_THUMB);
 	lv_obj_add_style(thumb, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
 	lv_obj_set_style_clip_corner(thumb, false, 0);
@@ -1188,7 +1191,7 @@ static void build_rows(int width) {
 		lv_image_set_src(heard_tick, &icon_check);
 		lv_obj_add_style(heard_tick, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(heard_tick, LV_OPA_COVER, 0);
-		lv_image_set_scale(heard_tick, (uint32_t)(LV_SCALE_NONE * bp_pick(14, 20) / 36));
+		theme_icon_fit_scale(heard_tick, &icon_check, bp_pick(14, 20));
 		lv_obj_center(heard_tick);
 
 		// The selection mark, at the same end of the row as the tick and the
@@ -1201,7 +1204,7 @@ static void build_rows(int width) {
 		lv_image_set_src(row->check, &icon_check);
 		lv_obj_add_style(row->check, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(row->check, LV_OPA_COVER, 0);
-		lv_image_set_scale(row->check, 156); // 36 px source -> about 22 px
+		theme_icon_fit_scale(row->check, &icon_check, 22);
 		lv_obj_set_event_bubble(row->check, true);
 		lv_obj_set_hidden(row->check, true);
 
@@ -1222,7 +1225,7 @@ static void build_rows(int width) {
 		lv_image_set_src(dots, &icon_ellipsis_vertical);
 		lv_obj_add_style(dots, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-		lv_image_set_scale(dots, (uint32_t)(LV_SCALE_NONE * 20 / 36));
+		theme_icon_fit_scale(dots, &icon_ellipsis_vertical, 20);
 		lv_obj_center(dots);
 
 		row->index = -1;

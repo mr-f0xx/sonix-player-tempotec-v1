@@ -194,8 +194,9 @@ static lv_obj_t *glyph_button(lv_obj_t *parent, const lv_image_dsc_t *icon) {
 	if (bp_is_tempotec_v1()) {
 		// The glyphs are drawn for a 480-pixel panel; at their own size
 		// they fill the whole 32-pixel target and read larger than
-		// anything else on the row.
-		lv_image_set_scale(image, 192);
+		// anything else on the row. Drawn at a fixed 30 px, whatever the
+		// source set arrives as.
+		theme_icon_fit_scale(image, icon, 30);
 	}
 	return button;
 }
@@ -526,6 +527,11 @@ void game_frame_set_header_button_icon(game_frame_t *g, int which, const lv_imag
 	lv_obj_t *image = lv_obj_get_child(g->header_button[which], 0);
 	if (image) {
 		lv_image_set_src(image, icon);
+		// Same drawn size as at creation; the pause glyph swaps between
+		// play and pause and the two canvases need not match.
+		if (bp_is_tempotec_v1()) {
+			theme_icon_fit_scale(image, icon, 30);
+		}
 	}
 }
 

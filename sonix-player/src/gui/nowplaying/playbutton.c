@@ -44,10 +44,13 @@ static bool contrast_at_least(lv_color_t a, lv_color_t b, uint32_t tenths) {
 #define WHITE_INK_TENTHS 30
 
 // The glyph's scale: what makes its bitmap GLYPH_PERCENT of the button.
-static uint32_t glyph_scale(lv_obj_t *button) {
+static uint32_t glyph_scale(lv_obj_t *button, lv_obj_t *glyph) {
 	int32_t side = lv_obj_get_style_width(button, LV_PART_MAIN);
-	int32_t native = (int32_t)icon_play.header.w;
-	if (!LV_COORD_IS_PX(side)) {
+	// Whichever glyph is on the button decides the arithmetic -- the built-in
+	// play and pause canvases are 40 px, an icon set's need not be.
+	const lv_image_dsc_t *src = glyph ? lv_image_get_src(glyph) : NULL;
+	int32_t native = src ? (int32_t)LV_MAX((int32_t)src->header.w, (int32_t)src->header.h) : 0;
+	if (!LV_COORD_IS_PX(side) || native <= 0) {
 		return LV_SCALE_NONE; // not a size in pixels; nothing to work it out from
 	}
 	int32_t want = side * GLYPH_PERCENT / 100;
@@ -72,7 +75,7 @@ void playbutton_paint(lv_obj_t *button, lv_obj_t *glyph, bool legacy, lv_color_t
 		lv_obj_set_style_radius(button, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_bg_color(button, disc, 0);
 		lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
-		lv_image_set_scale(glyph, glyph_scale(button));
+		lv_image_set_scale(glyph, glyph_scale(button, glyph));
 	} else {
 		lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
 		lv_image_set_scale(glyph, LV_SCALE_NONE);

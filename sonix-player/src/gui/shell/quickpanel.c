@@ -390,6 +390,7 @@ static void refresh_repeat_icon(void) {
 		break;
 	}
 	lv_image_set_src(np_repeat_icon, glyph);
+	theme_icon_fit_scale(np_repeat_icon, glyph, qp_compact ? 22 : 30);
 	lv_obj_set_style_image_recolor(np_repeat_icon, color, 0);
 	lv_obj_set_style_image_recolor_opa(np_repeat_icon, LV_OPA_COVER, 0);
 }
@@ -602,6 +603,7 @@ static void refresh_now_playing_card(void) {
 		glyph = &icon_stop;
 	}
 	lv_image_set_src(np_play_icon, glyph);
+	theme_icon_fit_scale(np_play_icon, glyph, qp_compact ? 36 : 48);
 
 	bool station_steps = state.live && radio_can_step();
 
@@ -722,6 +724,7 @@ static void refresh_now_playing_card(void) {
 		fav = state.current_file[0] && library_fav_contains(state.current_file);
 	}
 	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
+	theme_icon_fit_scale(np_star_icon, lv_image_get_src(np_star_icon), qp_compact ? 24 : 32);
 	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
 
@@ -2567,7 +2570,9 @@ static void make_np_open_line(lv_obj_t *label) {
 // the sheet, so a drag that starts on a circle moves the sheet or the card like
 // a drag anywhere else.
 static void place_peq_profile_icon(lv_obj_t *icon) {
-	lv_image_set_scale(icon, qp_compact ? 112 : 192);
+	// The quick glyphs are 46 px built-ins; SD art arrives at its own
+	// resolution, so the drawn size is fixed and the scale is derived.
+	theme_icon_fit_scale(icon, lv_image_get_src(icon), qp_compact ? 20 : 34);
 	// This image is used above a profile number. Center its scaled artwork in
 	// the upper part of the circle; a top-edge alignment plus a positive offset
 	// pushed the chart glyph down toward the lower rim, especially on V1.
@@ -2591,7 +2596,7 @@ static lv_obj_t *make_circle_button(lv_obj_t *parent, const lv_image_dsc_t *glyp
 	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 	if (qp_compact) {
-		lv_image_set_scale(icon, 168); // 46 px source -> about 30 px
+		theme_icon_fit_scale(icon, glyph, 30); // 46 px built-in -> about 30 px
 	}
 	lv_obj_center(icon);
 
@@ -3973,9 +3978,6 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_ignore_layout(repeat_btn, true);
 	lv_obj_align(repeat_btn, LV_ALIGN_LEFT_MID, 0, 0);
 	np_repeat_icon = lv_image_create(repeat_btn);
-	if (qp_compact) {
-		lv_image_set_scale(np_repeat_icon, 192);
-	}
 	lv_obj_center(np_repeat_icon);
 
 	lv_obj_t *prev_btn = make_flat_button(transport, qp_compact ? 38 : 76, prev_cb);
@@ -3986,9 +3988,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_image_set_src(prev_icon, &icon_skip_back_large);
 	lv_obj_add_style(prev_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(prev_icon, LV_OPA_COVER, 0);
-	if (qp_compact) {
-		lv_image_set_scale(prev_icon, 184);
-	}
+	theme_icon_fit_scale(prev_icon, &icon_skip_back_large, qp_compact ? 30 : 42);
 	lv_obj_center(prev_icon);
 
 	// Play/pause uses the same transparent button as prev/next, keeping its hit target.
@@ -3996,9 +3996,6 @@ void quickpanel_init(gui_config_t *cfg) {
 	np_play_btn = play_btn;
 	np_play_icon = lv_image_create(play_btn);
 	lv_obj_add_style(np_play_icon, &theme_style_icon, 0);
-	if (qp_compact) {
-		lv_image_set_scale(np_play_icon, 192);
-	}
 	lv_obj_center(np_play_icon);
 
 	lv_obj_t *next_btn = make_flat_button(transport, qp_compact ? 38 : 76, next_cb);
@@ -4012,9 +4009,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_image_set_src(next_icon, &icon_skip_forward_large);
 	lv_obj_add_style(next_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(next_icon, LV_OPA_COVER, 0);
-	if (qp_compact) {
-		lv_image_set_scale(next_icon, 184);
-	}
+	theme_icon_fit_scale(next_icon, &icon_skip_forward_large, qp_compact ? 30 : 42);
 	lv_obj_center(next_icon);
 
 	lv_obj_t *star_btn = make_flat_button(transport, qp_compact ? 32 : 56, star_cb);
@@ -4022,9 +4017,6 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_ignore_layout(star_btn, true);
 	lv_obj_align(star_btn, LV_ALIGN_RIGHT_MID, 0, 0);
 	np_star_icon = lv_image_create(star_btn);
-	if (qp_compact) {
-		lv_image_set_scale(np_star_icon, 192);
-	}
 	lv_obj_center(np_star_icon);
 
 	// --- The way out: a short bar at the edge the sheet is dragged out by -- a

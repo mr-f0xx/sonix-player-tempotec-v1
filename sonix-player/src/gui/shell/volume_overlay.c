@@ -277,7 +277,7 @@ void volume_overlay_init(gui_config_t *cfg) {
 		// otherwise flex still reserves the 30 px source icon.
 		lv_obj_set_size(overlay_icon, 20, 20);
 		lv_image_set_inner_align(overlay_icon, LV_IMAGE_ALIGN_CENTER);
-		lv_image_set_scale(overlay_icon, (uint32_t)(LV_SCALE_NONE * 20 / 30));
+		theme_icon_fit_scale(overlay_icon, &icon_volume_high, 20);
 	}
 
 	// The number rides right beside the glyph; the scale takes the rest.

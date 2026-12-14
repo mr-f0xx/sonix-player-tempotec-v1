@@ -50,7 +50,9 @@ static int page_row_gap(void) { return compact_page() ? 4 : ROW_GAP; }
 static int page_row_pad(void) { return compact_page() ? 10 : 16; }
 static int page_icon_gap(void) { return compact_page() ? 8 : 14; }
 static void scale_row_icon(lv_obj_t *icon) {
-	if (compact_page()) lv_image_set_scale(icon, 192); // 34 px -> 25 px
+	// Sources kept at 4x by an SD set land at the same visible size as the
+	// built-ins; scale from the source, not from a 34 px assumption.
+	theme_icon_fit_scale(icon, lv_image_get_src(icon), compact_page() ? 22 : 30);
 }
 #define ROW_RADIUS 12
 #define PLAYLIST_NAME_MAX 200

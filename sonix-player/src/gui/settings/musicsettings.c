@@ -2144,6 +2144,9 @@ static void rearrange_populate(void) {
 	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
 		rearrange_entry_t *e = &rearrange_entries[i];
 		lv_image_set_src(e->icon, TILE_INFO[e->tile].icon);
+		// Tiles swap between 4x artwork (music2) and built-in 32 px glyphs;
+		// the drawn size has to follow the source, not the creation size.
+		theme_icon_fit_scale(e->icon, lv_image_get_src(e->icon), bp_pick(22, 32));
 		lv_label_set_text(e->name, tr(TILE_INFO[e->tile].label));
 		lv_obj_set_pos(e->row, 0, rearrange_row_y(i));
 		lv_obj_set_style_border_width(e->row, 0, 0);
@@ -2389,7 +2392,7 @@ static void build_rearrange_row(int index) {
 	lv_obj_add_style(entry->icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(entry->icon, LV_OPA_COVER, 0);
 	lv_obj_set_size(entry->icon, icon_box, icon_box);
-	lv_image_set_scale(entry->icon, (uint32_t)(LV_SCALE_NONE * icon_box / 32));
+	theme_icon_fit_scale(entry->icon, &icon_music2, icon_box);
 	lv_image_set_inner_align(entry->icon, LV_IMAGE_ALIGN_CENTER);
 	lv_obj_align(entry->icon, LV_ALIGN_LEFT_MID, bp_pick(10, 16), 0);
 
@@ -2417,7 +2420,7 @@ static void build_rearrange_row(int index) {
 	lv_obj_set_style_image_recolor_opa(bars, LV_OPA_COVER, 0);
 	lv_obj_set_style_image_opa(bars, LV_OPA_50, 0);
 	lv_obj_set_size(bars, grip_box, grip_box);
-	lv_image_set_scale(bars, (uint32_t)(LV_SCALE_NONE * grip_box / 24));
+	theme_icon_fit_scale(bars, &icon_grip, grip_box);
 	lv_image_set_inner_align(bars, LV_IMAGE_ALIGN_CENTER);
 	lv_obj_center(bars);
 }

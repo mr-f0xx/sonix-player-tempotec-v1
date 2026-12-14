@@ -415,6 +415,9 @@ static void row_show_glyph(row_t *row, bool is_dir) {
 	const lv_image_dsc_t *glyph = placeholder ?
 		(row->thumb_settled ? &icon_album : &icon_refresh) : (is_dir ? &icon_folder : &icon_music2);
 	lv_image_set_src(row->icon, glyph);
+	// The file glyph can arrive as full-resolution art from an icon set;
+	// draw it at the built-in's visible size, not at the file's.
+	theme_icon_fit_scale(row->icon, glyph, 32);
 	lv_obj_set_style_bg_color(row->icon, lv_color_hex(0x383838), 0);
 	lv_obj_set_style_bg_opa(row->icon, placeholder ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
 	lv_obj_set_style_radius(row->icon, 6, 0);
@@ -436,6 +439,8 @@ static void row_show_glyph(row_t *row, bool is_dir) {
 // off for as long as a picture is on the row.
 static void row_show_cover(row_t *row, const lv_image_dsc_t *dsc) {
 	lv_image_set_src(row->icon, dsc);
+	// The glyph path may have shrunk the drawing; covers arrive at THUMB_SIZE.
+	lv_image_set_scale(row->icon, LV_SCALE_NONE);
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_TRANSP, 0);
 }
 

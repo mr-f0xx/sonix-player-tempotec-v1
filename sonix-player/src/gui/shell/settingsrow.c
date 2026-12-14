@@ -49,12 +49,16 @@ void settingsrow_place_corner_button(lv_obj_t *button, gui_config_t *cfg, int sl
 }
 
 void settingsrow_scale_corner_icon(lv_obj_t *icon, gui_config_t *cfg) {
-	if (!icon || !cfg || cfg->screen_width >= 320) {
+	if (!icon || !cfg) {
 		return;
 	}
-	// 192/256: the ~34 px sources become about 25 px, the size the Music
-	// page's gear settled on for the 240 px panel.
-	lv_image_set_scale(icon, 192);
+	// An SD set replaces the home glyphs with 3-4x artwork (see KEEP_RES_IDS in
+	// iconset.c). The old scale of 192 assumed every source was ~34 px, so a
+	// swapped 136 px gear was drawn at 0.75 and clipped to the 36 px button --
+	// the white squircle and dark hole on every header. Scale from the source,
+	// keeping the same visible size as before: 3/4 of the button on the small
+	// panel, the built-in size itself on the large one.
+	theme_icon_fit_scale(icon, lv_image_get_src(icon), cfg->screen_width >= 320 ? 36 : 26);
 }
 
 // Stepped slider: a thin round track with a small mark on each intermediate

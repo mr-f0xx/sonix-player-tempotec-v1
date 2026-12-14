@@ -66,6 +66,7 @@ lv_obj_t *qobuzgenre_grid_add(lv_obj_t *container, int content_width, long genre
     lv_image_set_src(icon, source);
     lv_obj_set_size(icon, 32, 32);
     lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+    theme_icon_fit_scale(icon, source, 32); // the note fallback can arrive at 4x from an icon set
     // Unknown genres use the existing note, which is also 32x32.
     lv_obj_add_style(icon, &theme_style_icon, 0);
     lv_obj_set_style_image_recolor(icon, theme()->accent, 0);

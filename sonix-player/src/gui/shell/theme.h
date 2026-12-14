@@ -247,6 +247,7 @@ void theme_set_icon_sources(theme_glyph_mode_fn_t glyphs, theme_semantic_color_f
 typedef bool (*theme_icon_art_fn_t)(const lv_image_dsc_t *source);
 void theme_set_icon_art_source(theme_icon_art_fn_t art);
 bool theme_icon_has_art(const lv_image_dsc_t *source);
+void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int drawn_px);
 
 // Repaint after something outside a palette change moved pixels under the
 // styles: an SD icon set swapping the glyphs, for one. The palette-change

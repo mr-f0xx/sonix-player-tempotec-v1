@@ -188,6 +188,9 @@ static void queue_row_drop_thumb(queue_row_t *row) {
 	if (row->has_thumb) {
 		// The widget must stop pointing at the pixels before they go.
 		lv_image_set_src(row->icon, &icon_music2);
+		// The note can arrive as full-resolution art from an icon set; draw it
+		// at the built-in's visible size.
+		theme_icon_fit_scale(row->icon, &icon_music2, 32);
 		lv_obj_add_style(row->icon, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 		cover_free(&row->thumb);
@@ -218,6 +221,7 @@ static void queue_row_paint_mark(queue_row_t *row) {
 	} else {
 		lv_image_set_src(row->icon, is_playing_row ? &icon_now_playing : &icon_music2);
 	}
+	theme_icon_fit_scale(row->icon, lv_image_get_src(row->icon), 32);
 	lv_obj_add_style(row->icon, &theme_style_icon, 0);
 	if (chosen || is_playing_row) {
 		lv_obj_set_style_image_recolor(row->icon, theme()->accent, 0);

@@ -1244,6 +1244,31 @@ bool theme_icon_has_art(const lv_image_dsc_t *source) {
 	return icon_art_source && icon_art_source(source);
 }
 
+// Draw a source at a fixed visible size, whatever resolution it arrives at.
+//
+// The built-in glyphs are 30-36 px; an SD set replaces the six Tokyo home
+// glyphs with 3-4x artwork (see KEEP_RES_IDS in iconset.c), so anything that
+// assumes "no scale needed" draws them four times too large. Every icon site
+// that does not opt into a size should go through here instead of passing an
+// absolute scale picked against the built-in's pixels.
+//
+// The box is the caller's to set; only the drawing changes size. drawn_px is
+// clamped to the source so a small hand-made file is never enlarged.
+void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int drawn_px) {
+	if (!icon || !source) {
+		return;
+	}
+	int max_side = LV_MAX((int)source->header.w, (int)source->header.h);
+	if (max_side <= 0 || drawn_px <= 0) {
+		return;
+	}
+	if (drawn_px > max_side) {
+		drawn_px = max_side;
+	}
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_scale(icon, (uint32_t)(LV_SCALE_NONE * drawn_px / max_side));
+}
+
 lv_color_t theme_ink_on(lv_color_t fill) { return theme_color_is_light(fill) ? lv_color_black() : lv_color_white(); }
 
 lv_color_t theme_on_accent(void) { return theme_ink_on(active->accent); }

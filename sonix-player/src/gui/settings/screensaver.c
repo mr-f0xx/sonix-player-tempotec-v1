@@ -923,6 +923,9 @@ static void refresh_content(void) {
 	// playing: a note for a track, a radio for a stream.
 	if (cover_placeholder) {
 		lv_image_set_src(cover_placeholder, state.live ? &icon_radio_player : &icon_music_note);
+		// The radio glyph can arrive at full resolution from an icon set;
+		// the note arrives downscaled, and 128 px is its built-in size.
+		theme_icon_fit_scale(cover_placeholder, lv_image_get_src(cover_placeholder), 128);
 	}
 
 	if (state.live) {
@@ -1400,7 +1403,16 @@ static void spectrum_layout(void) {
 			lv_obj_set_size(spectrum_segments[b][y], cell - 2, step - 1);
 		}
 	}
-	lv_image_set_scale(idle_note, LV_SCALE_NONE * LV_MAX(48, height / 2) / 128);
+	// The note is a 128 px built-in; an icon set's arrives at its own size,
+	// so the scale is worked out from the source rather than from 128.
+	if (idle_note) {
+		const lv_image_dsc_t *src = lv_image_get_src(idle_note);
+		int side = src ? (int)LV_MAX((int)src->header.w, (int)src->header.h) : 0;
+		int want = LV_MAX(48, height / 2);
+		if (side > 0) {
+			lv_image_set_scale(idle_note, (uint32_t)(LV_SCALE_NONE * want / side));
+		}
+	}
 	if (led_built) led_layout();
 }
 

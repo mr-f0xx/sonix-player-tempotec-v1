@@ -336,7 +336,7 @@ static lv_obj_t *radio_card(lv_obj_t *parent, const char *label, const lv_image_
 	lv_obj_add_style(chevron, &theme_style_icon, 0);
 	lv_obj_set_size(chevron, 14, 14);
 	lv_image_set_inner_align(chevron, LV_IMAGE_ALIGN_CENTER);
-	lv_image_set_scale(chevron, (uint32_t)(LV_SCALE_NONE * 14 / 36));
+	theme_icon_fit_scale(chevron, &icon_chevron_right, 14);
 	lv_obj_set_style_image_opa(chevron, LV_OPA_60, 0);
 
 	radios_refresh();

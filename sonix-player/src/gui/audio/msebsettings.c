@@ -201,6 +201,7 @@ static bool add_preset_row(const char *name, void *user) {
 	lv_obj_t *dots = lv_image_create(menu_btn);
 	lv_image_set_src(dots, &icon_ellipsis_vertical);
 	lv_obj_add_style(dots, &theme_style_icon, 0);
+	theme_icon_fit_scale(dots, &icon_ellipsis_vertical, 22);
 	lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
 	lv_obj_center(dots);
 
