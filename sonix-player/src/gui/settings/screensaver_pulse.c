@@ -7,9 +7,12 @@
 // budget, following screensaver_filaments.c.
 // Modified 2026-12-05 (smoother pass): alpha-blended coverage edges instead
 // of additive streaks at ridge overlaps, an ambient background gradient that
-// breathes with the bass, a 1-2-1 smoothing pass over each ridge spine, less
-// high-frequency ripple, and an energy-driven ink ramp so the top lanes no
-// longer read as a darker band.
+// breathes with the bass, a 1-2-1 smoothing pass over each ridge spine, and
+// less high-frequency ripple.
+// Modified 2026-12-05 (low-backlight pass): the ink is constant full white,
+// decoupled from band energy -- energy shapes only the geometry -- and the
+// AA coverage is biased quadratically toward the ink so the 1-px fringes
+// read as part of the line instead of a dim halo.
 #include "screensaver_pulse.h"
 #include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
@@ -33,6 +36,8 @@
 #define SUBPIXEL (1 << SUBPIXEL_BITS)
 #define SINE_SIZE 256
 #define TWO_PI 6.28318530718f
+// rgb565(31, 63, 31): full white. See draw_pulse_lines().
+#define RIDGE_INK rgb565(31, 63, 31)
 
 static lv_obj_t *image;
 static lv_image_dsc_t picture;
@@ -136,6 +141,9 @@ static void alpha_blend(uint16_t *dst, uint16_t ink, unsigned coverage) {
 		*dst = ink;
 		return;
 	}
+	// Bias the edge fraction toward the ink (c += c*(S-c)/S), so an edge
+	// pixel at low backlight is mostly line, not a dim fringe.
+	coverage += coverage * (SUBPIXEL - coverage) / SUBPIXEL;
 	unsigned old = *dst;
 	unsigned inv = SUBPIXEL - coverage;
 	unsigned dr = (old >> 11) & 31, dg = (old >> 5) & 63, db = old & 31;
@@ -238,11 +246,10 @@ static void draw_pulse_lines(void) {
 		float lift = .80f * fminf(height * (.035f + .126f * energy), baseline * .88f);
 		float ripple_rate = 11 + 9 * ridge->phase;
 		float detail_rate = 4.6f + 2.6f * (1 - lane) + 3.5f * ridge->phase;
-		// Energy drives the ink, with only a hint of lane depth: the top of
-		// the stack reads as bright as the foot.
-		unsigned level = 21 + (unsigned)(3 * lane + 12 * energy);
-		unsigned red = LV_MIN(31, level), green = LV_MIN(63, level * 2);
-		uint16_t ink = (uint16_t)rgb565(red, green, red);
+		// Uniform white, whatever the lanes are doing: energy shapes the
+		// geometry only. At very low backlight the stack stays one brightness
+		// end to end instead of the treble lanes sinking into the black.
+		uint16_t ink = RIDGE_INK;
 
 		float position[RIDGE_MAX_PEAKS], left_slope[RIDGE_MAX_PEAKS], right_slope[RIDGE_MAX_PEAKS];
 		float amplitude[RIDGE_MAX_PEAKS];
