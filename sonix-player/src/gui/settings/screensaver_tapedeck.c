@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A small, fixed-point cassette transport. All geometry is in panel pixels.
+#include "screensaver_tapedeck.h"
+#include "src/system/audio/visualizer.h"
+#include "src/gui/shell/theme.h"
+#include "src/system/playback/device_state.h"
+#include <stdint.h>
+
+static lv_obj_t *deck, *pack[2], *hub[2], *spoke[2][3], *roller[4], *mark[4];
+static lv_obj_t *tape, *eq[8], *winding[2][2];
+static int width, height, unit, cx[2], cy, radius;
+static uint32_t last_tick, phase[2], roller_phase;
+// One turn, Q8. Quarter-turn offset supplies cosine; no floating point trig.
+static const int16_t sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
+static int sin32(unsigned a) { return sine[a & 31]; }
+static int cos32(unsigned a) { return sine[(a + 8) & 31]; }
+static unsigned isqrt(unsigned n) {
+    unsigned x = 0, bit = 1u << 30;
+    while (bit > n) bit >>= 2;
+    while (bit) { if (n >= x + bit) { n -= x + bit; x = (x >> 1) + bit; } else x >>= 1; bit >>= 2; }
+    return x;
+}
+static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color, int round) {
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_set_pos(o, x, y); lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(o, 0, 0); lv_obj_set_style_pad_all(o, 0, 0);
+    lv_obj_set_style_radius(o, round, 0); lv_obj_set_scrollable(o, false); lv_obj_set_clickable(o, false);
+    return o;
+}
+// Use the shared style, not a copied color, so an accent change repaints
+// an already-visible deck too. Keep the objects opaque in glass themes.
+static void use_accent(lv_obj_t *o) {
+    lv_obj_remove_local_style_prop(o, LV_STYLE_BG_COLOR, 0);
+    lv_obj_add_style(o, &theme_style_accent_bg, 0);
+}
+static void circle(lv_obj_t *o, int x, int y, int r) {
+    lv_obj_set_pos(o, x-r, y-r); lv_obj_set_size(o, 2*r, 2*r);
+}
+static void build(lv_obj_t *parent, int w, int h) {
+    width = w; height = h; unit = w < h * 100 / 94 ? w : h * 100 / 94;
+    int left = (w-unit)/2, top = (h-unit*94/100)/2;
+    if (top < 0) top = 0;
+    deck = box(parent, 0, 0, w, h, 0x151b1c, 0);
+    lv_obj_t *shell = box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0, 9);
+    use_accent(shell);
+    lv_obj_t *face = box(deck, left+unit/18, top+unit/9, unit*8/9, unit/2, 0x292f2e, 6);
+    // Recessed transparent window and a highlight along its upper edge.
+    lv_obj_t *window = box(face, unit*7/100, unit*12/100, unit*75/100, unit*29/100, 0x171d1d, 5);
+    lv_obj_set_style_border_color(window, lv_color_hex(0x5c6560), 0);
+    lv_obj_set_style_border_width(window, 1, 0);
+    box(window, unit/35, unit/45, unit*69/100, 1, 0x4a5450, 0);
+    box(deck, left+unit/10, top+unit/8, unit*4/5, unit/10, 0xd9c6a3, 2);
+    lv_obj_t *side_label = lv_label_create(deck); lv_label_set_text(side_label, "SIDE A");
+    lv_obj_set_style_text_color(side_label, lv_color_hex(0x302d29), 0);
+    lv_obj_set_pos(side_label, left+unit/8, top+unit/8);
+    lv_obj_t *name = lv_label_create(deck); lv_label_set_text(name, "SONIX TAPE");
+    lv_obj_set_style_text_color(name, lv_color_hex(0x302d29), 0);
+    lv_obj_align_to(name, side_label, LV_ALIGN_OUT_RIGHT_MID, unit/18, 0);
+    cx[0]=left+unit*3/10; cx[1]=left+unit*7/10; cy=top+unit*37/100; radius=unit*13/100; // even a full tape pack clears the label above
+    tape = box(deck, cx[0], cy+unit/9, cx[1]-cx[0], unit/90+1, 0x9e765b, 0);
+    for (int i=0;i<2;i++) {
+        pack[i]=box(deck,0,0,2,2,0x533a30,LV_RADIUS_CIRCLE);
+        lv_obj_set_style_border_width(pack[i], 1, 0);
+        lv_obj_set_style_border_color(pack[i], lv_color_hex(0x826052), 0);
+        // Concentric outlines read as wound layers; their radii track the pack.
+        for (int j=0; j<2; j++) {
+            winding[i][j]=box(pack[i],0,0,2,2,0,LV_RADIUS_CIRCLE);
+            lv_obj_set_style_bg_opa(winding[i][j], LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_color(winding[i][j], lv_color_hex(0x745144), 0);
+            lv_obj_set_style_border_width(winding[i][j], 1, 0);
+        }
+        hub[i]=box(deck,0,0,2,2,0xe3d8bd,LV_RADIUS_CIRCLE);
+        lv_obj_set_style_border_color(hub[i], lv_color_hex(0xaaa18e), 0);
+        lv_obj_set_style_border_width(hub[i], 1, 0);
+        for(int j=0;j<3;j++) spoke[i][j]=box(deck,0,0,2,2,0x353c39,LV_RADIUS_CIRCLE);
+    }
+    for(int i=0;i<4;i++) { roller[i]=box(deck,0,0,2,2, i==3?0x1b1b1a:0xa19b8b,LV_RADIUS_CIRCLE); mark[i]=box(deck,0,0,2,2,0xd8c9a9,LV_RADIUS_CIRCLE); }
+    // Give the eight bands their own recessed strip below the cassette.
+    box(deck, left+unit/10, top+unit*70/100, unit*4/5, unit*23/100, 0x222b2a, 4);
+    for (int i=0; i<8; i++) {
+        eq[i]=box(deck, left+unit*14/100+i*unit*9/100, top+unit*90/100,
+                  unit*6/100, 2, 0, 1);
+        use_accent(eq[i]);
+    }
+    // Moulded screws and the openings along the cassette's lower edge.
+    for (int i=0; i<4; i++) {
+        int x=left+(i & 1 ? unit*92/100 : unit*5/100);
+        int y=top+(i & 2 ? unit*64/100 : unit*10/100);
+        int r=unit/100+1;
+        lv_obj_t *screw=box(deck, x-r, y-r, 2*r, 2*r, 0xb9b5a7, LV_RADIUS_CIRCLE);
+        box(screw, r/2, r, r, 1, 0x515653, 0);
+    }
+    for (int i=0; i<3; i++)
+        box(deck, left+unit*37/100+i*unit*10/100, top+unit*63/100,
+            unit*6/100, unit/45+1, 0x171c1b, 1);
+    last_tick=lv_tick_get();
+}
+void tapedeck_draw(lv_obj_t *parent, int w, int h) {
+    if (deck && (w!=width || h!=height)) tapedeck_release();
+    if (!deck) build(parent,w,h);
+    device_state_t s; device_state_get(&s);
+    unsigned progress = 500;
+    if (s.progress_total_secs > 0) {
+        double p = s.progress_current_secs / s.progress_total_secs;
+        if (p < 0) p=0;
+        if (p > 1) p=1;
+        progress=(unsigned)(p*1000);
+    }
+    // A larger hub leaves a subtler tape band even when the pack is full.
+    int core=radius*65/100;
+    // Tape area, not radius, is proportional to the length on each reel.
+    int r[2]; r[0]=isqrt(core*core+(radius*radius-core*core)*(1000-progress)/1000);
+    r[1]=isqrt(core*core+(radius*radius-core*core)*progress/1000);
+    uint32_t now=lv_tick_get(), dt=now-last_tick; last_tick=now; if(dt>200) dt=200;
+    uint8_t bands[8]; visualizer_levels(bands);
+    for(int i=0;i<2;i++) {
+        // Phase is Q16 in LUT steps. The tape's linear speed is shared.
+        phase[i] += (uint32_t)((uint64_t)dt * radius * 1800 / (r[i] ? r[i] : 1));
+        circle(pack[i],cx[i],cy,r[i]);
+        for (int j=0; j<2; j++) {
+            int ring_r = r[i] * (j ? 65 : 82) / 100;
+            circle(winding[i][j], r[i], r[i], ring_r);
+        }
+        circle(hub[i],cx[i],cy,core);
+        for(int j=0;j<3;j++) { unsigned a=(phase[i]>>16)+j*32/3; int orbit=core*2/3;
+            circle(spoke[i][j],cx[i]+cos32(a)*orbit/256,cy+sin32(a)*orbit/256,unit/60+1); }
+    }
+    roller_phase += dt*3000;
+    for(int i=0;i<4;i++) { int x=cx[0]+unit/30+i*unit/10, y=cy+unit*18/100, rr=unit/40+1;
+        unsigned a=roller_phase>>16; if (i==3) a = 0u-a;
+        circle(roller[i],x,y,rr); circle(mark[i],x+cos32(a)*rr/512,y+sin32(a)*rr/512,unit/150+1); }
+    int flutter=(int)sin32(roller_phase>>16)*bands[0]/(256*100);
+    lv_obj_set_y(tape,cy+unit/9+flutter);
+    int base=(height-unit*94/100)/2+unit*90/100;
+    for(int i=0;i<8;i++) { int eh=2+bands[i]*unit*17/(255*100); lv_obj_set_height(eq[i],eh); lv_obj_set_y(eq[i],base-eh); }
+}
+void tapedeck_release(void) { if (deck) lv_obj_delete(deck); deck=NULL; }

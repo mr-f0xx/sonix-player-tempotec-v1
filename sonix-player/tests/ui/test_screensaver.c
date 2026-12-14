@@ -1428,6 +1428,55 @@ int main(int argc, char **argv) {
 	pump(50);
 	assert(lv_image_get_src(pulse));
 	assert(lv_obj_get_height(pulse) == screen_h - strip_h);
+	// The deck is a separate layer and follows the same lifecycle in both sizes.
+	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_TAPE_DECK);
+	assert(screensaver_visualizer_style() == SCREENSAVER_VIZ_STYLE_TAPE_DECK);
+	state.progress_total_secs = 100; state.progress_current_secs = 25;
+	pump(100);
+	lv_obj_t *deck = lv_obj_get_child(spectrum, -1);
+	assert(deck && !lv_obj_is_hidden(deck));
+	lv_obj_update_layout(saver_obj());
+	assert(lv_obj_get_width(deck) == screen_w);
+	assert(lv_obj_get_height(deck) == screen_h - strip_h);
+	// Tape area follows progress, and all eight EQ bars fit below the shell.
+	lv_obj_t *supply = lv_obj_get_child(deck, 6);
+	lv_obj_t *takeup = lv_obj_get_child(deck, 11);
+	assert(lv_obj_get_width(supply) > lv_obj_get_width(takeup));
+	// A reel and a guide roller keep rotating after the shell details are added.
+	lv_obj_t *spoke = lv_obj_get_child(deck, 8);
+	lv_obj_t *mark = lv_obj_get_child(deck, 17);
+	int spoke_x = lv_obj_get_x(spoke), spoke_y = lv_obj_get_y(spoke);
+	int mark_x = lv_obj_get_x(mark), mark_y = lv_obj_get_y(mark);
+	pump(200); lv_obj_update_layout(saver_obj());
+	assert(lv_obj_get_x(spoke) != spoke_x || lv_obj_get_y(spoke) != spoke_y);
+	assert(lv_obj_get_x(mark) != mark_x || lv_obj_get_y(mark) != mark_y);
+	state.progress_current_secs = 75;
+	pump(50); lv_obj_update_layout(saver_obj());
+	assert(lv_obj_get_width(supply) < lv_obj_get_width(takeup));
+	assert(lv_obj_get_child_count(deck) == 40); // details, but no transport buttons
+	for (int i = 0; i < 8; i++) {
+		lv_obj_t *bar = lv_obj_get_child(deck, 25 + i);
+		assert(lv_obj_get_width(bar) > 0 && lv_obj_get_height(bar) >= 2);
+		assert(lv_obj_get_y(bar) >= 0 && lv_obj_get_y(bar) + lv_obj_get_height(bar) <= lv_obj_get_height(deck));
+	}
+	// The maximum pack must not obscure either label. Both shell and EQ
+	// follow a changed accent without rebuilding the visualizer.
+	state.progress_current_secs = 0;
+	pump(50); lv_obj_update_layout(saver_obj());
+	lv_obj_t *label_field = lv_obj_get_child(deck, 2);
+	assert(lv_obj_get_y(supply) >= lv_obj_get_y(label_field) + lv_obj_get_height(label_field));
+	theme_set_accent(1);
+	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), theme()->accent));
+	for (int i = 0; i < 8; i++)
+		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 25+i), 0), theme()->accent));
+	theme_set_accent(0);
+	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), theme()->accent));
+	dump_snapshot("tape-deck");
+	state.status = AUDIO_STATUS_PAUSED;
+	pump(50);
+	assert(!lv_obj_is_hidden(idle_note));
+	state.status = AUDIO_STATUS_PLAYING;
+	pump(50);
 	// Leave iTunes selected for the sections below, as the filaments block did.
 	screensaver_set_visualizer_style(SCREENSAVER_VIZ_STYLE_FILAMENTS);
 	assert(lv_image_get_src(pulse) == NULL);

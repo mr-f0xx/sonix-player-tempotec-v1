@@ -1,4 +1,5 @@
 #include "screensaver.h"
+#include "screensaver_tapedeck.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -166,6 +167,7 @@ static bool spectrum_now(void) {
 static bool fullscreen_now(void) { return spectrum_now() && viz_fullscreen; }
 static bool filaments_now(void) { return spectrum_now() && viz_style == SCREENSAVER_VIZ_STYLE_FILAMENTS; }
 static bool pulse_now(void) { return spectrum_now() && viz_style == SCREENSAVER_VIZ_STYLE_PULSE_LINES; }
+static bool tape_now(void) { return spectrum_now() && viz_style == SCREENSAVER_VIZ_STYLE_TAPE_DECK; }
 static bool led_now(void) { return spectrum_now() && viz_style == SCREENSAVER_VIZ_STYLE_LED; }
 
 // The largest picture the folder is read for. Elsewhere that is the panel
@@ -307,7 +309,7 @@ void screensaver_set_visualizer(bool on) {
 screensaver_viz_style_t screensaver_visualizer_style(void) { return viz_style; }
 
 static screensaver_viz_style_t valid_viz_style(int chosen) {
-	return chosen >= SCREENSAVER_VIZ_STYLE_NEON && chosen <= SCREENSAVER_VIZ_STYLE_PULSE_LINES
+	return chosen >= SCREENSAVER_VIZ_STYLE_NEON && chosen <= SCREENSAVER_VIZ_STYLE_TAPE_DECK
 			   ? (screensaver_viz_style_t)chosen : SCREENSAVER_VIZ_STYLE_NEON;
 }
 
@@ -1243,7 +1245,7 @@ static void spectrum_apply_backdrop(void) {
 		lv_obj_set_style_bg_color(spectrum, lv_color_black(), 0);
 		lv_obj_set_style_bg_grad_dir(spectrum, LV_GRAD_DIR_NONE, 0);
 	}
-	lv_obj_set_hidden(spectrum_rail, spectrum_idle || led_now() || filaments_now() || pulse_now());
+	lv_obj_set_hidden(spectrum_rail, spectrum_idle || led_now() || filaments_now() || pulse_now() || tape_now());
 	// The LED grid is one layer so it can be swapped for Neon's whole: its
 	// segments are never hidden one by one, only recoloured between lit and
 	// the dark red of an unlit slot. It goes with the rest of the bars when
@@ -1519,7 +1521,7 @@ static void spectrum_apply_idle(bool idle) {
 		spectrum_reset(); // the bars drop at once rather than decaying under the note
 	}
 	spectrum_idle = idle;
-	lv_obj_set_hidden(spectrum_rail, idle || led_now() || filaments_now() || pulse_now());
+	lv_obj_set_hidden(spectrum_rail, idle || led_now() || filaments_now() || pulse_now() || tape_now());
 	lv_obj_set_hidden(idle_note, !idle);
 	if (led_built) {
 		lv_obj_set_hidden(led_layer, idle || !led_now());
@@ -1531,6 +1533,7 @@ static void spectrum_tick(lv_timer_t *timer) {
     if (!screensaver_is_visible() || !spectrum_now() || !power_screen_is_on()) return;
     spectrum_apply_idle(!spectrum_music_playing());
     if (spectrum_idle) return;
+    if (tape_now()) { tapedeck_draw(spectrum, screen_w, spectrum_h); return; }
     if (filaments_now()) {
         filaments_draw(spectrum, screen_w, spectrum_h, viz_layers);
         return;
@@ -1564,6 +1567,7 @@ static void spectrum_tick(lv_timer_t *timer) {
 static void spectrum_reset(void) {
     filaments_release();
     pulse_release();
+    tapedeck_release();
     for (int b = 0; b < VISUALIZER_BANDS; b++) {
         for (int y = 0; y < spectrum_height[b]; y++) lv_obj_set_hidden(spectrum_segments[b][y], true);
         spectrum_level[b] = spectrum_height[b] = 0;
@@ -1591,7 +1595,7 @@ static void spectrum_reset(void) {
     // Back to the at-rest drawing: rail up, note away.
     spectrum_idle = false;
     if (spectrum_rail) {
-        lv_obj_set_hidden(spectrum_rail, led_now() || filaments_now() || pulse_now());
+        lv_obj_set_hidden(spectrum_rail, led_now() || filaments_now() || pulse_now() || tape_now());
     }
     if (idle_note) {
         lv_obj_set_hidden(idle_note, true);
