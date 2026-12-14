@@ -3,9 +3,9 @@
 // What is checked is what a config holds and what the page makes of it, which
 // is the half of "Rearrange main page" that decides what the Music page has on
 // it. Issue #494 took "Most played" off that page -- what it showed is the
-// "Top tracks" card of Music > Stats -- so the interesting cases are the ones
-// about a tile the page no longer offers: a config that names it, a config that
-// does not, and a page arranged again afterwards.
+// "Top tracks" card of Music > Stats -- and Favourites is an arranged tile as
+// well as a shortcut, so the cases include a saved order with Favourites first
+// and arrangements written before that tile was added.
 //
 // The rule itself is src/gui/settings/tilelayout.c, which has no display in it,
 // and the real config.c is the store it reads and writes.
@@ -78,16 +78,29 @@ int main(void) {
 	// --- a config that says nothing -----------------------------------------
 	// Every tile the page offers, in the page's own order, and the retired one
 	// waiting among the ones not in use. A player that has never arranged its
-	// Music page must not come up with "Most played" on it: that is the old
-	// page, not this one.
+	// Music page gets Favourites at the bottom, where the fixed shortcut used
+	// to be, and does not get "Most played" on the page.
 	fresh_config(dir);
 	int act_n = tilelayout_active(active, MUSIC_TILE_COUNT);
 	int hid_n = tilelayout_hidden(hidden, MUSIC_TILE_COUNT);
 	slugs(active, act_n, list, sizeof(list));
-	CHECK(strcmp(list, "all_tracks,albums,artists,album_artists,genres,years,playlists,browse") == 0);
+	CHECK(strcmp(list, "all_tracks,albums,artists,album_artists,genres,years,playlists,browse,favourites") == 0);
 	CHECK(tile_in(active, act_n, MUSIC_TILE_MOST_PLAYED) == 0);
 	CHECK(tile_in(hidden, hid_n, MUSIC_TILE_MOST_PLAYED) == 1);
 	CHECK(act_n + hid_n == MUSIC_TILE_COUNT);
+
+	// --- Favourites can be brought to the top -------------------------------
+	fresh_config(dir);
+	config_set("music", "main_tiles", "favourites,albums");
+	config_set("music", "main_tiles_hidden", "");
+	config_save();
+	act_n = tilelayout_active(active, MUSIC_TILE_COUNT);
+	hid_n = tilelayout_hidden(hidden, MUSIC_TILE_COUNT);
+	CHECK(act_n > 0 && active[0] == MUSIC_TILE_FAVOURITES);
+	CHECK(tile_in(active, act_n, MUSIC_TILE_FAVOURITES) == 1);
+	CHECK(tile_in(hidden, hid_n, MUSIC_TILE_FAVOURITES) == 0);
+	tilelayout_save(active, act_n, hidden, hid_n);
+	CHECK(strncmp(config_get("music", "main_tiles", ""), "favourites,albums", strlen("favourites,albums")) == 0);
 
 	// --- a config from a build that had it on the page -----------------------
 	// The tile is still named, so it is still honoured in the sense that
@@ -100,8 +113,9 @@ int main(void) {
 	act_n = tilelayout_active(active, MUSIC_TILE_COUNT);
 	hid_n = tilelayout_hidden(hidden, MUSIC_TILE_COUNT);
 	slugs(active, act_n, list, sizeof(list));
-	// The four it named, minus the retired one, then the ones it did not name.
-	CHECK(strcmp(list, "playlists,albums,artists,all_tracks,album_artists,genres,years,browse") == 0);
+	// The four it named, minus the retired one, then the tiles it did not name.
+	// Favourites did not exist in this saved arrangement, so it arrives last.
+	CHECK(strcmp(list, "playlists,albums,artists,all_tracks,album_artists,genres,years,browse,favourites") == 0);
 	CHECK(tile_in(hidden, hid_n, MUSIC_TILE_MOST_PLAYED) == 1);
 	CHECK(act_n + hid_n == MUSIC_TILE_COUNT);
 
@@ -110,7 +124,7 @@ int main(void) {
 	// that offers it finds it where the user left it.
 	tilelayout_save(active, act_n, hidden, hid_n);
 	CHECK(strcmp(config_get("music", "main_tiles", ""),
-				 "playlists,albums,artists,all_tracks,album_artists,genres,years,browse") == 0);
+				 "playlists,albums,artists,all_tracks,album_artists,genres,years,browse,favourites") == 0);
 	CHECK(strcmp(config_get("music", "main_tiles_hidden", ""), "most_played") == 0);
 
 	// --- a config that hid it, as a user already could ----------------------
@@ -124,7 +138,7 @@ int main(void) {
 	act_n = tilelayout_active(active, MUSIC_TILE_COUNT);
 	hid_n = tilelayout_hidden(hidden, MUSIC_TILE_COUNT);
 	slugs(active, act_n, list, sizeof(list));
-	CHECK(strcmp(list, "all_tracks,albums,artists,album_artists,genres,years,playlists,browse") == 0);
+	CHECK(strcmp(list, "all_tracks,albums,artists,album_artists,genres,years,playlists,browse,favourites") == 0);
 	slugs(hidden, hid_n, list, sizeof(list));
 	CHECK(strcmp(list, "most_played") == 0);
 
@@ -138,7 +152,7 @@ int main(void) {
 	act_n = tilelayout_active(active, MUSIC_TILE_COUNT);
 	hid_n = tilelayout_hidden(hidden, MUSIC_TILE_COUNT);
 	slugs(active, act_n, list, sizeof(list));
-	CHECK(strcmp(list, "albums,years,all_tracks,artists,album_artists,genres,playlists,browse") == 0);
+	CHECK(strcmp(list, "albums,years,all_tracks,artists,album_artists,genres,playlists,browse,favourites") == 0);
 	CHECK(act_n + hid_n == MUSIC_TILE_COUNT);
 
 	// --- the same slug in both columns -------------------------------------
@@ -173,12 +187,16 @@ int main(void) {
 	// tile.
 	CHECK(strcmp(tilelayout_slug(MUSIC_TILE_MOST_PLAYED), "most_played") == 0);
 	CHECK(strcmp(tilelayout_slug(MUSIC_TILE_BROWSE), "browse") == 0);
+	CHECK(strcmp(tilelayout_slug(MUSIC_TILE_FAVOURITES), "favourites") == 0);
 	music_tile_id_t parsed = MUSIC_TILE_COUNT;
 	CHECK(tilelayout_parse("most_played", strlen("most_played"), &parsed));
 	CHECK(parsed == MUSIC_TILE_MOST_PLAYED);
+	CHECK(tilelayout_parse("favourites", strlen("favourites"), &parsed));
+	CHECK(parsed == MUSIC_TILE_FAVOURITES);
 	CHECK(!tilelayout_parse("not_a_tile", strlen("not_a_tile"), &parsed));
 	CHECK(!tilelayout_available(MUSIC_TILE_MOST_PLAYED));
 	CHECK(tilelayout_available(MUSIC_TILE_ALBUMS));
+	CHECK(tilelayout_available(MUSIC_TILE_FAVOURITES));
 	CHECK(!tilelayout_available(MUSIC_TILE_COUNT));
 
 	// The page offers every tile but the one it retired, and offers them in the
@@ -189,10 +207,10 @@ int main(void) {
 	CHECK(offered_n == MUSIC_TILE_COUNT - 1);
 	CHECK(tile_in(offered, offered_n, MUSIC_TILE_MOST_PLAYED) == 0);
 	CHECK(offered_n > 0 && offered[0] == MUSIC_TILE_ALL_TRACKS);
-	CHECK(offered_n > 0 && offered[offered_n - 1] == MUSIC_TILE_BROWSE);
+	CHECK(offered_n > 0 && offered[offered_n - 1] == MUSIC_TILE_FAVOURITES);
 
 	if (failures == 0) {
-		printf("PASS music tiles: Most played off the page, arrangements from before it still honoured\n");
+		printf("PASS music tiles: Favourites ordering and older arrangements, Most played remains retired\n");
 	}
 	return failures ? 1 : 0;
 }

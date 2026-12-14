@@ -24,6 +24,7 @@ typedef enum {
 	// means.
 	MUSIC_TILE_MOST_PLAYED,
 	MUSIC_TILE_BROWSE,
+	MUSIC_TILE_FAVOURITES,
 	MUSIC_TILE_COUNT,
 } music_tile_id_t;
 

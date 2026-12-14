@@ -399,7 +399,8 @@ static int alt_pill_pad_v = ALT_PILL_PAD_V;
 #define AAM_STRIP_GAP 5	  // between the two names and the queue position
 #define AAM_STRIP_GAPS 3  // artist | title | spacer | queue, so three of them
 #define AAM_QUEUE_MIN 30   // the least the queue position is given ("3/13")
-#define AAM_TIME_INSET 0   // the clocks, in the middle of the dimmed picture
+#define AAM_TIME_INSET_X 12 // breathing room from the picture's right edge
+#define AAM_TIME_INSET_Y 18 // below the small album-art lettering at the top edge
 // How each of the header's marks is scaled out of the canvas it was drawn on:
 // the mode glyph is 30 px and the star 32, and both are drawn at the row's own
 // size (AAM_HEAD_GLYPH) so that neither reads as the bigger button.
@@ -486,7 +487,7 @@ static bool show_recording_year; // replace the format line only in non-standard
 static lv_obj_t *aam_top;		 // the header row: format, mode, menu, star
 static lv_obj_t *aam_bar_host;	 // where the scrub bar stands, over the sleeve
 static lv_obj_t *aam_scrim;		 // the veil that drops while scrubbing
-static lv_obj_t *aam_time;		 // "1:16/2:46", in the middle of the veil
+static lv_obj_t *aam_time;		 // "1:16/2:46", at the artwork's top-right while scrubbing
 // The strip at the foot: the title, the artist beside it in the record's
 // colour, and the place in the queue against the right edge. A row of its own
 // rather than the deck's column, so that the artist sits *after* a title of any
@@ -4313,9 +4314,11 @@ static void aam_place(void) {
 	}
 }
 
-// The two clocks, in the middle of the veil: the same pair the deck keeps under
-// the bar, read straight out of the labels that already know how to write
-// themselves -- a book's chapter included (set_progress_label).
+// The two clocks, at the artwork's top-right while the veil is up: the same
+// pair the deck keeps under the bar, read straight out of the labels that
+// already know how to write themselves -- a book's chapter included
+// (set_progress_label). Keeping them out of the leftie rail leaves them clear
+// of the thumb scrubbing down the sleeve's left edge.
 static void aam_time_update(void) {
 	if (!aam_time) {
 		return;
@@ -4660,7 +4663,8 @@ static void aam_build(void) {
 	lv_obj_set_hidden(aam_bar_host, true);
 
 	// Over the picture, and under the clocks: the veil dims the sleeve while a
-	// scrub runs, and what has to stay legible over it is the time.
+	// scrub runs, and what has to stay legible over it is the time at the top
+	// right, clear of the leftie thumb's path down the opposite edge.
 	aam_scrim = lv_obj_create(cover_art_group);
 	lv_obj_remove_style_all(aam_scrim);
 	lv_obj_set_size(aam_scrim, lv_pct(100), lv_pct(100));
@@ -4700,7 +4704,7 @@ static void aam_build(void) {
 	lv_label_set_text(aam_time, "");
 	lv_obj_set_style_text_font(aam_time, &font_ui_32, 0); // the V1 draws 32 at 21 px
 	lv_obj_set_style_text_color(aam_time, lv_color_white(), 0);
-	lv_obj_align(aam_time, LV_ALIGN_CENTER, 0, AAM_TIME_INSET);
+	lv_obj_align(aam_time, LV_ALIGN_TOP_RIGHT, -AAM_TIME_INSET_X, AAM_TIME_INSET_Y);
 	lv_obj_set_clickable(aam_time, false);
 	lv_obj_set_hidden(aam_time, true);
 
