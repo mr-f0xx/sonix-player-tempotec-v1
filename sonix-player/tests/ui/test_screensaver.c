@@ -1471,11 +1471,11 @@ int main(int argc, char **argv) {
 	assert(lv_obj_get_y(aperture) >= lv_obj_get_y(label_field) + lv_obj_get_height(label_field));
 	assert(lv_obj_get_parent(supply) == aperture && lv_obj_get_parent(takeup) == aperture);
 	theme_set_accent(1);
-	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x8b8270)));
+	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x555b59)));
 	for (int i = 0; i < 8; i++)
 		assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 29+i), 0), theme()->accent));
 	theme_set_accent(0);
-	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x8b8270)));
+	assert(lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(deck, 0), 0), lv_color_hex(0x555b59)));
 	dump_snapshot("tape-deck");
 	state.status = AUDIO_STATUS_PAUSED;
 	pump(50);

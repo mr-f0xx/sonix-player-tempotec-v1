@@ -44,7 +44,7 @@ static void build(lv_obj_t *parent, int w, int h) {
     if (top < 0) top = 0;
     deck = box(parent, 0, 0, w, h, 0x000000, 0);
     // A neutral cassette shell; only the MicroEQ follows the theme accent.
-    box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0x8b8270, 9);
+    box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0x555b59, 9);
     lv_obj_t *face = box(deck, left+unit/18, top+unit/9, unit*8/9, unit/2, 0x292f2e, 6);
     // Recessed transparent window and a highlight along its upper edge.
     lv_obj_t *window = box(face, unit*7/100, unit*12/100, unit*75/100, unit*29/100, 0x171d1d, 5);
