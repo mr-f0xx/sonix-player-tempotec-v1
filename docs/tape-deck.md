@@ -139,3 +139,9 @@ program files or time-stretch audio independently of pitch.
 3. Record, turn the screen off, speak, wake and stop. Play the memo and verify the WAV from the SD card. Repeat while disconnecting the microphone mid-take; the result should be marked interrupted and remain playable.
 4. Try recording with the card missing or read-only, and retry with a writable card. No WAV should appear on internal storage.
 5. Copy a numbered kit and a long stereo vocal WAV to the card. Import the kit, assign the vocal to a spare pad, start the loop and tap the vocal. Re-tap to stop it without stopping the loop. Export the card and verify that it unmounts and the factory pads still work.
+
+### Tape Deck + MicroEQ screensaver
+
+In Screen settings, enable the visualizer and choose **Tape Deck + MicroEQ**.
+The cassette follows the current track's progress, with eight audio-reactive
+bands. Swipe up to dismiss the screensaver as usual.

@@ -67,6 +67,7 @@ typedef enum {
 	SCREENSAVER_VIZ_STYLE_LED,
 	SCREENSAVER_VIZ_STYLE_FILAMENTS,
 	SCREENSAVER_VIZ_STYLE_PULSE_LINES,
+	SCREENSAVER_VIZ_STYLE_TAPE_DECK,
 } screensaver_viz_style_t;
 
 screensaver_viz_style_t screensaver_visualizer_style(void);

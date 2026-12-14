@@ -95,6 +95,7 @@ static const char *const viz_styles[] = {
 	[SCREENSAVER_VIZ_STYLE_LED] = "screensaver_viz_led",
 	[SCREENSAVER_VIZ_STYLE_FILAMENTS] = "screensaver_viz_filaments",
 	[SCREENSAVER_VIZ_STYLE_PULSE_LINES] = "screensaver_viz_pulse_lines",
+	[SCREENSAVER_VIZ_STYLE_TAPE_DECK] = "screensaver_viz_tape_deck",
 };
 static lv_obj_t *screensaver_viz_style_pills[sizeof(viz_styles) / sizeof(viz_styles[0])];
 static const struct {
