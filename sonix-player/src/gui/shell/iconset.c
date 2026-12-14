@@ -13,9 +13,13 @@
  * patches/lvgl-iconset-recolor.patch), so a set's own colours show through,
  * while accent and state recolors keep painting their states as before.
  *
- * Files are decoded once at load with the same stb_image the covers use, and
- * downscaled to each descriptor's size; the originals are kept so unloading
- * (or a failed load) puts the built-in bitmaps back exactly.
+ * Files are decoded once at load with the same stb_image the covers use
+ * and swapped in place of the built-in descriptors' pixels. Most are
+ * downscaled to the descriptor's size; the six glyphs the Tokyo home
+ * grid paints as app art (see KEEP_RES_IDS) keep the set's full
+ * resolution so the tiles stay crisp at every icon size -- the descriptor
+ * is re-measured to the PNG and put back on unload. The originals are
+ * always kept so unloading (or a failed load) restores the built-ins.
  */
 
 #include "iconset.h"
@@ -51,9 +55,35 @@ typedef struct {
 typedef struct {
 	const void *orig_data; // the built-in bitmap, restored on unload
 	uint32_t orig_size;
+	lv_image_header_t orig_header; // the built-in geometry, restored on unload
 	void *own;	// this set's pixels; NULL when the set didn't ship the icon
 	uint32_t own_size;
+	int own_w, own_h; // set when the PNG keeps its own resolution (see below)
 } slot_t;
+
+// The Tokyo home grid paints these as full-bleed app art: the Music,
+// Streaming, Wireless, Books, More and Settings tiles. Their built-in
+// descriptors are 30-34 px, so a set loaded the usual way (everything
+// box-averaged to the descriptor) would be LVGL-upscaled three to five
+// times on the icon-only home -- the tiles read as mush. For these ids
+// the swap keeps the PNG at its own resolution (sets render at 4x, capped
+// at 256) and re-measures the descriptor to match, so LVGL only ever
+// downscales. Every other glyph is drawn small all over the interface and
+// keeps the built-in size. Costs the six PNGs' worth of RAM while a set is
+// loaded; nothing is held when Default is active.
+static const char *const KEEP_RES_IDS[] = {
+	"music2", "radio_player", "wifi_high",
+	"files_audiobook", "ellipsis_vertical", "music_settings",
+};
+
+static bool keep_res(const char *id) {
+	for (size_t i = 0; i < sizeof(KEEP_RES_IDS) / sizeof(KEEP_RES_IDS[0]); i++) {
+		if (strcmp(KEEP_RES_IDS[i], id) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 static struct {
 	char card_root[ICONSET_PATH_MAX];
@@ -169,12 +199,14 @@ static unsigned char *read_file(const char *path, size_t *size_out) {
 	return buf;
 }
 
-// The set's RGBA pixels to LVGL's BGRA at the descriptor's size. Sets are
-// rendered at 4x, so this is normally a box average -- premultiplied, so the
-// soft edges of the artwork don't average colour in from nothing. An exact
-// size is copied, and anything smaller is taken nearest-neighbour so a
-// hand-made file still loads. The result is what the dsc keeps; free it with
-// free().
+// The set's RGBA pixels to LVGL's BGRA. Most descriptors are box-averaged to
+// their built-in size, so LVGL never has to resample at draw time and memory
+// stays bounded; the home-tile ids arrive with tw/th equal to the PNG's own
+// resolution and take the exact-copy path instead. Sets are
+// rendered at 4x, so a downscale is normally a box average -- premultiplied,
+// so the soft edges of the artwork don't average colour in from nothing.
+// Anything smaller is taken nearest-neighbour so a hand-made file still loads.
+// The result is what the dsc keeps; free it with free().
 static void *scale_to(const unsigned char *px, int w, int h, int tw, int th, uint32_t *out_size) {
 	if (tw <= 0 || th <= 0) {
 		return NULL;
@@ -262,9 +294,9 @@ static void *scale_to(const unsigned char *px, int w, int h, int tw, int th, uin
 /* load / unload                                                          */
 /* ---------------------------------------------------------------------- */
 
-// Reads one set into `slots` and swaps it in, keeping the built-ins in the
-// slots so unload puts them back. Failure changes nothing: the previous set
-// (or the built-ins) stay showing.
+// Reads one set into `slots` and swaps it in, keeping the built-ins (pixels
+// and geometry) in the slots so unload puts them back. Failure changes
+// nothing: the previous set (or the built-ins) stay showing.
 static bool set_load(const char *name) {
 	// Worst case: a full card root, /Icons/, a full set name.
 	char dir[ICONSET_PATH_MAX + ICONSET_NAME_MAX + 16];
@@ -294,9 +326,11 @@ static bool set_load(const char *name) {
 		if (live.active && live.slots[i].own) {
 			slots[i].orig_data = live.slots[i].orig_data;
 			slots[i].orig_size = live.slots[i].orig_size;
+			slots[i].orig_header = live.slots[i].orig_header;
 		} else {
 			slots[i].orig_data = e->dsc->data;
 			slots[i].orig_size = e->dsc->data_size;
+			slots[i].orig_header = e->dsc->header;
 		}
 
 		char path[sizeof(dir) + 80];
@@ -315,14 +349,23 @@ static bool set_load(const char *name) {
 			stbi_image_free(px);
 			continue;
 		}
+		// The home-tile art keeps the PNG's resolution (see KEEP_RES_IDS);
+		// everything else is box-averaged to the descriptor's size.
+		bool res = keep_res(e->id);
+		int tw = res ? w : (int)e->dsc->header.w;
+		int th = res ? h : (int)e->dsc->header.h;
 		uint32_t out_size = 0;
-		void *buf = scale_to(px, w, h, (int)e->dsc->header.w, (int)e->dsc->header.h, &out_size);
+		void *buf = scale_to(px, w, h, tw, th, &out_size);
 		stbi_image_free(px);
 		if (!buf) {
 			continue;
 		}
 		slots[i].own = buf;
 		slots[i].own_size = out_size;
+		if (res) {
+			slots[i].own_w = w;
+			slots[i].own_h = h;
+		}
 		shipped++;
 	}
 
@@ -341,9 +384,17 @@ static bool set_load(const char *name) {
 		if (slots[i].own) {
 			e->dsc->data = slots[i].own;
 			e->dsc->data_size = slots[i].own_size;
+			if (slots[i].own_w > 0) {
+				// The home-tile art came in at PNG resolution: the descriptor
+				// is re-measured to match, so the interface only ever downscales.
+				e->dsc->header.w = (uint32_t)slots[i].own_w;
+				e->dsc->header.h = (uint32_t)slots[i].own_h;
+				e->dsc->header.stride = (uint32_t)slots[i].own_w * 4;
+			}
 		} else {
 			e->dsc->data = slots[i].orig_data;
 			e->dsc->data_size = slots[i].orig_size;
+			e->dsc->header = slots[i].orig_header;
 		}
 	}
 	if (live.slots) {
@@ -365,6 +416,7 @@ static void set_unload(void) {
 			if (live.slots[i].own) {
 				iconset_entries[i].dsc->data = live.slots[i].orig_data;
 				iconset_entries[i].dsc->data_size = live.slots[i].orig_size;
+				iconset_entries[i].dsc->header = live.slots[i].orig_header;
 				free(live.slots[i].own);
 			}
 		}
