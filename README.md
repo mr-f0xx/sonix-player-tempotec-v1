@@ -17,7 +17,7 @@ Also created a Sonix V1's **[webpage.](https://mr-f0xx.github.io/sonix-player-te
 
 The web workbench also has a [Live USB tab](tools/v1-emulator/README.md#live-usb-connect-a-physical-v1) for editing PEQ presets, Tape Deck kits, and playlists on a physical V1 and downloading its debug log.
 
-## Previews
+## Themes Showcase
 
 Expand a theme to see its screenshots. Select a screenshot to view it full size.
 
