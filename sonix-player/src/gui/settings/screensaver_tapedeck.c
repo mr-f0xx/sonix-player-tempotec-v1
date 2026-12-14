@@ -136,8 +136,9 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
     uint8_t bands[8]; visualizer_levels(bands);
     int flutter=(int)sin32(roller_phase>>16)*bands[0]/(256*100);
     for(int i=0;i<2;i++) {
-        // Phase is Q16 in LUT steps. The tape's linear speed is shared.
-        phase[i] += (uint32_t)((uint64_t)dt * radius * 1800 / (r[i] ? r[i] : 1));
+        // Phase is Q16 in LUT steps. Both hubs follow the same slow
+        // linear tape speed, so the smaller pack still turns faster.
+        phase[i] += (uint32_t)((uint64_t)dt * radius * 450 / (r[i] ? r[i] : 1));
         circle(pack[i],cx[i]-window_x,cy-window_y+flutter,r[i]);
         for (int j=0; j<4; j++) {
             int ring_r = r[i] * (90 - j*8) / 100;
