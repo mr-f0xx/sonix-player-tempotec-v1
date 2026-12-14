@@ -141,6 +141,8 @@ SIMPLEDARK_ART = {
     "tidal_mark": "simpledark-tidal.svg",
     "qobuz_mark": "simpledark-qobuz.svg",
     "music_note": "home-music.svg",
+    "music2": "home-music.svg",
+    "ellipsis_vertical": "home-more.svg",
     "music_settings": "home-settings.svg",
     "chart_column": "home-stats.svg",
 }
