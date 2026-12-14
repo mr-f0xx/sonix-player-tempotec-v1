@@ -80,14 +80,20 @@ static void build(lv_obj_t *parent, int w, int h) {
     // Cream rings with a dark center and six rotating teeth, like the
     // reference. The fixed hub size is independent of tape-pack radius.
     for (int i=0;i<2;i++) {
-        int hub_radius=unit*8/100;
+        int hub_radius=unit*9/100;
         hub[i]=box(deck,0,0,2,2,0xe3d8bd,LV_RADIUS_CIRCLE);
         lv_obj_set_style_border_color(hub[i], lv_color_hex(0xaaa18e), 0);
         lv_obj_set_style_border_width(hub[i], 1, 0);
+        lv_obj_set_style_outline_width(hub[i], 2, 0);
+        lv_obj_set_style_outline_color(hub[i], lv_color_hex(0x111b1b), 0);
         circle(hub[i],cx[i],cy,hub_radius);
         lv_obj_t *well=box(hub[i],0,0,2,2,0x1b252d,LV_RADIUS_CIRCLE);
-        circle(well,hub_radius,hub_radius,hub_radius*70/100);
-        for(int j=0;j<6;j++) spoke[i][j]=box(deck,0,0,2,2,0xe3d8bd,1);
+        circle(well,hub_radius,hub_radius,hub_radius*80/100);
+        for(int j=0;j<6;j++) {
+            spoke[i][j]=box(deck,0,0,unit*18/1000+1,unit*3/100,0xe3d8bd,0);
+            lv_obj_set_style_transform_pivot_x(spoke[i][j],lv_pct(50),0);
+            lv_obj_set_style_transform_pivot_y(spoke[i][j],lv_pct(50),0);
+        }
     }
     for(int i=0;i<4;i++) { roller[i]=box(deck,0,0,2,2, i==3?0x1b1b1a:0xa19b8b,LV_RADIUS_CIRCLE); mark[i]=box(deck,0,0,2,2,0xd8c9a9,LV_RADIUS_CIRCLE); }
     // Give the eight bands their own recessed strip below the cassette.
@@ -137,8 +143,14 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
             int ring_r = r[i] * (90 - j*8) / 100;
             circle(winding[i][j], r[i], r[i], ring_r);
         }
-        for(int j=0;j<6;j++) { unsigned a=(phase[i]>>16)+j*32/6; int orbit=unit*55/1000;
-            circle(spoke[i][j],cx[i]+cos32(a)*orbit/256,cy+sin32(a)*orbit/256,unit/100+1); }
+        for(int j=0;j<6;j++) {
+            unsigned a=((phase[i]>>16)+j*32/6) & 31; int orbit=unit*68/1000;
+            int tooth_w=unit*18/1000+1, tooth_h=unit*3/100;
+            lv_obj_set_pos(spoke[i][j],cx[i]+cos32(a)*orbit/256-tooth_w/2,
+                           cy+sin32(a)*orbit/256-tooth_h/2);
+            // The long axis points radially into the hub, rotating with it.
+            lv_obj_set_style_transform_rotation(spoke[i][j], (int)a*3600/32+900, 0);
+        }
     }
     roller_phase += dt*3000;
     for(int i=0;i<4;i++) { int x=cx[0]+unit/30+i*unit/10, y=cy+unit*18/100, rr=unit/40+1;

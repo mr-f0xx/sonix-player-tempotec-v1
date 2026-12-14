@@ -1447,9 +1447,12 @@ int main(int argc, char **argv) {
 	lv_obj_t *spoke = lv_obj_get_child(deck, 7);
 	lv_obj_t *mark = lv_obj_get_child(deck, 21);
 	int spoke_x = lv_obj_get_x(spoke), spoke_y = lv_obj_get_y(spoke);
+	int spoke_angle = lv_obj_get_style_transform_rotation(spoke, 0);
+	assert(lv_obj_get_width(spoke) < lv_obj_get_height(spoke));
 	int mark_x = lv_obj_get_x(mark), mark_y = lv_obj_get_y(mark);
 	pump(200); lv_obj_update_layout(saver_obj());
 	assert(lv_obj_get_x(spoke) != spoke_x || lv_obj_get_y(spoke) != spoke_y);
+	assert(lv_obj_get_style_transform_rotation(spoke, 0) != spoke_angle);
 	assert(lv_obj_get_x(mark) != mark_x || lv_obj_get_y(mark) != mark_y);
 	state.progress_current_secs = 75;
 	pump(50); lv_obj_update_layout(saver_obj());
