@@ -11,7 +11,10 @@
 // built-in glyph (src/gui/shell/icons.h) - optionally with a palette.ini that
 // colours the function roles. Loading a set replaces the pixels behind those
 // descriptors in place, so every screen that already points at them changes
-// with it; the recolor the UI applies on top is dropped for those icons (see
+// with it; the six glyphs the Tokyo home grid paints as app art keep the
+// PNG's full resolution (their descriptors are re-measured to match and
+// restored on unload) so the tiles stay crisp at every icon size. The
+// recolor the UI applies on top is dropped for those icons (see
 // sonix_iconset_recolor_bypass and patches/lvgl-iconset-recolor.patch) so the
 // artwork's own colours show through, while accent/state recolors still paint.
 

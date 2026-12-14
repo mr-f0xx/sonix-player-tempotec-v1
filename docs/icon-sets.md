@@ -45,9 +45,13 @@ USB while the player is running appears the next time you look.
 - **`<id>.png`** — one file per glyph, named after the icon's identifier in
   `src/gui/shell/icons.h` (`folder` → `folder.png`). A file the set doesn't ship
   keeps its built-in artwork, so partial sets are fine. Files are rendered at
-  four times the native size (capped at 256 px) and downscaled on load; any
+  four times the native size (capped at 256 px) and prepared on load; any
   size at or above the native size works, and RGBA with an alpha channel is
-  required — the artwork's shape comes from that alpha.
+  required — the artwork's shape comes from that alpha. Most glyphs are
+  downscaled to the built-in descriptor's size on load; the six glyphs the
+  Tokyo home grid paints as app art (`music2`, `radio_player`, `wifi_high`,
+  `files_audiobook`, `ellipsis_vertical`, `music_settings`) keep the PNG's
+  full resolution so the tiles stay crisp at every icon-scale setting.
 - **`palette.ini`** — the seven colours the function-matched glyphs wear.
   Every key is optional; a missing one falls back to the active theme's own
   colour.

@@ -1226,6 +1226,34 @@ int main(int argc, char **argv) {
 	assert(!theme_original_layout() && !config_get_bool("ui", "original_layout", true));
 	assert(theme_uses_function_glyphs()); // Liquid Glass's own layout returns.
 
+	// The fork's SimpleDark art is what the home actually ships: full-colour
+	// tiles at PNG resolution. Dump the icons-only Tokyo Night home with it
+	// loaded so the tiles can be eyeballed (only with SONIX_MENU_SNAPSHOTS).
+	theme_kind_t before_sd = theme_get_kind();
+	char sdroot[] = "/tmp/sonix-home-sd-XXXXXX";
+	assert(mkdtemp(sdroot));
+	char sd_icons_dir[256], sd_set_path[512];
+	snprintf(sd_icons_dir, sizeof(sd_icons_dir), "%s/Icons", sdroot);
+	snprintf(sd_set_path, sizeof(sd_set_path), "%s/simpledark", sd_icons_dir);
+	assert(mkdir(sd_icons_dir, 0700) == 0);
+	char *sd_example = realpath("../examples/icon-sets/simpledark", NULL);
+	assert(sd_example && symlink(sd_example, sd_set_path) == 0);
+	free(sd_example);
+	iconset_set_card_root(sdroot);
+	iconset_init();
+	assert(iconset_select("simpledark"));
+	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
+	set_icons_only(true);
+	lv_obj_update_layout(main_menu_screen);
+	dump_menu_snapshot(5000);
+	set_icons_only(false);
+	assert(iconset_select(""));
+	theme_set_icon_sources(NULL, NULL);
+	theme_set_icon_art_source(NULL);
+	iconset_set_card_root(NULL);
+	theme_set_kind(before_sd);
+	assert(unlink(sd_set_path) == 0 && rmdir(sd_icons_dir) == 0 && rmdir(sdroot) == 0);
+
 	/* Hide the home heading through the real Appearance toggle. The setting
 	 * persists across reloads and themes; OLED and classic layouts already
 	 * have no heading, while compact layouts give its space to the grid. */

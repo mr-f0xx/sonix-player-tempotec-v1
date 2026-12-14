@@ -18,8 +18,10 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 
-/* A 64x64 solid red PNG. The loader box-averages it down to each
- * descriptor's size, so every swapped icon comes out flat red. */
+/* A 64x64 solid red PNG. The loader keeps the PNG's resolution for the
+ * home-tile ids (icon_music2 is one) and descriptor as-is for the rest, so
+ * the swap for icon_music2 comes out at 64x64 and everything else at the
+ * built-in size. */
 static const unsigned char red_png[] = {
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
 	0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x40,
@@ -62,6 +64,7 @@ int main(void) {
 
 	const void *music_before = icon_music2.data;
 	uint32_t music_before_size = icon_music2.data_size;
+	const lv_image_header_t header_before = icon_music2.header;
 	const void *play_before = icon_play.data;
 
 	// A set that isn't there changes nothing.
@@ -93,11 +96,13 @@ int main(void) {
 	assert(strcmp(iconset_active_name(), "demo") == 0);
 	assert(icon_music2.data != music_before);
 	assert(icon_music2.data_size == icon_music2.header.w * icon_music2.header.h * 4);
-	assert(icon_music2.header.w == 32 && icon_music2.header.h == 32);
+	// The home-tile art keeps the set's resolution, not the 32 px built-in's.
+	assert(icon_music2.header.w == 64 && icon_music2.header.h == 64);
 	const unsigned char *px = icon_music2.data;
 	assert(px[0] == 0 && px[1] == 0 && px[2] == 255 && px[3] == 255); // BGRA red
 	assert(icon_play.data == play_before);
-	assert(music_before_size == icon_music2.header.w * icon_music2.header.h * 4);
+	// The built-in bitmap keeps its own geometry; only the swap changed.
+	assert(music_before_size == header_before.w * header_before.h * 4);
 
 	// The theme answers in the set's colours now, in its own glyph mode.
 	assert(theme_uses_function_glyphs());
@@ -119,11 +124,13 @@ int main(void) {
 	assert(iconset_active());
 	assert(strcmp(iconset_active_name(), "demo") == 0);
 
-	// Unloading puts the built-ins back, byte for byte.
+	// Unloading puts the built-ins back, byte for byte and pixel for pixel.
 	assert(iconset_select(""));
 	assert(!iconset_active());
 	assert(icon_music2.data == music_before);
 	assert(icon_music2.data_size == music_before_size);
+	assert(icon_music2.header.w == header_before.w && icon_music2.header.h == header_before.h &&
+		   icon_music2.header.stride == header_before.stride);
 	assert(!theme_uses_function_glyphs());
 	assert(lv_color_eq(theme_semantic_color(THEME_SEMANTIC_GREEN), theme()->accent));
 
@@ -131,7 +138,9 @@ int main(void) {
 	assert(iconset_select("demo"));
 	assert(iconset_active());
 	assert(icon_music2.data != music_before);
+	assert(icon_music2.header.w == 64 && icon_music2.header.h == 64);
 	assert(iconset_select(""));
+	assert(icon_music2.header.w == header_before.w);
 
 	printf("PASS iconset swap, palette and restore\n");
 	return 0;
