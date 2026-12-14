@@ -209,8 +209,7 @@ Showcase of **OLED** appearance: true black backgrounds with white as the accent
 </table>
 </details>
 
-## Contents
-
+## Documentation
 - [Target device](#target-device)
 - [Features](#features)
 - [Previews](#previews)
