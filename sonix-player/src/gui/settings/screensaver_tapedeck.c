@@ -14,6 +14,13 @@ static uint32_t last_tick, phase[2], roller_phase;
 static const int16_t sine[32] = {0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50,0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50};
 static int sin32(unsigned a) { return sine[a & 31]; }
 static int cos32(unsigned a) { return sine[(a + 8) & 31]; }
+// Interpolate the 32-entry LUT with the fractional Q16 phase. This keeps
+// the small V1-friendly table without snapping the hubs to its 32 positions.
+static int sin_phase(uint32_t angle) {
+    unsigned slot = (angle >> 16) & 31;
+    int fraction = angle & 0xffff;
+    return sine[slot] + (sine[(slot + 1) & 31] - sine[slot]) * fraction / 65536;
+}
 static unsigned isqrt(unsigned n) {
     unsigned x = 0, bit = 1u << 30;
     while (bit > n) bit >>= 2;
@@ -51,13 +58,17 @@ static void build(lv_obj_t *parent, int w, int h) {
     lv_obj_set_style_border_color(window, lv_color_hex(0x5c6560), 0);
     lv_obj_set_style_border_width(window, 1, 0);
     box(window, unit/35, unit/45, unit*69/100, 1, 0x4a5450, 0);
-    box(deck, left+unit/10, top+unit/8, unit*4/5, unit/10, 0xd9c6a3, 2);
+    lv_obj_t *label_field = box(deck, left+unit/10, top+unit/8, unit*4/5, unit/10, 0xd9c6a3, 2);
     lv_obj_t *side_label = lv_label_create(deck); lv_label_set_text(side_label, "SIDE A");
     lv_obj_set_style_text_color(side_label, lv_color_hex(0x302d29), 0);
-    lv_obj_set_pos(side_label, left+unit/8, top+unit/8);
     lv_obj_t *name = lv_label_create(deck); lv_label_set_text(name, "SONIX TAPE");
     lv_obj_set_style_text_color(name, lv_color_hex(0x302d29), 0);
-    lv_obj_align_to(name, side_label, LV_ALIGN_OUT_RIGHT_MID, unit/18, 0);
+    // Center both pieces as one title, horizontally and vertically in the
+    // label. Measure the actual font so alignment also holds on larger panels.
+    lv_obj_update_layout(deck);
+    int gap = unit/18;
+    lv_obj_align_to(side_label, label_field, LV_ALIGN_CENTER, -(lv_obj_get_width(name)+gap)/2, 0);
+    lv_obj_align_to(name, side_label, LV_ALIGN_OUT_RIGHT_MID, gap, 0);
     cx[0]=left+unit*3/10; cx[1]=left+unit*7/10; cy=top+unit*37/100;
     radius=unit*16/100;
     // Tape is visible only through the central aperture, never around the
@@ -145,12 +156,13 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
             circle(winding[i][j], r[i], r[i], ring_r);
         }
         for(int j=0;j<6;j++) {
-            unsigned a=((phase[i]>>16)+j*32/6) & 31; int orbit=unit*68/1000;
+            uint32_t a=(phase[i]+j*(32u << 16)/6) & ((32u << 16)-1);
+            int orbit=unit*68/1000;
             int tooth_w=unit*18/1000+1, tooth_h=unit*3/100;
-            lv_obj_set_pos(spoke[i][j],cx[i]+cos32(a)*orbit/256-tooth_w/2,
-                           cy+sin32(a)*orbit/256-tooth_h/2);
-            // The long axis points radially into the hub, rotating with it.
-            lv_obj_set_style_transform_rotation(spoke[i][j], (int)a*3600/32+900, 0);
+            lv_obj_set_pos(spoke[i][j],cx[i]+sin_phase(a+(8u << 16))*orbit/256-tooth_w/2,
+                           cy+sin_phase(a)*orbit/256-tooth_h/2);
+            // The long axis follows the fractional phase, not just a LUT step.
+            lv_obj_set_style_transform_rotation(spoke[i][j], (int)((uint64_t)a*3600/(32u << 16))+900, 0);
         }
     }
     roller_phase += dt*3000;
