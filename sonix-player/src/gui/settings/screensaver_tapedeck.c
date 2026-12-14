@@ -42,9 +42,9 @@ static void build(lv_obj_t *parent, int w, int h) {
     width = w; height = h; unit = w < h * 100 / 94 ? w : h * 100 / 94;
     int left = (w-unit)/2, top = (h-unit*94/100)/2;
     if (top < 0) top = 0;
-    deck = box(parent, 0, 0, w, h, 0x151b1c, 0);
-    lv_obj_t *shell = box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0, 9);
-    use_accent(shell);
+    deck = box(parent, 0, 0, w, h, 0x000000, 0);
+    // A neutral cassette shell; only the MicroEQ follows the theme accent.
+    box(deck, left+unit/30, top+unit/12, unit*14/15, unit*7/12, 0x555b59, 9);
     lv_obj_t *face = box(deck, left+unit/18, top+unit/9, unit*8/9, unit/2, 0x292f2e, 6);
     // Recessed transparent window and a highlight along its upper edge.
     lv_obj_t *window = box(face, unit*7/100, unit*12/100, unit*75/100, unit*29/100, 0x171d1d, 5);
@@ -136,8 +136,9 @@ void tapedeck_draw(lv_obj_t *parent, int w, int h) {
     uint8_t bands[8]; visualizer_levels(bands);
     int flutter=(int)sin32(roller_phase>>16)*bands[0]/(256*100);
     for(int i=0;i<2;i++) {
-        // Phase is Q16 in LUT steps. The tape's linear speed is shared.
-        phase[i] += (uint32_t)((uint64_t)dt * radius * 1800 / (r[i] ? r[i] : 1));
+        // Phase is Q16 in LUT steps. Both hubs follow the same slow
+        // linear tape speed, so the smaller pack still turns faster.
+        phase[i] += (uint32_t)((uint64_t)dt * radius * 450 / (r[i] ? r[i] : 1));
         circle(pack[i],cx[i]-window_x,cy-window_y+flutter,r[i]);
         for (int j=0; j<4; j++) {
             int ring_r = r[i] * (90 - j*8) / 100;
