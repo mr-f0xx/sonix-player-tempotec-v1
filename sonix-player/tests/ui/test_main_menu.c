@@ -35,6 +35,7 @@
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/iconset.h"
 #include "src/gui/shell/icons.h"
+#include "lvgl/src/core/lv_obj_draw_private.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/main_menu_icons.h"
 #include "src/gui/shell/morepage.h"
@@ -557,52 +558,60 @@ static void check_glass_badge(lv_obj_t *icon, int tile, int size) {
 }
 
 static void check_native_icon(lv_obj_t *icon, int tile, int size) {
-	// Some reflowed sizes have no pre-rasterized art; the menu deliberately
-	// falls back to its original scalable source in that case.
-	if (!main_menu_icon_native(tile, theme_uses_function_glyphs(), size)) {
-		assert(lv_image_get_src(icon));
-		return;
-	}
+	// A missing exact size resolves to the nearest larger bucket, which LVGL
+	// downscales; the widget never sees an upscaled source.
+	const lv_image_dsc_t *expected = main_menu_icon_native(tile, theme_uses_function_glyphs(), size);
+	assert(expected);
 	if (theme_is_liquid_glass() && theme_uses_function_glyphs()) {
 		check_glass_badge(icon, tile, size);
 		return;
 	}
 	const lv_image_dsc_t *source = lv_image_get_src(icon);
-	assert(source == main_menu_icon_native(tile, theme_uses_function_glyphs(), size));
-	assert(source && source->header.w == size && source->header.h == size);
-	assert(lv_image_get_scale_x(icon) == LV_SCALE_NONE);
-	assert(lv_image_get_scale_y(icon) == LV_SCALE_NONE);
+	assert(source == expected);
+	int max_side = source->header.w > source->header.h ? (int)source->header.w : (int)source->header.h;
+	assert(max_side >= size); // never upscaled
+	int32_t want_scale = max_side == size ? LV_SCALE_NONE
+		: (int32_t)((int64_t)LV_SCALE_NONE * size / max_side);
+	assert(lv_image_get_scale_x(icon) == want_scale);
+	assert(lv_image_get_scale_y(icon) == want_scale);
 	assert(lv_image_get_rotation(icon) == 0);
 	bool mask = source->header.cf == LV_COLOR_FORMAT_A8;
 	assert(mask == theme_uses_function_glyphs());
+	bool native_size = max_side == size;
+	// Snapshot pads a scaled image by LVGL's sampling border on every side;
+	// the widget box stays exactly `size`.
+	int ext = lv_obj_get_ext_draw_size(icon);
 	lv_color_t tint = lv_obj_get_style_image_recolor(icon, 0);
 	lv_draw_buf_t *rgba = lv_snapshot_take(icon, LV_COLOR_FORMAT_ARGB8888);
 	lv_draw_buf_t *rgb565 = lv_snapshot_take(icon, LV_COLOR_FORMAT_RGB565);
 	assert(rgba && rgb565);
-	assert(rgba->header.w == size && rgba->header.h == size);
-	assert(rgb565->header.w == size && rgb565->header.h == size);
+	assert(rgba->header.w == size + 2 * ext && rgba->header.h == size + 2 * ext);
+	assert(rgb565->header.w == size + 2 * ext && rgb565->header.h == size + 2 * ext);
 	int opaque_pixels = 0;
 	for (int y = 0; y < size; y++) {
-		const uint8_t *src = source->data + y * source->header.stride;
-		const uint8_t *out = rgba->data + y * rgba->header.stride;
-		const uint8_t *panel = rgb565->data + y * rgb565->header.stride;
+		const uint8_t *src = native_size ? source->data + (size_t)y * source->header.stride : NULL;
+		const uint8_t *out = rgba->data + (size_t)(y + ext) * rgba->header.stride + (size_t)ext * 4;
+		const uint8_t *panel = rgb565->data + (size_t)(y + ext) * rgb565->header.stride + (size_t)ext * 2;
 		for (int x = 0; x < size; x++) {
-			int alpha = mask ? src[x] : src[x * 4 + 3];
-			/* LVGL treats near-transparent/opaque values as 0/255. Any
-			 * interpolation, half-pixel shift or lost A8 mask fails this. */
-			assert(abs(out[x * 4 + 3] - alpha) <= 3);
-			if (alpha != 255) {
-				continue;
+			if (native_size) {
+				int alpha = mask ? src[x] : src[x * 4 + 3];
+				/* LVGL treats near-transparent/opaque values as 0/255. Any
+				 * interpolation, half-pixel shift or lost A8 mask fails this. */
+				assert(abs(out[x * 4 + 3] - alpha) <= 3);
+				if (alpha == 255) {
+					uint8_t r = mask ? tint.red : src[x * 4 + 2];
+					uint8_t g = mask ? tint.green : src[x * 4 + 1];
+					uint8_t b = mask ? tint.blue : src[x * 4];
+					assert(out[x * 4] == b && out[x * 4 + 1] == g && out[x * 4 + 2] == r);
+					uint16_t actual;
+					memcpy(&actual, panel + x * 2, sizeof(actual));
+					uint16_t expected565 = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+					assert(actual == expected565);
+				}
 			}
-			opaque_pixels++;
-			uint8_t r = mask ? tint.red : src[x * 4 + 2];
-			uint8_t g = mask ? tint.green : src[x * 4 + 1];
-			uint8_t b = mask ? tint.blue : src[x * 4];
-			assert(out[x * 4] == b && out[x * 4 + 1] == g && out[x * 4 + 2] == r);
-			uint16_t actual;
-			memcpy(&actual, panel + x * 2, sizeof(actual));
-			uint16_t expected = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-			assert(actual == expected);
+			if (out[x * 4 + 3] == 255) {
+				opaque_pixels++;
+			}
 		}
 	}
 	assert(opaque_pixels > 0);
@@ -611,20 +620,20 @@ static void check_native_icon(lv_obj_t *icon, int tile, int size) {
 }
 
 static void check_native_assets(void) {
+	// Every valid request resolves to exact-size art when a bucket exists,
+	// otherwise to the nearest larger one -- never an upscale.
 	for (int tile = 0; tile < 6; tile++) {
 		for (int size = 1; size <= 173; size++) {
 			const lv_image_dsc_t *glyph = main_menu_icon_native(tile, true, size);
 			const lv_image_dsc_t *color = main_menu_icon_native(tile, false, size);
-			assert((glyph != NULL) == (size <= 47 || size == 138 || size == 173));
-			assert((color != NULL) == (size == 74 || size == 173));
+			int want_glyph = size <= 47 ? size : size <= 138 ? 138 : 173;
+			int want_color = size <= 74 ? 74 : 173;
+			assert(glyph != NULL && glyph->header.w == want_glyph && glyph->header.h == want_glyph);
+			assert(color != NULL && color->header.w == want_color && color->header.h == want_color);
 			const lv_image_dsc_t *sources[] = {glyph, color};
 			for (size_t i = 0; i < 2; i++) {
 				const lv_image_dsc_t *src = sources[i];
-				if (!src) {
-					continue;
-				}
 				assert(src->header.magic == LV_IMAGE_HEADER_MAGIC);
-				assert(src->header.w == size && src->header.h == size);
 				assert(src->header.cf == (i == 0 ? LV_COLOR_FORMAT_A8 : LV_COLOR_FORMAT_ARGB8888));
 				assert(src->header.stride % 4 == 0);
 				assert(src->data_size == src->header.stride * src->header.h);
@@ -635,7 +644,10 @@ static void check_native_assets(void) {
 	assert(!main_menu_icon_native(6, false, 74));
 	assert(!main_menu_icon_native(0, true, -1));
 	assert(!main_menu_icon_native(0, true, 0));
-	assert(!main_menu_icon_native(0, false, 174));
+	// Past the largest art the lookup serves the largest bucket (a negligible
+	// upscale), never the tiny toolbar glyphs.
+	assert(main_menu_icon_native(0, false, 174) != NULL);
+	assert(main_menu_icon_native(0, true, 174) != NULL);
 }
 
 static void check_grid(lv_obj_t *grid, bool icons_only) {

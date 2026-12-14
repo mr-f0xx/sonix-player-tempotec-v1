@@ -87525,26 +87525,22 @@ static const lv_image_dsc_t color_icons[2][6] = {
 };
 
 const lv_image_dsc_t *main_menu_icon_native(int tile, bool glyph, int size) {
-	if (tile < 0 || tile >= 6) {
+	if (tile < 0 || tile >= 6 || size < 1) {
 		return NULL;
 	}
 	if (glyph) {
-		if (size >= 1 && size <= 47) {
+		if (size <= 47) {
 			return &glyph_icons[size - 1][tile];
 		}
-		if (size == 138) {
+		// No exact bucket for this size: serve the nearest larger art
+		// (138 or 173) and let LVGL downscale it. Never upscale.
+		if (size <= 138) {
 			return &glyph_icons[47][tile];
 		}
-		if (size == 173) {
-			return &glyph_icons[48][tile];
-		}
-	} else {
-		if (size == 74) {
-			return &color_icons[0][tile];
-		}
-		if (size == 173) {
-			return &color_icons[1][tile];
-		}
+		return &glyph_icons[48][tile];
 	}
-	return NULL;
+	if (size <= 74) {
+		return &color_icons[0][tile];
+	}
+	return &color_icons[1][tile];
 }
