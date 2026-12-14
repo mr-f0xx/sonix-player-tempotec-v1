@@ -18,6 +18,21 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
 
+/* LVGL's configured default font is one of the player's own faces. */
+lv_font_t font_ui_14, font_ui_16;
+
+/* The display the refit walks. DIRECT mode into a plain framebuffer, like
+ * the panel is driven. */
+#define W 240
+#define H 320
+static uint32_t framebuffer[W * H];
+
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+	(void)area;
+	(void)px_map;
+	lv_display_flush_ready(disp);
+}
+
 /* A 64x64 solid red PNG. The loader keeps the PNG's resolution for the
  * home-tile ids (icon_music2 is one) and descriptor as-is for the rest, so
  * the swap for icon_music2 comes out at 64x64 and everything else at the
@@ -51,6 +66,12 @@ static void write_file(const char *path, const void *data, size_t size) {
 }
 
 int main(void) {
+	lv_init();
+	lv_display_t *disp = lv_display_create(W, H);
+	lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
+	lv_display_set_buffers(disp, framebuffer, NULL, sizeof(framebuffer), LV_DISPLAY_RENDER_MODE_DIRECT);
+	lv_display_set_flush_cb(disp, flush_cb);
+
 	char root[] = "/tmp/sonix-iconset-XXXXXX";
 	assert(mkdtemp(root));
 	iconset_set_card_root(root);
@@ -142,6 +163,62 @@ int main(void) {
 	assert(iconset_select(""));
 	assert(icon_music2.header.w == header_before.w);
 
-	printf("PASS iconset swap, palette and restore\n");
+	/* The refit: an image already on screen, built against the built-in
+	 * geometry, gets put on the set's geometry when the set loads -- and back
+	 * again on unload -- with the size it drew kept. */
+	lv_obj_t *screen = lv_screen_active();
+	lv_obj_t *img = lv_image_create(screen); // content-sized, like every theme_icon_fit_scale caller
+	lv_image_set_src(img, &icon_music2);
+	theme_icon_fit_scale(img, &icon_music2, 20); // built-in 32 px source, 20 px drawn
+	lv_obj_update_layout(screen);
+	assert(lv_obj_get_width(img) == 32 && lv_obj_get_height(img) == 32);
+	assert(lv_image_get_scale(img) == LV_SCALE_NONE * 20 / 32);
+
+	assert(iconset_select("demo")); // icon_music2 comes in at the PNG's 64 x 64
+	lv_obj_update_layout(screen);
+	// The object keeps the box the layout was built around...
+	assert(lv_obj_get_width(img) == 32 && lv_obj_get_height(img) == 32);
+	// ...the descriptor carries the set's pixels at the set's resolution...
+	assert(lv_image_get_src_width(img) == 64 && lv_image_get_src_height(img) == 64);
+	// ...and the scale is re-derived so it still draws 20 px.
+	assert(lv_image_get_scale(img) == LV_SCALE_NONE * 20 / 64);
+
+	assert(iconset_select("")); // and back
+	lv_obj_update_layout(screen);
+	assert(lv_obj_get_width(img) == 32 && lv_obj_get_height(img) == 32);
+	assert(lv_image_get_src_width(img) == 32 && lv_image_get_src_height(img) == 32);
+	assert(lv_image_get_scale(img) == LV_SCALE_NONE * 20 / 32);
+
+	/* A stretch-aligned image re-fits itself from its own box; the refit must
+	 * not fight it. */
+	lv_obj_t *stretched = lv_image_create(screen);
+	lv_obj_set_size(stretched, 48, 48);
+	lv_image_set_src(stretched, &icon_music2);
+	lv_image_set_inner_align(stretched, LV_IMAGE_ALIGN_STRETCH);
+	lv_obj_update_layout(screen);
+	int32_t stretch_scale_builtin = lv_image_get_scale(stretched);
+	assert(iconset_select("demo"));
+	lv_obj_update_layout(screen);
+	assert(lv_obj_get_width(stretched) == 48 && lv_obj_get_height(stretched) == 48);
+	assert(lv_image_get_scale(stretched) == LV_SCALE_NONE * 48 / 64);
+	assert(stretch_scale_builtin == LV_SCALE_NONE * 48 / 32); // stretch derived it from the built-in 32 px source
+	assert(iconset_select(""));
+
+	/* Built and swapped before its first layout: no coordinates exist at
+	 * refit time, so the content box falls back to the source box (32) --
+	 * not the swapped-in 64. */
+	lv_obj_t *late = lv_image_create(screen);
+	lv_image_set_src(late, &icon_music2);
+	theme_icon_fit_scale(late, &icon_music2, 20);
+	assert(iconset_select("demo"));
+	lv_obj_update_layout(screen);
+	assert(lv_obj_get_width(late) == 32 && lv_obj_get_height(late) == 32);
+	assert(lv_image_get_scale(late) == LV_SCALE_NONE * 20 / 64);
+	assert(iconset_select(""));
+	lv_obj_update_layout(screen);
+	assert(lv_obj_get_width(late) == 32 && lv_obj_get_height(late) == 32);
+	assert(lv_image_get_scale(late) == LV_SCALE_NONE * 20 / 32);
+
+	printf("PASS iconset swap, palette, restore and geometry refit\n");
 	return 0;
 }

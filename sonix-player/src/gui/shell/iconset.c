@@ -30,8 +30,14 @@
 #include <string.h>
 
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/theme.h"
 #include "src/system/core/config.h"
 #include "src/system/image/stb_image_decl.h"
+
+// For lv_image_cache_drop(): LVGL no longer pulls it in through lvgl.h (see
+// corners.c). Swapped pixels must not linger in the image cache under the
+// descriptor's old contents.
+#include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
 // For lv_image_t's src field: the widget struct itself is private to LVGL,
 // and src/ includes private headers like this one elsewhere (see gui.c).
@@ -378,10 +384,24 @@ static bool set_load(const char *name) {
 	}
 
 	// Commit: the new pixels go in (or the built-ins come back for icons this
-	// set didn't ship), the previous set's buffers are freed.
+	// set didn't ship), the previous set's buffers are freed. Descriptors
+	// whose geometry moves are handed to the theme, which refits every image
+	// already on screen that draws them -- an image built before the swap
+	// carries its own copy of the source geometry, and without the refit it
+	// draws the new pixels as a crop of what it knew (see theme.c).
+	const lv_image_dsc_t *changed[512];
+	int changed_count = 0;
 	for (int i = 0; i < count; i++) {
 		const iconset_entry_t *e = &iconset_entries[i];
+		// The pixels behind every descriptor we touch go under new contents;
+		// nothing cached under the old ones may survive the free() below.
+		lv_image_cache_drop(e->dsc);
+		bool geometry_moved = false;
 		if (slots[i].own) {
+			if (slots[i].own_w > 0 &&
+				((int)e->dsc->header.w != slots[i].own_w || (int)e->dsc->header.h != slots[i].own_h)) {
+				geometry_moved = true;
+			}
 			e->dsc->data = slots[i].own;
 			e->dsc->data_size = slots[i].own_size;
 			if (slots[i].own_w > 0) {
@@ -392,9 +412,16 @@ static bool set_load(const char *name) {
 				e->dsc->header.stride = (uint32_t)slots[i].own_w * 4;
 			}
 		} else {
+			if ((int)e->dsc->header.w != (int)slots[i].orig_header.w ||
+				(int)e->dsc->header.h != (int)slots[i].orig_header.h) {
+				geometry_moved = true;
+			}
 			e->dsc->data = slots[i].orig_data;
 			e->dsc->data_size = slots[i].orig_size;
 			e->dsc->header = slots[i].orig_header;
+		}
+		if (geometry_moved && changed_count < 512) {
+			changed[changed_count++] = e->dsc;
 		}
 	}
 	if (live.slots) {
@@ -407,21 +434,34 @@ static bool set_load(const char *name) {
 	live.palette = pal;
 	live.active = true;
 	snprintf(live.name, sizeof(live.name), "%s", name);
+	theme_iconset_geometry_changed(changed, changed_count);
 	return true;
 }
 
 static void set_unload(void) {
 	if (live.slots) {
+		const lv_image_dsc_t *changed[512];
+		int changed_count = 0;
 		for (int i = 0; i < iconset_entry_count; i++) {
-			if (live.slots[i].own) {
-				iconset_entries[i].dsc->data = live.slots[i].orig_data;
-				iconset_entries[i].dsc->data_size = live.slots[i].orig_size;
-				iconset_entries[i].dsc->header = live.slots[i].orig_header;
-				free(live.slots[i].own);
+			if (!live.slots[i].own) {
+				continue;
 			}
+			// pixels go back to the built-ins: nothing cached may survive
+			lv_image_cache_drop(iconset_entries[i].dsc);
+			if ((int)iconset_entries[i].dsc->header.w != (int)live.slots[i].orig_header.w ||
+				(int)iconset_entries[i].dsc->header.h != (int)live.slots[i].orig_header.h) {
+				if (changed_count < 512) {
+					changed[changed_count++] = iconset_entries[i].dsc;
+				}
+			}
+			iconset_entries[i].dsc->data = live.slots[i].orig_data;
+			iconset_entries[i].dsc->data_size = live.slots[i].orig_size;
+			iconset_entries[i].dsc->header = live.slots[i].orig_header;
+			free(live.slots[i].own);
 		}
 		free(live.slots);
 		live.slots = NULL;
+		theme_iconset_geometry_changed(changed, changed_count);
 	}
 	live.active = false;
 	live.name[0] = '\0';
