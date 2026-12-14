@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the four SD icon sets that match the shipped theme palettes.
+"""Generate the SD icon sets that match the shipped theme palettes.
 
 The sets live on the card, not in the firmware: copy examples/icon-sets/<set>
 to Icons/<set> on the SD card and choose it in Settings -> Appearance ->
@@ -9,7 +9,7 @@ firmware can swap; the ids and sizes come from tools/svg_to_lvgl.py's
 registry, so the sets follow the icons exactly.
 
     pip install resvg-py pillow
-    python3 tools/gen_icon_sets.py            # write all four sets
+    python3 tools/gen_icon_sets.py            # write every set
     python3 tools/gen_icon_sets.py --check    # verify what is checked in
 
 Every icon is rendered from assets/icons at four times its native size
@@ -43,7 +43,7 @@ REPO_ROOT = os.path.dirname(TOOLS_DIR)
 ICON_SRC = os.path.join(REPO_ROOT, "assets", "icons")
 OUT_ROOT = os.path.join(REPO_ROOT, "examples", "icon-sets")
 
-# The four palettes, keyed by the folder name the SD card will use -- the
+# The palettes, keyed by the folder name the SD card will use -- the
 # same names as examples/themes/, so a theme and its set read as one choice.
 # `fg` is the set's text_primary: the idle ink of every icon without a role.
 SETS = {
@@ -95,6 +95,54 @@ SETS = {
         "muted": "#a6adc8",
         "source": "https://catppuccin.com/palette",
     },
+    # SimpleDark is not a theme palette: it is Joseph Malam's Sonix
+    # Visualiser fork's own glyph set (Material Symbols Rounded, cherry-
+    # picked into assets/icons/simpledark-*.svg + home-*.svg), whose
+    # gradient stops the roles below are sampled from. Glyphs the fork
+    # drew for a function are rendered from its artwork in their own
+    # colours (SIMPLEDARK_ART); the rest are this player's glyphs in the
+    # sampled ink, exactly as in the four palette sets above.
+    "simpledark": {
+        "fg": "#e3e8ed",
+        "green": "#75e274",
+        "red": "#ff7764",
+        "amber": "#ffc400",
+        "blue": "#50a5ff",
+        "cyan": "#3dd7cc",
+        "purple": "#a57cff",
+        "muted": "#a0abb8",
+        "source": "https://github.com/josephmalam/sonix-visualiser (SimpleDark gradient stops)",
+    },
+}
+
+# The SimpleDark glyphs that replace a swappable id in the simpledark set,
+# rendered in the artwork's own colours instead of colourised. Only filled
+# Material glyphs whose meaning matches the id they stand in for: the fork's
+# menu tiles are PNG ids in this player (menu_*, not swappable), so a tile
+# only appears here where the same glyph serves a swappable row or status
+# icon as well.
+SIMPLEDARK_ART = {
+    "wifi": "simpledark-wi-fi.svg",
+    "wifi_high": "simpledark-wi-fi.svg",
+    "bluetooth": "simpledark-bluetooth.svg",
+    "bluetooth_status": "simpledark-bluetooth.svg",
+    "airplay_status": "simpledark-airplay.svg",
+    "airplay_page": "simpledark-airplay.svg",
+    "airplay_quick": "simpledark-airplay.svg",
+    "dlna_page": "simpledark-dlna.svg",
+    "dlna_quick": "simpledark-dlna.svg",
+    "radio_player": "simpledark-radio.svg",
+    "podcast_list": "simpledark-podcasts.svg",
+    "podcast_cover": "simpledark-podcasts.svg",
+    "book_headphones": "simpledark-books.svg",
+    "book_headphones_row": "simpledark-books.svg",
+    "files_book": "simpledark-books.svg",
+    "files_audiobook": "home-audiobooks.svg",
+    "tidal_mark": "simpledark-tidal.svg",
+    "qobuz_mark": "simpledark-qobuz.svg",
+    "music_note": "home-music.svg",
+    "music_settings": "home-settings.svg",
+    "chart_column": "home-stats.svg",
 }
 
 ROLES = ("green", "red", "amber", "blue", "cyan", "purple", "muted")
@@ -214,6 +262,20 @@ def render_glyph(filename, width, height):
     return image.getchannel("A")
 
 
+def render_color_glyph(filename, width, height):
+    """The SVG rendered as-is: its own colours, alpha kept (SimpleDark art)."""
+    png = resvg_py.svg_to_bytes(
+        svg_path=os.path.join(ICON_SRC, filename),
+        width=width,
+        height=height,
+        skip_system_fonts=True,
+    )
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
+    if image.size != (width, height):
+        image = image.resize((width, height), Image.Resampling.LANCZOS)
+    return image
+
+
 def colorize(alpha, hex_color):
     """Fill the mask with one colour: the set's ink for this icon."""
     rgb = tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
@@ -246,11 +308,13 @@ def generate_set(name):
     entries = registry_entries()
     for ident, size, filename in entries:
         width, height = render_size(size)
-        alpha = render_glyph(filename, width, height)
-        ink = spec[ROLE.get(ident, "fg")] if ident in ROLE else spec["fg"]
-        colorize(alpha, ink).save(
-            os.path.join(out_dir, "%s.png" % ident), optimize=True
-        )
+        if name == "simpledark" and ident in SIMPLEDARK_ART:
+            glyph = render_color_glyph(SIMPLEDARK_ART[ident], width, height)
+        else:
+            alpha = render_glyph(filename, width, height)
+            ink = spec[ROLE.get(ident, "fg")] if ident in ROLE else spec["fg"]
+            glyph = colorize(alpha, ink)
+        glyph.save(os.path.join(out_dir, "%s.png" % ident), optimize=True)
     print("%s: %d icons + palette.ini" % (name, len(entries)))
 
 

@@ -553,7 +553,8 @@ and the device services are substituted. The test drives the loader by hand,
 so it decides when a decode lands, what size it is, or that it found nothing.
 
 The visualizer checks cover Neon and LED’s response to PCM, full-screen
-geometry for all three styles, iTunes’ RGB565 buffer and spark response,
+geometry for all four styles, both RGB565 buffers (iTunes at 120×160 and
+Pulse Lines at the panel’s 240×320) and iTunes’ spark response,
 swipe dismissal, saved settings, and capture/rendering shutdown when the
 screen goes dark. They also check that Pictures still takes precedence and
 that all visualizer labels fit and translate on the V1.

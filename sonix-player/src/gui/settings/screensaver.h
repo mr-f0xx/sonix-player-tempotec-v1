@@ -5,6 +5,7 @@
 
 #include "src/gui/shell/gui.h"
 #include "screensaver_filaments.h"
+#include "screensaver_pulse.h"
 
 // The screensaver: what the panel shows for a moment when it lights back up.
 // The loaded track's artwork fills the screen, and underneath it a strip of
@@ -54,10 +55,18 @@ bool screensaver_get_visualizer(void);
 // the gaps between its segments, and a bright cap riding each bar's peak and
 // falling behind it. Its colours are its own, not the theme's: the fire and
 // the ghosts are the look, not a tint over it.
+//
+// Pulse Lines, adapted from Joseph Malam's Sonix Visualiser fork, is a stack
+// of forty-two filled ridgelines on black: bass at the foot of the stack,
+// treble at its top, each lane lifted and widened by its own band's energy
+// around a few roaming peaks. The ridges are drawn back to front and clipped
+// against the ones in front, so the stack reads as one layered silhouette
+// in a single green-grey ink -- its colour, like LED's, is its own.
 typedef enum {
 	SCREENSAVER_VIZ_STYLE_NEON = 0,
 	SCREENSAVER_VIZ_STYLE_LED,
 	SCREENSAVER_VIZ_STYLE_FILAMENTS,
+	SCREENSAVER_VIZ_STYLE_PULSE_LINES,
 } screensaver_viz_style_t;
 
 screensaver_viz_style_t screensaver_visualizer_style(void);
