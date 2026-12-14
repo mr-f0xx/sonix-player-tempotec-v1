@@ -248,6 +248,10 @@ typedef bool (*theme_icon_art_fn_t)(const lv_image_dsc_t *source);
 void theme_set_icon_art_source(theme_icon_art_fn_t art);
 bool theme_icon_has_art(const lv_image_dsc_t *source);
 void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int drawn_px);
+// SD icon sets: called by the swap path (iconset.c) with the descriptors
+// whose geometry a load or unload re-measured. Refits every existing image
+// that draws them, so nothing on screen changes size across a swap.
+void theme_iconset_geometry_changed(const lv_image_dsc_t *const *dscs, int count);
 
 // Repaint after something outside a palette change moved pixels under the
 // styles: an SD icon set swapping the glyphs, for one. The palette-change

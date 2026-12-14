@@ -282,14 +282,14 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	s->knob_icon = lv_image_create(s->pill);
 	lv_image_set_src(s->knob_icon, icon);
 	// A touch smaller than the raw 56 px bitmap, so the disc keeps a clear
-	// rim around the glyph. Scaling happens about the centre, so the
-	// centring maths below is unaffected. The compact knob is 44 px, so its
-	// glyph shrinks further to keep the same rim.
+	// rim around the glyph. Scaling happens about the centre, so centring an
+	// image whose object still spans the whole source box needs extra room;
+	// instead the object is sized to the drawn box itself, and the centring
+	// maths below is then exact for any source resolution, including an icon
+	// set whose artwork arrives larger than the built-in glyph.
 	theme_icon_fit_scale(s->knob_icon, icon, bp_pick(30, 44)); // drawn 30 px / 44 px
-	// The centring maths below aligns by the drawn box, not the bitmap's:
-	// fit_scale caps the drawn size at the source, so an art set smaller than
-	// the target draws at its own side.
 	s->knob_icon_w = LV_MIN(bp_pick(30, 44), LV_MAX((int)icon->header.w, (int)icon->header.h));
+	lv_obj_set_size(s->knob_icon, s->knob_icon_w, s->knob_icon_w);
 	lv_obj_set_style_image_recolor(s->knob_icon, icon_tint, 0);
 	lv_obj_set_style_image_recolor_opa(s->knob_icon, LV_OPA_COVER, 0);
 	lv_obj_set_ignore_layout(s->knob_icon, true);

@@ -1,5 +1,9 @@
 #include "theme.h"
 
+// For lv_image_t's src/w/h/scale fields: the widget struct is private to LVGL,
+// and src/ includes private headers like this one elsewhere (see iconset.c).
+#include "lvgl/src/widgets/image/lv_image_private.h"
+
 #include "src/gui/shell/glassbg.h"
 #include "src/gui/shell/glasswallpaper.h"
 #include "src/system/core/config.h"
@@ -1437,26 +1441,212 @@ lv_color_t theme_player_chrome_color(theme_player_chrome_t role) {
 
 void theme_set_dark(bool dark) { theme_set_kind(dark ? THEME_KIND_DARK : THEME_KIND_LIGHT); }
 
-// Which palette the pages on screen were last walked for.
-//
-// lv_obj_report_style_change(NULL) walks every object of every screen and
-// refreshes each one against its whole subtree. The pages here are built at
-// startup and stay built, so that is the entire interface -- thousands of
-// objects -- for a change that moves nothing but colours, and it takes far
-// longer than a frame: the finger is still on the switch when it starts.
-//
-// A colour is read out of the style at draw time, so the page in front of the
-// user is the only one that has to be walked at the moment of the change. The
-// pages behind it are walked the first time they are shown again, which is
-// where a redraw was going to happen anyway.
+// Which palette the pages on screen were last walked for. See the note on
+// theme_repaint(): the page on screen is walked at the moment of the change;
+// the pages behind it are walked on first show.
 static unsigned palette_generation = 1;
 
 static struct screen_generation {
 	lv_obj_t *screen;
 	unsigned generation;
+	uint32_t icon_fix; // serial of the last icon-geometry refit, 0 = never
 } *screen_gens;
 static int screen_gen_count;
 static int screen_gen_capacity;
+
+// Finds the entry for `screen`, creating it if missing. Defined just below
+// the iconset refit section, which needs it.
+static struct screen_generation *screen_entry(lv_obj_t *screen);
+
+// --- SD icon-set geometry refit ------------------------------------------
+// A set swaps the pixels behind a descriptor in place; for the descriptors it
+// also re-measures (the home-tile ids, see KEEP_RES_IDS in iconset.c), an
+// image built before the swap keeps its own copy of the old geometry and
+// scale from lv_image_set_src()/set_scale() time -- and goes on drawing its
+// pixels as a crop of the new, larger bitmap. On the panel that is a settings
+// gear reduced to a white blob until the next boot.
+//
+// The refit below walks a screen (or one of the three layers), and for every
+// image whose source is one of those descriptors re-runs what
+// lv_image_set_src() does -- the object picks up the swapped geometry and its
+// parent re-lays out if the box was content-sized -- then moves the scale so
+// the drawn size stays exactly what it was. The drawing never changes size
+// across a swap.
+//
+// Refit is idempotent, so each root remembers which serial of the swap list
+// it was last refit for and only walks once per swap; screens nobody has
+// shown yet are caught on their first show (theme_notify_screen_shown).
+#define ICONSET_CHANGED_MAX 512
+static const lv_image_dsc_t *iconset_changed[ICONSET_CHANGED_MAX];
+static int iconset_changed_count;
+static uint32_t iconset_fix_serial = 1;
+static uint32_t iconset_layer_fix[3]; // top, bottom, sys
+
+static bool iconset_changed_has(const lv_image_dsc_t *dsc) {
+	for (int i = 0; i < iconset_changed_count; i++) {
+		if (iconset_changed[i] == dsc) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void iconset_refit_image(lv_obj_t *obj) {
+	lv_image_t *img = (lv_image_t *)obj;
+	const void *src = img->src;
+	if (!iconset_changed_has(src)) {
+		return;
+	}
+	// What the image looks like right now, before the geometry moves.
+	int32_t old_w = img->w, old_h = img->h;
+	uint32_t old_sx = img->scale_x, old_sy = img->scale_y;
+	int32_t old_box_w = lv_obj_get_width(obj), old_box_h = lv_obj_get_height(obj);
+	bool content_w = lv_obj_get_style_width(obj, LV_PART_MAIN) == LV_SIZE_CONTENT;
+	bool content_h = lv_obj_get_style_height(obj, LV_PART_MAIN) == LV_SIZE_CONTENT;
+	// An image built but never laid out (a page constructed at startup and not
+	// shown yet) has no coordinates; its content box was the source box.
+	if (content_w && old_box_w <= 0) {
+		old_box_w = old_w;
+	}
+	if (content_h && old_box_h <= 0) {
+		old_box_h = old_h;
+	}
+	lv_image_set_src(obj, src); // img->w/h now match the swapped descriptor
+	img = (lv_image_t *)obj;
+	// A content-sized axis grows with the swapped bitmap (LV_EVENT_GET_SELF_SIZE
+	// answers img->w/h): the swapped-in 4x artwork would push every row and tile
+	// the image sits on outward. Pin that axis to the box the layout was built
+	// around; the drawing itself is re-fitted below. A fixed or percentage axis
+	// is left alone. LV_SIZE_CONTENT is read before set_src cannot race the
+	// layout, so it is taken here, from the style, not from the stale coords.
+	if (content_w && old_box_w > 0) {
+		lv_obj_set_width(obj, old_box_w);
+	}
+	if (content_h && old_box_h > 0) {
+		lv_obj_set_height(obj, old_box_h);
+	}
+	// The aligns that transform the image (stretch/tile/contain/cover) derive
+	// their own scale from the box; lv_image_set_scale_*() refuses to touch
+	// them, and they re-fit themselves on the set_src above.
+	if (img->align <= _LV_IMAGE_ALIGN_AUTO_TRANSFORM) {
+		int32_t new_w = img->w > 0 ? img->w : 1;
+		int32_t new_h = img->h > 0 ? img->h : 1;
+		int64_t drawn_w = (int64_t)old_w * old_sx / LV_SCALE_NONE;
+		int64_t drawn_h = (int64_t)old_h * old_sy / LV_SCALE_NONE;
+		int64_t nsx = drawn_w > 0 ? LV_SCALE_NONE * drawn_w / new_w : 1;
+		int64_t nsy = drawn_h > 0 ? LV_SCALE_NONE * drawn_h / new_h : 1;
+		if (nsx < 1) {
+			nsx = 1;
+		}
+		if (nsy < 1) {
+			nsy = 1;
+		}
+		lv_image_set_scale_x(obj, (uint32_t)nsx);
+		lv_image_set_scale_y(obj, (uint32_t)nsy);
+	}
+}
+
+static void iconset_refit_children(lv_obj_t *obj) {
+	int32_t n = lv_obj_get_child_cnt(obj);
+	for (int32_t i = 0; i < n; i++) {
+		lv_obj_t *child = lv_obj_get_child(obj, i);
+		if (!child) {
+			continue;
+		}
+		if (lv_obj_check_type(child, &lv_image_class)) {
+			iconset_refit_image(child);
+		}
+		iconset_refit_children(child);
+	}
+}
+
+// The slot tracking this root's refit state, for the layers and for every
+// screen that has been walked once. NULL when the root is something else.
+static uint32_t *iconset_fix_slot(lv_obj_t *root) {
+	if (root == lv_layer_top()) {
+		return &iconset_layer_fix[0];
+	}
+	if (root == lv_layer_bottom()) {
+		return &iconset_layer_fix[1];
+	}
+	if (root == lv_layer_sys()) {
+		return &iconset_layer_fix[2];
+	}
+	struct screen_generation *entry = screen_entry(root);
+	return entry ? &entry->icon_fix : NULL;
+}
+
+static bool iconset_fix_pending(lv_obj_t *root) {
+	if (iconset_changed_count == 0 || !root) {
+		return false;
+	}
+	uint32_t *slot = iconset_fix_slot(root);
+	if (!slot) {
+		return false; // not a screen this tracks, and not a layer
+	}
+	return *slot != iconset_fix_serial;
+}
+
+static void iconset_refit_root(lv_obj_t *root) {
+	if (iconset_changed_count == 0 || !root) {
+		return;
+	}
+	uint32_t *slot = iconset_fix_slot(root);
+	if (!slot || *slot == iconset_fix_serial) {
+		return;
+	}
+	iconset_refit_children(root);
+	*slot = iconset_fix_serial;
+}
+
+// What iconset.c calls once a swap has been committed (and again on unload
+// putting the built-ins back), with the descriptors whose geometry moved.
+void theme_iconset_geometry_changed(const lv_image_dsc_t *const *dscs, int count) {
+	if (!dscs || count <= 0) {
+		return;
+	}
+	for (int i = 0; i < count; i++) {
+		const lv_image_dsc_t *dsc = dscs[i];
+		if (dsc && !iconset_changed_has(dsc)) {
+			if (iconset_changed_count < ICONSET_CHANGED_MAX) {
+				iconset_changed[iconset_changed_count++] = dsc;
+			}
+		}
+	}
+	iconset_fix_serial++;
+	// The page in front of the user catches up now; the ones behind on first
+	// show (theme_notify_screen_shown).
+	iconset_refit_root(lv_screen_active());
+	iconset_refit_root(lv_layer_top());
+	iconset_refit_root(lv_layer_sys());
+	iconset_refit_root(lv_layer_bottom());
+}
+
+// Finds the entry for `screen`, creating it if missing. Creation marks the
+// screen as needing no palette walk (it was built against current styles) but
+// as needing a refit -- a screen this has never seen may hold images built
+// against an old descriptor.
+static struct screen_generation *screen_entry(lv_obj_t *screen) {
+	for (int i = 0; i < screen_gen_count; i++) {
+		if (screen_gens[i].screen == screen) {
+			return &screen_gens[i];
+		}
+	}
+	if (screen_gen_count == screen_gen_capacity) {
+		int wanted = screen_gen_capacity ? screen_gen_capacity * 2 : 32;
+		struct screen_generation *grown = realloc(screen_gens, (size_t)wanted * sizeof(*grown));
+		if (!grown) {
+			return NULL;
+		}
+		screen_gens = grown;
+		screen_gen_capacity = wanted;
+	}
+	screen_gens[screen_gen_count].screen = screen;
+	screen_gens[screen_gen_count].generation = palette_generation;
+	screen_gens[screen_gen_count].icon_fix = 0;
+	screen_gen_count++;
+	return &screen_gens[screen_gen_count - 1];
+}
 
 // True when `screen` still carries an older palette than the one in force, and
 // records it as walked for this one. A screen this has never seen is taken as
@@ -1465,43 +1655,31 @@ static int screen_gen_capacity;
 // An allocation that fails costs a walk per page change rather than a page
 // with the wrong colours, which is why the failure is silent here.
 static bool screen_is_stale(lv_obj_t *screen) {
-	for (int i = 0; i < screen_gen_count; i++) {
-		if (screen_gens[i].screen != screen) {
-			continue;
-		}
-		if (screen_gens[i].generation == palette_generation) {
-			return false;
-		}
-		screen_gens[i].generation = palette_generation;
-		return true;
+	struct screen_generation *entry = screen_entry(screen);
+	if (!entry) {
+		return true; // an allocation failure walks the page again rather than mispaint it
 	}
-
-	if (screen_gen_count == screen_gen_capacity) {
-		int wanted = screen_gen_capacity ? screen_gen_capacity * 2 : 32;
-		struct screen_generation *grown = realloc(screen_gens, (size_t)wanted * sizeof(*grown));
-		if (!grown) {
-			return true;
-		}
-		screen_gens = grown;
-		screen_gen_capacity = wanted;
+	if (entry->generation == palette_generation) {
+		return false;
 	}
-
-	screen_gens[screen_gen_count].screen = screen;
-	screen_gens[screen_gen_count].generation = palette_generation;
-	screen_gen_count++;
-	return false;
+	entry->generation = palette_generation;
+	return true;
 }
 
 // One tree, refreshed against the styles it carries. LV_STYLE_PROP_ANY takes
-// the object's own properties and recurses into its children.
+// the object's own properties and recurses into its children. A pending
+// icon-geometry refit rides along: the walk is tree-shaped either way.
 static void refresh_tree(lv_obj_t *obj) {
 	if (obj) {
+		iconset_refit_root(obj);
 		lv_obj_refresh_style(obj, LV_PART_ANY, LV_STYLE_PROP_ANY);
 	}
 }
 
 void theme_notify_screen_shown(lv_obj_t *screen) {
-	if (screen && screen_is_stale(screen)) {
+	// A screen that was hidden when the icon set changed catches up here,
+	// before its first draw under the new geometry.
+	if (screen && (screen_is_stale(screen) || iconset_fix_pending(screen))) {
 		refresh_tree(screen);
 	}
 }
