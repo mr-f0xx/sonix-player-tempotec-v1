@@ -122,7 +122,9 @@ static void row_drop_art(row_t *row) {
 	coverloader_release(row_slot(row));
 	if (row->has_image) {
 		if (row->icon) {
-			lv_image_set_src(row->icon, row->glyph ? row->glyph : &icon_music2);
+			const lv_image_dsc_t *glyph = row->glyph ? row->glyph : &icon_music2;
+			lv_image_set_src(row->icon, glyph);
+			theme_icon_fit_scale(row->icon, glyph, 32);
 			lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 		}
 		cover_free(&row->image);
@@ -184,6 +186,8 @@ static void thumbs_update(void) {
 			row->settled = true;
 			// Album art must not be tinted the way the glyphs are.
 			lv_image_set_src(row->icon, &row->image.dsc);
+			// The glyph path may have shrunk the drawing; covers arrive at SEARCH_THUMB.
+			lv_image_set_scale(row->icon, LV_SCALE_NONE);
 			lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_TRANSP, 0);
 		} else if (finished) {
 			row->settled = true; // this file carries no artwork
@@ -381,6 +385,7 @@ static void row_bind(row_t *row, int index, const hit_t *hit) {
 		break;
 	}
 	lv_image_set_src(row->icon, row->glyph);
+	theme_icon_fit_scale(row->icon, row->glyph, 32);
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 
 	// An album comes named by its value (name and key, see library.h).

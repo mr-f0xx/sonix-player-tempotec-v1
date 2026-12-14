@@ -25,7 +25,6 @@
 #define STICKER_FRAME_OUTSET 3
 #define STICKER_CORNER_DISC  24
 #define STICKER_PILL_H       18
-#define STICKER_ICON_SCALE   150
 
 #define STICKER_FRAME_TILT   -60 /* tenths of a degree */
 #define STICKER_QUEUE_TILT   -60

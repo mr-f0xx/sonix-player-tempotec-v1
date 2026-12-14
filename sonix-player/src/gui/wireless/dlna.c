@@ -554,8 +554,7 @@ void dlna_page_init(gui_config_t *cfg) {
 	lv_obj_t *cast_btn_icon = lv_image_create(cast_btn);
 	lv_image_set_src(cast_btn_icon, &icon_dlna_page);
 	lv_obj_add_style(cast_btn_icon, &theme_style_icon, 0);
-	int corner_icon_side = compact ? 22 : 28;
-	lv_image_set_scale(cast_btn_icon, (uint32_t)(LV_SCALE_NONE * corner_icon_side / 128));
+	theme_icon_fit_scale(cast_btn_icon, &icon_dlna_page, compact ? 22 : 28);
 	lv_obj_center(cast_btn_icon);
 
 	settingsrow_toggle(container, "dlna", &toggle, toggle_changed_cb);
@@ -566,8 +565,8 @@ void dlna_page_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_opa(glyph, LV_OPA_40, 0);
 	int icon_size = compact ? 72 : 96;
 	lv_obj_set_size(glyph, icon_size, icon_size);
-	lv_image_set_inner_align(glyph, LV_IMAGE_ALIGN_CENTER);
-	lv_image_set_scale(glyph, (uint32_t)(LV_SCALE_NONE * icon_size / 128));
+	// Drawn from the source's own resolution, not from a 128 px assumption.
+	theme_icon_fit_scale(glyph, &icon_dlna_page, icon_size);
 	lv_obj_set_style_margin_top(glyph, compact ? 8 : 16, 0);
 	lv_obj_set_style_margin_bottom(glyph, compact ? 8 : 16, 0);
 	lv_obj_set_style_align(glyph, LV_ALIGN_CENTER, 0);

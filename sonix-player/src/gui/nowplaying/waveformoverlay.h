@@ -2,9 +2,8 @@
 #define WAVEFORMOVERLAY_H
 
 // A smaller favourite disc on the V1 sleeve; its button remains larger so it
-// is still easy to tap. The star bitmap is 32 pixels at scale 256.
+// is still easy to tap. The star bitmap is drawn at 22 pixels here.
 #define WAVEFORM_FAV_COMPACT_SIZE 30
-#define WAVEFORM_FAV_COMPACT_SCALE 176
 
 // Both pills must leave room for the favourite: the lower pill may be hidden,
 // and with larger fonts even the upper pill can reach the disc vertically.

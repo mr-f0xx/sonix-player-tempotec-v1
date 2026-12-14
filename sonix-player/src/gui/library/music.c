@@ -483,8 +483,7 @@ static void add_shortcut_row(lv_obj_t *card, const char *label_key, const lv_ima
 	lv_image_set_src(chevron, &icon_chevron_right);
 	lv_obj_add_style(chevron, &theme_style_icon, 0);
 	lv_obj_set_size(chevron, 14, 14);
-	lv_image_set_scale(chevron, (uint32_t)(LV_SCALE_NONE * 14 / 36));
-	lv_image_set_inner_align(chevron, LV_IMAGE_ALIGN_CENTER);
+	theme_icon_fit_scale(chevron, &icon_chevron_right, 14);
 	lv_obj_set_style_image_opa(chevron, LV_OPA_60, 0);
 }
 
@@ -607,7 +606,7 @@ static void tokyo_music_build(gui_config_t *cfg) {
 		lv_image_set_src(row->icon, &icon_album);
 		lv_obj_set_size(row->icon, 25, 25);
 		lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-		lv_image_set_scale(row->icon, (uint32_t)(LV_SCALE_NONE * 25 / 32));
+		theme_icon_fit_scale(row->icon, &icon_album, 25);
 		lv_obj_add_style(row->icon, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor(row->icon, theme_semantic_color(THEME_SEMANTIC_PURPLE), 0);
 		lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
@@ -642,7 +641,7 @@ static void tokyo_music_build(gui_config_t *cfg) {
 		lv_image_set_src(row->play_icon, &icon_play);
 		lv_obj_add_style(row->play_icon, &theme_style_icon, 0);
 		lv_obj_set_size(row->play_icon, 16, 16);
-		lv_image_set_scale(row->play_icon, (uint32_t)(LV_SCALE_NONE * 16 / 40));
+		theme_icon_fit_scale(row->play_icon, &icon_play, 16);
 		lv_image_set_inner_align(row->play_icon, LV_IMAGE_ALIGN_CENTER);
 		lv_obj_set_style_image_recolor(row->play_icon, theme_semantic_color(THEME_SEMANTIC_CYAN), 0);
 		lv_obj_set_style_image_recolor_opa(row->play_icon, LV_OPA_COVER, 0);
@@ -706,7 +705,7 @@ static void tokyo_music_build(gui_config_t *cfg) {
 	lv_image_set_src(scan_icon, &icon_folder);
 	lv_obj_add_style(scan_icon, &theme_style_icon, 0);
 	lv_obj_set_size(scan_icon, 18, 18);
-	lv_image_set_scale(scan_icon, (uint32_t)(LV_SCALE_NONE * 18 / 32));
+	theme_icon_fit_scale(scan_icon, &icon_folder, 18);
 	lv_image_set_inner_align(scan_icon, LV_IMAGE_ALIGN_CENTER);
 	lv_obj_set_style_image_recolor(scan_icon, theme_semantic_color(THEME_SEMANTIC_CYAN), 0);
 	lv_obj_set_style_image_recolor_opa(scan_icon, LV_OPA_COVER, 0);
@@ -950,6 +949,9 @@ void music_refresh_layout(void) {
 	bool playlists_first = musicsettings_playlists_first();
 	if (playlists_icon) {
 		lv_image_set_src(playlists_icon, playlists_first ? &icon_folder_corner : &icon_list_music);
+		// The two corner glyphs can arrive at different resolutions; the
+		// drawn size has to follow whichever is on screen now.
+		settingsrow_scale_corner_icon(playlists_icon, music_cfg);
 	}
 	music_refresh_theme();
 }

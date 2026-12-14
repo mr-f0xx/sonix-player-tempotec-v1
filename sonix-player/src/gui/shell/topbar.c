@@ -204,7 +204,14 @@ static lv_timer_t *radio_timer;
 static int cavity_x, cavity_y, cavity_w, cavity_h;
 
 static void compact_status_icon(lv_obj_t *icon, const lv_image_dsc_t *source) {
-	if (!topbar_compact || !icon || !source) {
+	if (!icon || !source) {
+		return;
+	}
+	if (!topbar_compact) {
+		// Sources downscaled by the set loader are their built-in size
+		// already, so this only ever re-caps a full-resolution glyph (the
+		// Wi-Fi arc) at the size the bar was designed around.
+		theme_icon_fit_scale(icon, source, 34);
 		return;
 	}
 
@@ -616,12 +623,17 @@ void topbar_refresh_radios(void) {
 					glyph = &icon_wifi_high;
 				}
 				lv_image_set_src(wifi_icon, glyph);
+				// The high-bars glyph can arrive at full resolution from an
+				// icon set while the rest are downscaled to the built-in size;
+				// keep the status slot's metrics for whichever arc is shown.
+				compact_status_icon(wifi_icon, glyph);
 				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
 			} else {
 				// On but attached to nothing: the full arc, faded. The empty
 				// glyph is a single dot at this size and reads as a speck of dust
 				// rather than a radio.
 				lv_image_set_src(wifi_icon, &icon_wifi_max);
+				compact_status_icon(wifi_icon, &icon_wifi_max);
 				lv_obj_set_style_image_opa(wifi_icon, RADIO_IDLE_OPA, 0);
 			}
 		}

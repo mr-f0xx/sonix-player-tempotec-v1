@@ -224,14 +224,9 @@ static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 // wider than the glyphs inside them, and no extra inset is asked for on top.
 #define COMPACT_DECK_SIDE 12
 #define COMPACT_FAV_BTN_H 26
-// The favourite marker's scale out of 256, from its 32 px source: the star at
-// 26 px on the V1's deck and at its native size on the wide panels, and the
-// heart Poster draws in its place a step under that -- update_fav_button()
-// owns the choice between them.
-#define FAV_STAR_SCALE 208
-#define FAV_STAR_SCALE_WIDE 256
-#define POSTER_HEART_SCALE 176
-#define POSTER_HEART_SCALE_WIDE 208
+// How large update_fav_button() draws the favourite mark, in pixels: the
+// star at 26 px on the V1's deck and at its native size on the wide panels,
+// and the heart Poster draws in its place a step under that.
 // How much of the sleeve's foot melts into the deck in Poster: a gradient from
 // nothing to the deck's own colour over this many pixels of the picture's
 // bottom, so the two grounds meet without a line between them (poster_fade).
@@ -401,11 +396,9 @@ static int alt_pill_pad_v = ALT_PILL_PAD_V;
 #define AAM_QUEUE_MIN 30   // the least the queue position is given ("3/13")
 #define AAM_TIME_INSET_X 12 // breathing room from the picture's right edge
 #define AAM_TIME_INSET_Y 18 // below the small album-art lettering at the top edge
-// How each of the header's marks is scaled out of the canvas it was drawn on:
-// the mode glyph is 30 px and the star 32, and both are drawn at the row's own
-// size (AAM_HEAD_GLYPH) so that neither reads as the bigger button.
-#define AAM_MODE_SCALE (AAM_HEAD_GLYPH * 256 / 30)
-#define AAM_STAR_SCALE (AAM_HEAD_GLYPH * 256 / 32)
+// The header's marks are drawn at the row's own size (AAM_HEAD_GLYPH),
+// whatever canvas the source arrives on, so that neither reads as the bigger
+// button.
 // The menu's three lines: as wide as the marks are tall, so the glyph reads as
 // the third of a set rather than as a different kind of button.
 #define AAM_MENU_W 18
@@ -638,6 +631,11 @@ static void apply_connecting(void) {
 	}
 }
 
+// The sleeve's placeholder mark shrinks with the cover; forward declarations
+// so the live-mode mark swap can re-derive the size on every swap.
+static void placeholder_rescale(void);
+static void studio_empty_rescale(void);
+
 // Switches the transport between a track and a live stream. Cheap and
 // idempotent: called from every now-playing refresh, and does nothing at all
 // unless the mode actually changed.
@@ -759,6 +757,10 @@ static void apply_live_mode(bool live) {
 	if (cover_placeholder_icon) {
 		lv_image_set_src(cover_placeholder_icon, live ? &icon_radio_player
 									: (audiobook_mode ? &icon_book_headphones : &icon_music_note));
+		// The aerial can arrive as full-resolution art from an icon set;
+		// re-derive the size cap for whichever mark is now on the sleeve.
+		placeholder_rescale();
+		studio_empty_rescale();
 	}
 	sticker_pills_sync();
 }
@@ -796,22 +798,24 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	audiobook_mode_valid = true;
 
 	// The audiobook glyphs include a 50 px artwork canvas, wider than the
-	// compact player's 42 px skip buttons. Scale only those alternate glyphs
-	// on the V1; the regular 34 px track-skip icons keep their original size.
-	int skip_icon_scale = skips && bp_is_tempotec_v1() ? 192 : 256;
+	// compact player's 42 px skip buttons. Draw only those alternate glyphs
+	// smaller on the V1; the regular 34 px track-skip icons keep their
+	// original size. Drawn from the source, so an SD set at its own
+	// resolution lands at the same visible size.
+	int skip_icon_drawn = !skips ? 34 : (bp_is_tempotec_v1() ? 38 : 50);
 	if (prev_icon) {
 		lv_image_set_src(prev_icon, !skips                            ? &icon_skip_back
 									: back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									: back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
 																  : &icon_prev_10);
-		lv_image_set_scale(prev_icon, skip_icon_scale);
+		theme_icon_fit_scale(prev_icon, lv_image_get_src(prev_icon), skip_icon_drawn);
 	}
 	if (next_icon) {
 		lv_image_set_src(next_icon, !skips                               ? &icon_skip_forward
 									: forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									: forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
 																	 : &icon_next_10);
-		lv_image_set_scale(next_icon, skip_icon_scale);
+		theme_icon_fit_scale(next_icon, lv_image_get_src(next_icon), skip_icon_drawn);
 	}
 	// A book has a menu of its own behind the usual glyph: chapters,
 	// bookmarks, summary. On a podcast the same button goes straight to the
@@ -819,6 +823,7 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	// useful entry would always be picked.
 	if (more_btn_icon) {
 		lv_image_set_src(more_btn_icon, podcast && !book ? &icon_podcast_episodes : &icon_ellipsis_vertical);
+		theme_icon_fit_scale(more_btn_icon, lv_image_get_src(more_btn_icon), 22);
 	}
 
 	// The star and the repeat mode are about the music library and its queue.
@@ -864,6 +869,8 @@ static void apply_audiobook_mode(bool book, bool podcast) {
 	if (cover_placeholder_icon && !live_mode) {
 		const lv_image_dsc_t *mark = book ? &icon_book_headphones : podcast ? &icon_podcast_cover : &icon_music_note;
 		lv_image_set_src(cover_placeholder_icon, mark);
+		placeholder_rescale();
+		studio_empty_rescale();
 	}
 	sticker_pills_sync();
 }
@@ -3161,7 +3168,7 @@ static void lyrics_tap_cb(lv_event_t *e) {
 	}
 }
 
-static lv_obj_t *lyrics_header_button(const lv_image_dsc_t *src, int scale, lv_event_cb_t cb, lv_obj_t **icon) {
+static lv_obj_t *lyrics_header_button(const lv_image_dsc_t *src, int drawn_px, lv_event_cb_t cb, lv_obj_t **icon) {
 	lv_obj_t *btn = lv_btn_create(lyrics_pane);
 	lv_obj_set_size(btn, LYRICS_HEADER_BTN, LYRICS_HEADER_BTN);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
@@ -3172,7 +3179,7 @@ static lv_obj_t *lyrics_header_button(const lv_image_dsc_t *src, int scale, lv_e
 	lv_obj_set_hidden(btn, true);
 	*icon = lv_image_create(btn);
 	lv_image_set_src(*icon, src);
-	lv_image_set_scale(*icon, scale);
+	theme_icon_fit_scale(*icon, src, drawn_px);
 	lv_obj_add_style(*icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(*icon, LV_OPA_COVER, 0);
 	lv_obj_center(*icon);
@@ -3258,9 +3265,9 @@ static void lyrics_build(void) {
 	lv_obj_set_style_text_color(lyrics_head_artist, lv_color_make(200, 200, 200), 0);
 	scrolltext_apply(lyrics_head_artist);
 
-	lyrics_find_btn = lyrics_header_button(&icon_lyrics_search, bp_pick(192, 256), lyrics_find_cb, &lyrics_find_icon);
-	lyrics_size_btn = lyrics_header_button(&icon_ebook_font, bp_pick(140, 186), lyrics_size_cb, &lyrics_size_icon);
-	lyrics_offset_btn = lyrics_header_button(&icon_radio_recent, bp_pick(180, 240), lyrics_offset_cb, &lyrics_offset_icon);
+	lyrics_find_btn = lyrics_header_button(&icon_lyrics_search, bp_pick(24, 32), lyrics_find_cb, &lyrics_find_icon);
+	lyrics_size_btn = lyrics_header_button(&icon_ebook_font, bp_pick(24, 32), lyrics_size_cb, &lyrics_size_icon);
+	lyrics_offset_btn = lyrics_header_button(&icon_radio_recent, bp_pick(24, 32), lyrics_offset_cb, &lyrics_offset_icon);
 
 	// The sleeve is where the page is pulled in from.
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSED, (void *)(uintptr_t) true);
@@ -4529,7 +4536,7 @@ static bool aam_take_back(void) {
 		lv_obj_set_style_max_width(song_title_label, LV_COORD_MAX, 0);
 	}
 	if (repeat_btn_icon) {
-		lv_image_set_scale(repeat_btn_icon, 256);
+		theme_icon_fit_scale(repeat_btn_icon, lv_image_get_src(repeat_btn_icon), 30);
 	}
 
 	if (format_label && song_side_obj) {
@@ -5987,13 +5994,15 @@ static void update_fav_button(void) {
 	// Album Art Max draws the star as one of three marks in a row of its own,
 	// all of them AAM_HEAD_GLYPH px, so it takes that size rather than the
 	// deck's here.
-	lv_image_set_scale(fav_btn_icon, layout_sticker_now ? STICKER_ICON_SCALE
-											: layout_aam_now ? AAM_STAR_SCALE
-											: layout_poster_now
-												? bp_pick(POSTER_HEART_SCALE, POSTER_HEART_SCALE_WIDE)
-												: layout_alt_now && bp_is_tempotec_v1()
-													? WAVEFORM_FAV_COMPACT_SCALE
-													: bp_pick(FAV_STAR_SCALE, FAV_STAR_SCALE_WIDE));
+	// Drawn sizes (the constants these replace were canvas fractions of the
+	// 32 px built-ins; SD art arrives at its own resolution, so scale is
+	// derived from the source at a fixed visible size).
+	int fav_drawn = layout_sticker_now ? 19
+			: layout_aam_now ? AAM_HEAD_GLYPH
+			: layout_poster_now ? bp_pick(22, 26)
+			: layout_alt_now && bp_is_tempotec_v1() ? 22
+			: bp_pick(26, 32);
+	theme_icon_fit_scale(fav_btn_icon, favorite_icon, fav_drawn);
 	lv_obj_set_style_image_recolor(fav_btn_icon, favorite_color, 0);
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
 }
@@ -6426,8 +6435,8 @@ static void update_repeat_button(void) {
 	lv_image_set_src(repeat_btn_icon, icon);
 	// And at the deck's size everywhere but in Album Art Max, whose header row
 	// carries it beside the star and the menu at one weight.
-	lv_image_set_scale(repeat_btn_icon, layout_sticker_now ? STICKER_ICON_SCALE
-											: layout_aam_now ? AAM_MODE_SCALE : 256);
+	theme_icon_fit_scale(repeat_btn_icon, lv_image_get_src(repeat_btn_icon),
+			     layout_sticker_now ? 18 : layout_aam_now ? AAM_HEAD_GLYPH : 30);
 	if (layout_sticker_now) {
 		color = lv_color_white();
 	}
@@ -9059,6 +9068,7 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_style(more_icon, &theme_style_icon, 0);
 	paint_overflow_tint(); // the muted menu grey, or the sleeve's with the tint on
 	lv_obj_center(more_icon);
+	theme_icon_fit_scale(more_icon, &icon_ellipsis_vertical, 22);
 
 	// No button chrome on prev/next: they sit on top of the blurred artwork,
 	// and plain glyphs read better there than filled boxes.

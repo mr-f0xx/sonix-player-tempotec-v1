@@ -132,6 +132,22 @@ long power_get_max_brightness(void) { return 100; }
 long power_get_brightness(void) { return test_brightness; }
 void power_set_brightness(long v) { test_brightness = v; brightness_writes++; }
 void theme_apply_slider_knob(lv_obj_t *slider) { (void)slider; }
+// The production helper's arithmetic, kept in step with theme.c: the drawing is
+// sized to a fixed visible size from the source's own resolution.
+void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int drawn_px) {
+	if (!icon || !source) {
+		return;
+	}
+	int max_side = LV_MAX((int)source->header.w, (int)source->header.h);
+	if (max_side <= 0 || drawn_px <= 0) {
+		return;
+	}
+	if (drawn_px > max_side) {
+		drawn_px = max_side;
+	}
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_scale(icon, (uint32_t)(LV_SCALE_NONE * drawn_px / max_side));
+}
 void usbdac_get_state(usbdac_state_t *out) { memset(out, 0, sizeof(*out)); out->active = dac_active; }
 lv_style_t theme_style_icon;
 static const uint8_t icon_pixels[32 * 32 * 4];

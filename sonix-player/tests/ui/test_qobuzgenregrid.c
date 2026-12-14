@@ -23,6 +23,23 @@ static void click_cb(lv_event_t *e) { clicked = (int)(intptr_t)lv_event_get_user
 void theme_glass_dialog(lv_obj_t *obj) { (void)obj; }
 void theme_glass_action_button(lv_obj_t *btn, bool accent) { (void)btn; (void)accent; }
 
+// The production helper's arithmetic, kept in step with theme.c; the suite
+// substitutes the theme engine.
+void theme_icon_fit_scale(lv_obj_t *icon, const lv_image_dsc_t *source, int drawn_px) {
+	if (!icon || !source) {
+		return;
+	}
+	int max_side = LV_MAX((int)source->header.w, (int)source->header.h);
+	if (max_side <= 0 || drawn_px <= 0) {
+		return;
+	}
+	if (drawn_px > max_side) {
+		drawn_px = max_side;
+	}
+	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_scale(icon, (uint32_t)(LV_SCALE_NONE * drawn_px / max_side));
+}
+
 int main(void) {
     lv_init();
     font_ui_14 = lv_font_montserrat_14;

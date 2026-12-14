@@ -1027,7 +1027,11 @@ static void build_row(int index) {
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	lv_obj_t *glyph = lv_image_create(row);
-	lv_image_set_src(glyph, glyph_for(entry));
+	const lv_image_dsc_t *entry_glyph = glyph_for(entry);
+	lv_image_set_src(glyph, entry_glyph);
+	// The audiobook glyph can arrive at full resolution from an icon set;
+	// keep every row glyph at the built-ins' visible size.
+	theme_icon_fit_scale(glyph, entry_glyph, 32);
 	lv_obj_add_style(glyph, &theme_style_icon, 0);
 	// A folder in the accent, everything else in the quiet text colour: the one
 	// thing worth telling apart at a glance is what can be entered.
@@ -1069,6 +1073,7 @@ static void build_row(int index) {
 	lv_obj_t *dots_glyph = lv_image_create(dots);
 	lv_image_set_src(dots_glyph, &icon_ellipsis_vertical);
 	lv_obj_add_style(dots_glyph, &theme_style_icon, 0);
+	theme_icon_fit_scale(dots_glyph, &icon_ellipsis_vertical, 22);
 	lv_obj_set_style_image_opa(dots_glyph, LV_OPA_60, 0);
 	lv_obj_center(dots_glyph);
 }

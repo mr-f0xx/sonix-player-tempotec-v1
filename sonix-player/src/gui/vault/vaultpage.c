@@ -1177,6 +1177,11 @@ static void update_corner_buttons(void) {
 
 	lv_image_set_src(primary_glyph, editing ? &icon_check : &icon_plus);
 	lv_image_set_src(secondary_glyph, editing ? &icon_trash : &icon_ellipsis_vertical);
+	// The swapped-in glyphs can arrive at different resolutions (an icon
+	// set replaces the ellipsis at full resolution); the drawn size
+	// follows whichever is on screen.
+	settingsrow_scale_corner_icon(primary_glyph, config);
+	settingsrow_scale_corner_icon(secondary_glyph, config);
 	paint_corner_glyph(primary_glyph, theme()->accent);
 	paint_corner_glyph(secondary_glyph,
 					   editing ? theme_semantic_color(THEME_SEMANTIC_RED) : theme()->text_primary);

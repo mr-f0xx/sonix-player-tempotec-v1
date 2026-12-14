@@ -562,6 +562,7 @@ static void art_poll_cb(lv_timer_t *timer) {
 		lv_obj_set_style_radius(row_thumbs[row], 6, 0);
 		lv_obj_set_style_clip_corner(row_thumbs[row], true, 0);
 		lv_image_set_src(row_thumbs[row], &row_images[row].dsc);
+		lv_image_set_scale(row_thumbs[row], LV_SCALE_NONE); // arrived at ROW_THUMB
 
 		// Served: the slot goes back to the pool for the next row.
 		slot_owner[slot] = -1;
@@ -672,6 +673,7 @@ static void art_drop_pictures(void) {
 	for (int row = 0; row < QOBUZ_MAX_HELD; row++) {
 		if (row_thumbs[row] && row_has_image[row]) {
 			lv_image_set_src(row_thumbs[row], &icon_music2);
+			theme_icon_fit_scale(row_thumbs[row], &icon_music2, 32);
 			lv_obj_add_style(row_thumbs[row], &theme_style_icon, 0);
 			lv_obj_set_style_image_recolor_opa(row_thumbs[row], LV_OPA_COVER, 0);
 			lv_obj_set_style_clip_corner(row_thumbs[row], false, 0);
@@ -759,6 +761,7 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
 		lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
 		lv_image_set_src(thumb, &icon_music2);
+		theme_icon_fit_scale(thumb, &icon_music2, 32);
 		lv_obj_add_style(thumb, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
 		lv_obj_set_event_bubble(thumb, true);
@@ -2029,6 +2032,7 @@ static void build_search_page(gui_config_t *cfg) {
 
 		lv_obj_t *icon = lv_image_create(btn);
 		lv_image_set_src(icon, SEARCH_KIND_GLYPHS[i]);
+		theme_icon_fit_scale(icon, SEARCH_KIND_GLYPHS[i], 32);
 		lv_obj_add_style(icon, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 		lv_obj_center(icon);
@@ -2567,6 +2571,9 @@ static void dl_cover_poll(void) {
             lv_obj_remove_style(dl_rows[index].thumb, &theme_style_icon, 0);
             lv_obj_set_style_image_recolor_opa(dl_rows[index].thumb, LV_OPA_TRANSP, 0);
             lv_image_set_src(dl_rows[index].thumb, &dl_rows[index].cover.dsc);
+            // Undo the glyph's drawn-size cap: the cover was asked for at the
+            // box's own size, so it draws 1:1.
+            lv_image_set_scale(dl_rows[index].thumb, LV_SCALE_NONE);
         }
         dl_cover_schedule(i);
     }
@@ -2621,6 +2628,7 @@ static void dl_history_refresh(void) {
         lv_obj_set_size(d->thumb, bp_pick(36, 60), bp_pick(36, 60));
         lv_image_set_inner_align(d->thumb, LV_IMAGE_ALIGN_CENTER);
         lv_image_set_src(d->thumb, album ? &icon_album : &icon_music2);
+        theme_icon_fit_scale(d->thumb, lv_image_get_src(d->thumb), 32);
         lv_obj_add_style(d->thumb, &theme_style_icon, 0);
         lv_obj_set_style_image_recolor_opa(d->thumb, LV_OPA_COVER, 0);
         char title[384];

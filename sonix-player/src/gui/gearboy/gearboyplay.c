@@ -650,7 +650,7 @@ static void build_badge(void) {
 		// The 34-px sources at three quarters, the size the corner gears of the
 		// compact pages settled on: at their own size they would fill the 40-px
 		// disc edge to edge.
-		lv_image_set_scale(badge_icon, 192);
+		theme_icon_fit_scale(badge_icon, &icon_save_state, 26);
 	}
 	lv_obj_center(badge_icon);
 

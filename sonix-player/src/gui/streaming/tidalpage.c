@@ -653,7 +653,7 @@ static void row_tick_put(int index, bool on) {
 		lv_obj_add_style(check, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor(check, theme()->accent, 0);
 		lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
-		lv_image_set_scale(check, 156); // 36 px source -> about 22 px
+		theme_icon_fit_scale(check, &icon_check, 22);
 		lv_obj_set_event_bubble(check, true);
 		row_checks[index] = check;
 	}
@@ -1680,6 +1680,7 @@ static void art_poll_cb(lv_timer_t *timer) {
 		lv_obj_set_style_radius(row_thumbs[row], 6, 0);
 		lv_obj_set_style_clip_corner(row_thumbs[row], true, 0);
 		lv_image_set_src(row_thumbs[row], &row_images[row].dsc);
+		lv_image_set_scale(row_thumbs[row], LV_SCALE_NONE); // arrived at ROW_THUMB
 
 		// Served: the slot returns to the pool for the next row.
 		slot_owner[slot] = -1;
@@ -1788,6 +1789,7 @@ static void art_drop_pictures(void) {
 	for (int row = 0; row < TIDAL_MAX_HELD; row++) {
 		if (row_thumbs[row] && row_has_image[row]) {
 			lv_image_set_src(row_thumbs[row], &icon_music2);
+			theme_icon_fit_scale(row_thumbs[row], &icon_music2, 32);
 			lv_obj_add_style(row_thumbs[row], &theme_style_icon, 0);
 			lv_obj_set_style_image_recolor_opa(row_thumbs[row], LV_OPA_COVER, 0);
 			lv_obj_set_style_clip_corner(row_thumbs[row], false, 0);
@@ -1883,6 +1885,7 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
 		lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
 		lv_image_set_src(thumb, &icon_music2);
+		theme_icon_fit_scale(thumb, &icon_music2, 32);
 		lv_obj_add_style(thumb, &theme_style_icon, 0);
 		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
 		lv_obj_set_event_bubble(thumb, true);
@@ -1951,7 +1954,7 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		// 22 px of glyph in the 32 px target: the source is 36, and unscaled it
 		// drew past the button's own edges, so the ends of the dots were not
 		// part of the thing they looked like they belonged to.
-		lv_image_set_scale(dots, (uint32_t)(LV_SCALE_NONE * 22 / 36));
+		theme_icon_fit_scale(dots, &icon_ellipsis_vertical, 22);
 		lv_obj_center(dots);
 	}
 

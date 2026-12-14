@@ -613,7 +613,8 @@ static void refresh_track_loading_ui(void) {
 		row_spinner = spinner_create(target_row, &icon_loader_small);
 		lv_obj_set_clickable(row_spinner, false);
 		if (bp_is_tempotec_v1()) {
-			lv_image_set_scale(row_spinner, 192);
+			// 26 px built-in drawn at 20 px; an icon set's art scales the same.
+			theme_icon_fit_scale(row_spinner, &icon_loader_small, 20);
 		}
 		lv_obj_set_style_image_recolor(row_spinner, theme()->accent, 0);
 		lv_obj_set_style_image_recolor_opa(row_spinner, LV_OPA_COVER, 0);
@@ -1752,7 +1753,7 @@ static void build_track_load_indicators(gui_config_t *cfg) {
 
 	track_load_spin = spinner_create(track_load_badge, &icon_loader_small);
 	if (cfg->screen_width < 320) {
-		lv_image_set_scale(track_load_spin, 192);
+		theme_icon_fit_scale(track_load_spin, &icon_loader_small, 20);
 	}
 	lv_obj_set_style_image_recolor(track_load_spin, theme()->accent, 0);
 	lv_obj_set_style_image_recolor_opa(track_load_spin, LV_OPA_COVER, 0);

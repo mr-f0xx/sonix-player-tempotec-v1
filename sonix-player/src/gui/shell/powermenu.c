@@ -63,7 +63,7 @@ typedef struct {
 	lv_obj_t *pill; // the visible track
 	lv_obj_t *slider;
 	lv_obj_t *knob_icon;
-	int knob_icon_w; // real bitmap width: the two action icons are 56 px
+	int knob_icon_w; // drawn width of the glyph, for centring it on the knob
 	lv_obj_t *label;
 	void (*action)(void);
 } slide_t;
@@ -285,8 +285,11 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	// rim around the glyph. Scaling happens about the centre, so the
 	// centring maths below is unaffected. The compact knob is 44 px, so its
 	// glyph shrinks further to keep the same rim.
-	lv_image_set_scale(s->knob_icon, (uint32_t)bp_pick(137, 200)); // ~30 px / ~44 px
-	s->knob_icon_w = (int)icon->header.w;
+	theme_icon_fit_scale(s->knob_icon, icon, bp_pick(30, 44)); // drawn 30 px / 44 px
+	// The centring maths below aligns by the drawn box, not the bitmap's:
+	// fit_scale caps the drawn size at the source, so an art set smaller than
+	// the target draws at its own side.
+	s->knob_icon_w = LV_MIN(bp_pick(30, 44), LV_MAX((int)icon->header.w, (int)icon->header.h));
 	lv_obj_set_style_image_recolor(s->knob_icon, icon_tint, 0);
 	lv_obj_set_style_image_recolor_opa(s->knob_icon, LV_OPA_COVER, 0);
 	lv_obj_set_ignore_layout(s->knob_icon, true);
