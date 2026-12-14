@@ -220,7 +220,7 @@ Showcase of **OLED** appearance: true black backgrounds with white as the accent
 ## Documentation
 - [Target device](#target-device)
 - [Features](#features)
-- [Previews](#previews)
+- [Themes Showcase](#previews)
   - [Default theme](#default-theme)
   - [Tokyo Night theme](#tokyo-night-theme)
   - [Amber on Black theme](#amber-on-black-theme)
