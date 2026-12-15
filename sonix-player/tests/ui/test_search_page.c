@@ -1,9 +1,10 @@
 /*
  * Headless layout checks for the library search page (search.c) on the
  * TempoTec V1 240x320 panel:
- * - the compact header: the field at 54 px, the three category pills at
- *   44 px wearing their glyph and count instead of labels a 240-px panel
- *   could only ever cut short ("Alb..."),
+ * - the compact header: the field at 44 px with its line centred, the three
+ *   category pills at 44 px wearing their glyph and count instead of labels
+ *   a 240-px panel could only ever cut short ("Alb..."), each glyph drawn to
+ *   its own artwork so the three read as one size,
  * - the results viewport left below it: at least two whole rows, where the
  *   old 76-px rows under the old header held barely one and a half,
  * - the rows at the library lists' geometry (44 px tall, pitch 49),
@@ -47,12 +48,15 @@
  * too, which is the point -- a header that grows back or a row that swells
  * again fails here rather than on the panel.
  */
-#define FIELD_H 54
+#define FIELD_H 44
 #define HEADER_GAP 8
 #define PILLS_H 44
 #define ROW_H 44
 #define ROW_PITCH 49 // 44 + the library lists' 5-px gap
 #define RESULTS_PAD_BOTTOM 12
+// The pill glyphs, box for box, as search.c draws them: the disc's footprint
+// is the reference the other two are brought onto.
+static const int PILL_BOX[3] = {27, 24, 30};
 
 static uint32_t framebuffer[W * H];
 
@@ -409,11 +413,31 @@ int main(int argc, char **argv) {
 
 	int top = settingsrow_content_top(&cfg);
 
-	// The field: where it starts, and how much of the panel it gives back.
+	// The field: where it starts, how much of the panel it gives back, and
+	// the line centred inside it -- the label hangs from the top padding, so
+	// the padding is what centres it, and an even pad left the old bar
+	// empty below the text.
 	lv_obj_t *field = find_textarea(search_screen);
 	assert(field);
 	assert(lv_obj_get_y(field) == top);
 	assert(lv_obj_get_height(field) == FIELD_H);
+	lv_obj_t *field_label = NULL;
+	for (uint32_t i = 0; i < lv_obj_get_child_count(field); i++) {
+		lv_obj_t *child = lv_obj_get_child(field, (int32_t)i);
+		if (lv_obj_check_type(child, &lv_label_class)) {
+			field_label = child;
+			break;
+		}
+	}
+	assert(field_label);
+	lv_area_t field_area, label_area;
+	lv_obj_get_coords(field, &field_area);
+	lv_obj_get_coords(field_label, &label_area);
+	int32_t gap_top = label_area.y1 - field_area.y1;
+	int32_t gap_bottom = field_area.y2 - label_area.y2;
+	fprintf(stderr, "field line: %d px above, %d px below (field %d px)\n", (int)gap_top, (int)gap_bottom,
+			(int)FIELD_H);
+	assert(gap_top == gap_bottom || gap_top == gap_bottom + 1 || gap_top + 1 == gap_bottom);
 
 	// Type the query and press the keyboard's accent key, which is what the
 	// page's search callback hangs off.
@@ -442,6 +466,10 @@ int main(int argc, char **argv) {
 		lv_obj_t *count = lv_obj_get_child(pill, 1);
 		assert(lv_obj_check_type(icon, &lv_image_class));
 		assert(lv_image_get_src(icon) == glyph[i]);
+		// Each glyph at its own box: one size for all three drew them as
+		// three sizes on the panel.
+		assert(lv_obj_get_width(icon) == PILL_BOX[i]);
+		assert(lv_obj_get_height(icon) == PILL_BOX[i]);
 		assert(lv_obj_check_type(count, &lv_label_class));
 		assert(strcmp(lv_label_get_text(count), hits[i]) == 0);
 	}

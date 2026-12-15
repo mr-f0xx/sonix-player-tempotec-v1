@@ -52,7 +52,7 @@ lv_obj_t *search_screen;
 #define SEARCH_ROW_GAP bp_pick(5, 8)
 #define SEARCH_PITCH (SEARCH_ROW_H + SEARCH_ROW_GAP)
 #define SEARCH_THUMB_POLL_MS 200
-#define SEARCH_FIELD_H bp_pick(54, 62)
+#define SEARCH_FIELD_H bp_pick(44, 62)
 #define SEARCH_FIELD_GAP bp_pick(8, 10)
 #define SEARCH_PILLS_H bp_pick(44, 56)
 #define SEARCH_PILLS_GAP bp_pick(8, 10)
@@ -84,6 +84,13 @@ static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_
 // The glyph each pill wears, and the glyph its own rows carry: the icon says
 // which list is on screen without a word of it having to fit.
 static const lv_image_dsc_t *const CAT_ICON[CAT_COUNT] = {&icon_music2, &icon_album, &icon_artist};
+// Drawn at these sizes rather than one size for all three: the disc is a
+// full-bleed circle in its 32-px canvas, the note and the person sit inside
+// theirs with margin, and at a common size the three read as three sizes.
+// These bring each glyph's footprint -- the geometric mean of its ink width
+// and height -- onto the disc's, which is the measure the eye takes from the
+// row. The disc stays at the shell's usual 24.
+static const int CAT_ICON_BOX[CAT_COUNT] = {27, 24, 30};
 
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
@@ -676,9 +683,9 @@ static lv_obj_t *pill_create(category_t cat) {
 	// twelve pixels taller than the results below could spare.
 	pill_icon[cat] = lv_image_create(btn);
 	lv_image_set_src(pill_icon[cat], CAT_ICON[cat]);
-	lv_obj_set_size(pill_icon[cat], 24, 24);
+	lv_obj_set_size(pill_icon[cat], CAT_ICON_BOX[cat], CAT_ICON_BOX[cat]);
 	lv_image_set_inner_align(pill_icon[cat], LV_IMAGE_ALIGN_CENTER);
-	theme_icon_fit_scale(pill_icon[cat], CAT_ICON[cat], 24);
+	theme_icon_fit_scale(pill_icon[cat], CAT_ICON[cat], CAT_ICON_BOX[cat]);
 	lv_obj_set_style_image_recolor_opa(pill_icon[cat], LV_OPA_COVER, 0);
 
 	// The count takes the pill's remaining width, so four digits fit before
@@ -896,10 +903,11 @@ void search_init(gui_config_t *cfg) {
 	field = lv_textarea_create(search_screen);
 	lv_textarea_set_one_line(field, true);
 	lv_textarea_set_placeholder_text(field, tr("search"));
-	// Fifty-four, where this used to be sixty-two: the 20 px line is 21 px
-	// tall and the padding is 10 a side, which still clears the line at the
-	// Large text size. The old font_ui_24 pair needed 57 of the 62 it took,
-	// and every one of those pixels came out of the results below.
+	// Forty-four, where this used to be sixty-two -- the height of the pills
+	// and the rows below it, so the three bands of the page read as one
+	// rhythm. The line is 21 px and hangs from a top pad that centres it:
+	// the label sits at the top of its padding, and an even pad left the
+	// bottom two-thirds of the old bar empty.
 	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, SEARCH_FIELD_H);
 	lv_obj_set_scrollbar_mode(field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
@@ -908,6 +916,7 @@ void search_init(gui_config_t *cfg) {
 	lv_obj_set_style_border_width(field, 0, 0);
 	lv_obj_set_style_shadow_width(field, 0, 0);
 	lv_obj_set_style_pad_all(field, 10, 0);
+	lv_obj_set_style_pad_ver(field, (SEARCH_FIELD_H - lv_font_get_line_height(&font_ui_20)) / 2, 0);
 	lv_obj_set_style_text_font(field, &font_ui_20, 0);
 	lv_obj_add_event_cb(field, field_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(field, field_clicked_cb, LV_EVENT_CLICKED, NULL);
