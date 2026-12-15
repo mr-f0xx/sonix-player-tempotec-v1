@@ -152,11 +152,13 @@ static void sd_refresh(void) {
 }
 
 // ---------------------------------------------------------------------------
-// The two versions, and the five taps
+// Developer mode, the two versions, and the five taps
 //
-// As on Android: developer options stay hidden until the build number is tapped
-// five times. Not security -- anyone reading this knows how -- but keeping a
-// page that serves two people out of everyone else's way.
+// Developer options stay hidden in Settings until developer mode is switched
+// on from the System page (or by tapping the build number five times, as on
+// Android). Not security -- anyone reading this knows how -- but keeping a
+// page that serves two people out of everyone else's way, and letting anyone
+// who turned it on hide it again.
 // ---------------------------------------------------------------------------
 
 #define DEVOPTIONS_TAPS 5
@@ -166,8 +168,33 @@ static void sd_refresh(void) {
 #define DEVOPTIONS_HINT_FROM 3
 
 static int build_taps;
+static lv_obj_t *devoptions_switch;
 
 bool systempage_devoptions_unlocked(void) { return config_get_int("system", "devoptions_unlocked", 0) != 0; }
+
+static void sync_devoptions_switch(void) {
+	if (!devoptions_switch) {
+		return;
+	}
+	if (systempage_devoptions_unlocked()) {
+		lv_obj_add_state(devoptions_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(devoptions_switch, LV_STATE_CHECKED);
+	}
+}
+
+static void set_devoptions_unlocked(bool unlocked) {
+	config_set_int("system", "devoptions_unlocked", unlocked ? 1 : 0);
+	config_save();
+	build_taps = 0;
+
+	sync_devoptions_switch();
+	settings_refresh_devoptions();
+}
+
+static void devoptions_toggled_cb(lv_event_t *e) {
+	set_devoptions_unlocked(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
 
 static void build_tapped_cb(lv_event_t *e) {
 	(void)e;
@@ -189,11 +216,7 @@ static void build_tapped_cb(lv_event_t *e) {
 		return;
 	}
 
-	config_set_int("system", "devoptions_unlocked", 1);
-	config_save();
-	build_taps = 0;
-
-	settings_refresh_devoptions();
+	set_devoptions_unlocked(true);
 	gui_notify_popup("system_devoptions_on");
 }
 
@@ -522,6 +545,11 @@ static void auto_notices_cb(lv_event_t *e) {
 	ota_auto_set_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void systempage_loaded_cb(lv_event_t *e) {
+	(void)e;
+	sync_devoptions_switch();
+}
+
 void systempage_init(gui_config_t *cfg) {
 	// system-info.json was read at startup, before the display: the simulator
 	// sizes its window from the model named in it.
@@ -551,8 +579,13 @@ void systempage_init(gui_config_t *cfg) {
 		lv_obj_add_state(auto_notices_switch, LV_STATE_CHECKED);
 	}
 
+	// Developer mode: shows or hides Developer options in the Settings list.
+	settingsrow_toggle(container, "system_developer_mode", &devoptions_switch, devoptions_toggled_cb);
+	sync_devoptions_switch();
+
 	row = settingsrow_action(container, "system_factory_reset", factory_clicked_cb, NULL);
 	settingsrow_add_accent_icon(row, &icon_reset);
 
+	lv_obj_add_event_cb(systempage_screen, systempage_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(systempage_screen);
 }

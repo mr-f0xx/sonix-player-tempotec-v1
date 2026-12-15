@@ -15,8 +15,9 @@ extern lv_obj_t *sysinfo_screen;
 
 void systempage_init(gui_config_t *cfg);
 
-// Whether the developer options have been unlocked (five taps on the build
-// number). settings.c asks this to decide whether to show the entry.
+// Whether developer mode is on (from the System toggle or five taps on the
+// build number). settings.c asks this to decide whether to show the Developer
+// options entry.
 bool systempage_devoptions_unlocked(void);
 
 #endif /* SYSTEMPAGE_H */

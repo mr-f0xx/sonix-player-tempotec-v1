@@ -661,7 +661,8 @@ a self-signed certificate), and HLS.
 - **System** - device, DAC, serial number, card space, OS version, firmware
   update from a `.upt` on the card, factory reset, battery profiler and the
   read-only SD card health benchmark.
-- **Developer options** - unlocked by tapping the build number: ADB, **External
+- **Developer options** - toggled under **System → Developer mode** (or
+  unlocked by tapping the build number): ADB, **External
   USB DAC** (see *USB audio out* above) with the timed trial under it, log to
   the card, database log, disabling the software volume attenuation, and a
   page of running processes and memory.

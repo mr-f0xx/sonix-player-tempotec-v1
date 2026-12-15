@@ -623,17 +623,29 @@ static void build_screen_page(gui_config_t *cfg) {
 }
 
 // The developer options row is kept in a global because it appears and
-// disappears: it is always in the list, but only visible once unlocked.
+// disappears: it is always in the list, and shown only while developer mode
+// is enabled.
 static lv_obj_t *devoptions_row;
 
 void settings_refresh_devoptions(void) {
 	if (!devoptions_row) {
 		return;
 	}
-	if (systempage_devoptions_unlocked()) {
-		lv_obj_set_hidden(devoptions_row, false);
-	} else {
-		lv_obj_set_hidden(devoptions_row, true);
+	bool unlocked = systempage_devoptions_unlocked();
+	lv_obj_set_hidden(devoptions_row, !unlocked);
+	if (!unlocked) {
+		// Hiding the last row while the list is scrolled down can leave the
+		// viewport past the new bottom when returning from System. Pull it
+		// back inside the remaining rows.
+		lv_obj_t *container = lv_obj_get_parent(devoptions_row);
+		if (container && lv_obj_get_scroll_top(container) > 0) {
+			lv_obj_update_layout(container);
+			int32_t st = lv_obj_get_scroll_top(container);
+			int32_t sb = lv_obj_get_scroll_bottom(container);
+			if (sb < 0 && st > 0) {
+				lv_obj_scroll_by(container, 0, LV_MIN(st, -sb), LV_ANIM_OFF);
+			}
+		}
 	}
 }
 
@@ -819,9 +831,10 @@ void settings_init(gui_config_t *cfg) {
 	lv_obj_t *system_row = settingsrow_add(container, "system", NULL, switch_screen_cb, systempage_screen);
 	settingsrow_add_icon(system_row, &icon_music_settings, THEME_SEMANTIC_MUTED);
 	settingsrow_add_caption(system_row, "settings_system_detail");
-	// Hidden until the build number in System > Info is tapped five times.
-	// Built regardless, so unlocking is a visibility change rather than a
-	// rebuild of the page.
+	// Hidden while developer mode is off (toggled in System, or unlocked by
+	// tapping the build number in System > About five times). Built
+	// regardless, so toggling is a visibility change rather than a rebuild of
+	// the page.
 	devoptions_row = settingsrow_add(container, "developer_options", NULL, switch_screen_cb, devoptions_screen);
 	settingsrow_add_icon(devoptions_row, &icon_terminal, THEME_SEMANTIC_AMBER);
 	settings_refresh_devoptions();
