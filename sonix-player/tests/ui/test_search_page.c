@@ -54,9 +54,12 @@
 #define ROW_H 44
 #define ROW_PITCH 49 // 44 + the library lists' 5-px gap
 #define RESULTS_PAD_BOTTOM 12
-// The pill glyphs, box for box, as search.c draws them: the disc's footprint
-// is the reference the other two are brought onto.
-static const int PILL_BOX[3] = {27, 24, 30};
+// The pill glyphs, box for box, as search.c draws them: every glyph's ink
+// lands twenty-one pixels tall -- the disc's height -- so the three read as
+// one size and none grows past the middle one.
+static const int PILL_BOX[3] = {24, 24, 26};
+// The ink-centring nudges search.c applies, per glyph.
+static const int PILL_OFF[3][2] = {{1, 0}, {0, 0}, {0, 0}};
 
 static uint32_t framebuffer[W * H];
 
@@ -466,10 +469,13 @@ int main(int argc, char **argv) {
 		lv_obj_t *count = lv_obj_get_child(pill, 1);
 		assert(lv_obj_check_type(icon, &lv_image_class));
 		assert(lv_image_get_src(icon) == glyph[i]);
-		// Each glyph at its own box: one size for all three drew them as
-		// three sizes on the panel.
+		// Each glyph at its own box, sized so all three inks land the
+		// disc's height: one common box drew them as three sizes.
 		assert(lv_obj_get_width(icon) == PILL_BOX[i]);
 		assert(lv_obj_get_height(icon) == PILL_BOX[i]);
+		// And each image carrying its ink-centring nudge.
+		assert(lv_image_get_offset_x(icon) == PILL_OFF[i][0]);
+		assert(lv_image_get_offset_y(icon) == PILL_OFF[i][1]);
 		assert(lv_obj_check_type(count, &lv_label_class));
 		assert(strcmp(lv_label_get_text(count), hits[i]) == 0);
 	}
