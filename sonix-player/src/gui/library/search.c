@@ -8,6 +8,7 @@
 
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
+#include "src/gui/board_profile.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -36,7 +37,9 @@ lv_obj_t *search_screen;
 //
 // The query is typed in full and run by the keyboard's search key. Its hits
 // come back as three lists -- tracks, albums, artists -- each one whole, with
-// a pill per list to choose which one is on screen.
+// a pill per list to choose which one is on screen. The pill is the list's
+// own glyph beside its count: a name in three languages was the first thing
+// a 240-px panel cut short, and the pair says more in half the height.
 //
 // A list holds row ids, not rows (library_index_t): a query that matches most
 // of the card costs four bytes a hit. What is drawn is a pool of rows that
@@ -44,13 +47,27 @@ lv_obj_t *search_screen;
 // work.
 // ---------------------------------------------------------------------------
 
-#define SEARCH_THUMB 56
-#define SEARCH_ROW_H 76
-#define SEARCH_ROW_GAP 8
+#define SEARCH_THUMB bp_pick(36, 56)
+#define SEARCH_ROW_H bp_pick(44, 76)
+#define SEARCH_ROW_GAP bp_pick(5, 8)
 #define SEARCH_PITCH (SEARCH_ROW_H + SEARCH_ROW_GAP)
 #define SEARCH_THUMB_POLL_MS 200
-#define SEARCH_PILLS_H 56
-#define SEARCH_PILLS_GAP 10
+#define SEARCH_FIELD_H bp_pick(54, 62)
+#define SEARCH_FIELD_GAP bp_pick(8, 10)
+#define SEARCH_PILLS_H bp_pick(44, 56)
+#define SEARCH_PILLS_GAP bp_pick(8, 10)
+
+// The row's own geometry, the library lists' verbatim: at the old 76-px row
+// with a 56-px cover the results area under the header held barely one and a
+// half hits at a time, which is not a list anyone can scroll.
+#define SEARCH_ROW_PAD bp_pick(4, 16)
+#define SEARCH_ROW_COL_GAP bp_pick(8, 12)
+#define SEARCH_ROW_RADIUS bp_pick(10, 12)
+// The two lines of a row, one step below the shell's usual sizes the way every
+// list on this panel is: at the regular font_ui_24/font_ui_20 pair the two
+// lines alone are taller than the whole compact row.
+#define SEARCH_TITLE_FONT (bp_is_tempotec_v1() ? &font_ui_18 : &font_ui_24)
+#define SEARCH_DETAIL_FONT (bp_is_tempotec_v1() ? &font_ui_14 : &font_ui_20)
 
 // Rows on screen at once on the tallest panel, plus one beyond each edge. One
 // coverloader slot each, out of the page's COVERLOADER_SEARCH_COUNT.
@@ -64,14 +81,16 @@ typedef enum {
 } category_t;
 
 static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_LIST_ALBUMS, LIBRARY_LIST_ARTISTS};
-static const char *const CAT_LABEL[CAT_COUNT] = {"search_tracks_2", "albums", "artists"};
+// The glyph each pill wears, and the glyph its own rows carry: the icon says
+// which list is on screen without a word of it having to fit.
+static const lv_image_dsc_t *const CAT_ICON[CAT_COUNT] = {&icon_music2, &icon_album, &icon_artist};
 
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
 static keyboard_t *keyboard;
 static lv_obj_t *pills;		// the three category pills
 static lv_obj_t *pill[CAT_COUNT];
-static lv_obj_t *pill_name[CAT_COUNT];
+static lv_obj_t *pill_icon[CAT_COUNT];
 static lv_obj_t *pill_count[CAT_COUNT];
 static lv_obj_t *results;	  // the scrolling list
 static lv_obj_t *body;		  // inside it, as tall as every hit of the category
@@ -154,8 +173,8 @@ static void art_drop_cb(lv_timer_t *timer) {
 	lv_timer_pause(timer);
 	art_drop_pictures();
 
-	// And back to the kernel, not merely back to the arena. A thumbnail is
-	// 7200 bytes, well under the 96 kB mmap threshold main.c sets, so the
+	// And back to the kernel, not merely back to the arena. A thumbnail is a
+	// few kilobytes, well under the 96 kB mmap threshold main.c sets, so the
 	// thumbnails come out of the heap rather than out of their own mappings
 	// and freeing them alone leaves the arena holding the space.
 	malloc_trim(0);
@@ -539,14 +558,14 @@ static void row_create(row_t *row) {
 	lv_obj_set_size(button, lv_pct(100), SEARCH_ROW_H);
 	lv_obj_add_style(button, &theme_style_card, 0);
 	lv_obj_add_style(button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(button, 12, 0);
+	lv_obj_set_style_radius(button, SEARCH_ROW_RADIUS, 0);
 	lv_obj_set_style_border_width(button, 0, 0);
 	lv_obj_set_style_shadow_width(button, 0, 0);
-	lv_obj_set_style_pad_hor(button, 16, 0);
+	lv_obj_set_style_pad_hor(button, SEARCH_ROW_PAD, 0);
 	lv_obj_set_event_bubble(button, true);
 	lv_obj_set_flex_flow(button, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_column(button, 12, 0);
+	lv_obj_set_style_pad_column(button, SEARCH_ROW_COL_GAP, 0);
 	lv_obj_add_event_cb(button, row_pressed_cb, LV_EVENT_PRESSED, row);
 	lv_obj_add_event_cb(button, row_clicked_cb, LV_EVENT_CLICKED, row);
 	lv_obj_add_event_cb(button, track_long_pressed_cb, LV_EVENT_LONG_PRESSED, row);
@@ -557,7 +576,7 @@ static void row_create(row_t *row) {
 	lv_obj_set_style_image_recolor_opa(row->icon, LV_OPA_COVER, 0);
 	lv_obj_set_size(row->icon, SEARCH_THUMB, SEARCH_THUMB);
 	lv_image_set_inner_align(row->icon, LV_IMAGE_ALIGN_CENTER);
-	lv_obj_set_style_radius(row->icon, 8, 0);
+	lv_obj_set_style_radius(row->icon, bp_pick(6, 8), 0);
 	lv_obj_set_style_clip_corner(row->icon, true, 0);
 
 	lv_obj_t *texts = lv_obj_create(button);
@@ -573,17 +592,17 @@ static void row_create(row_t *row) {
 
 	row->title = lv_label_create(texts);
 	lv_obj_set_width(row->title, lv_pct(100));
-	lv_obj_set_height(row->title, lv_font_get_line_height(&font_ui_24));
+	lv_obj_set_height(row->title, lv_font_get_line_height(SEARCH_TITLE_FONT));
 	lv_obj_add_style(row->title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(row->title, &font_ui_24, 0);
+	lv_obj_set_style_text_font(row->title, SEARCH_TITLE_FONT, 0);
 	scrolltext_apply(row->title);
 	scrolltext_set_active(row->title, false);
 
 	row->subtitle = lv_label_create(texts);
 	lv_obj_set_width(row->subtitle, lv_pct(100));
-	lv_obj_set_height(row->subtitle, lv_font_get_line_height(&font_ui_18));
+	lv_obj_set_height(row->subtitle, lv_font_get_line_height(SEARCH_DETAIL_FONT));
 	lv_obj_add_style(row->subtitle, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(row->subtitle, &font_ui_18, 0);
+	lv_obj_set_style_text_font(row->subtitle, SEARCH_DETAIL_FONT, 0);
 	scrolltext_apply(row->subtitle);
 	scrolltext_set_active(row->subtitle, false);
 
@@ -600,7 +619,8 @@ static void row_create(row_t *row) {
 static void pill_paint(category_t cat) {
 	bool on = cat == current_cat;
 	lv_obj_set_style_bg_color(pill[cat], on ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(pill_name[cat], on ? theme_on_accent() : theme()->text_primary, 0);
+	lv_obj_set_style_image_recolor(pill_icon[cat], on ? theme_on_accent() : theme()->text_primary, 0);
+	lv_obj_set_style_image_recolor_opa(pill_icon[cat], LV_OPA_COVER, 0);
 	lv_obj_set_style_text_color(pill_count[cat], on ? theme_on_accent() : theme()->text_secondary, 0);
 }
 
@@ -643,23 +663,31 @@ static lv_obj_t *pill_create(category_t cat) {
 	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
-	lv_obj_set_style_pad_hor(btn, 8, 0);
-	lv_obj_set_style_pad_ver(btn, 4, 0);
-	lv_obj_set_style_pad_row(btn, 0, 0);
-	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_hor(btn, 6, 0);
+	lv_obj_set_style_pad_ver(btn, 0, 0);
+	lv_obj_set_style_pad_column(btn, 4, 0);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_add_event_cb(btn, pill_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)cat);
 
-	// The name over the number of hits: two short lines fit every language,
-	// where "Исполнители (1234)" on one would not.
-	pill_name[cat] = lv_label_create(btn);
-	lv_label_set_text(pill_name[cat], tr(CAT_LABEL[cat]));
-	lv_label_set_long_mode(pill_name[cat], LV_LABEL_LONG_DOT);
-	lv_obj_set_style_max_width(pill_name[cat], lv_pct(100), 0);
-	lv_obj_set_style_text_font(pill_name[cat], &font_ui_20, 0);
+	// The list's own glyph beside the number of hits. The name that used to
+	// sit here said less than this pair does: it was cut short in every
+	// language ("Alb..."), and stacked over the count it held the pill
+	// twelve pixels taller than the results below could spare.
+	pill_icon[cat] = lv_image_create(btn);
+	lv_image_set_src(pill_icon[cat], CAT_ICON[cat]);
+	lv_obj_set_size(pill_icon[cat], 24, 24);
+	lv_image_set_inner_align(pill_icon[cat], LV_IMAGE_ALIGN_CENTER);
+	theme_icon_fit_scale(pill_icon[cat], CAT_ICON[cat], 24);
+	lv_obj_set_style_image_recolor_opa(pill_icon[cat], LV_OPA_COVER, 0);
 
+	// The count takes the pill's remaining width, so four digits fit before
+	// the label dots rather than growing past the pill's edge.
 	pill_count[cat] = lv_label_create(btn);
-	lv_obj_set_style_text_font(pill_count[cat], &font_ui_16, 0);
+	lv_obj_set_flex_grow(pill_count[cat], 1);
+	lv_label_set_long_mode(pill_count[cat], LV_LABEL_LONG_DOT);
+	lv_obj_set_style_text_align(pill_count[cat], LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(pill_count[cat], &font_ui_14, 0);
 	return btn;
 }
 
@@ -863,22 +891,24 @@ void search_init(gui_config_t *cfg) {
 	int keyboard_h = cfg->screen_width < 320 ? 144 : 316; // tall enough for honest fingertip-sized keys
 	screen_h = cfg->screen_height;
 	keyboard_height = keyboard_h;
-	results_top = top + 62 + 10;
+	results_top = top + SEARCH_FIELD_H + SEARCH_FIELD_GAP;
 
 	field = lv_textarea_create(search_screen);
 	lv_textarea_set_one_line(field, true);
 	lv_textarea_set_placeholder_text(field, tr("search"));
-	// Tall enough for the 24 px line plus its padding: at 56 the text does not
-	// quite fit and the content bobs on every keystroke.
-	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, 62);
+	// Fifty-four, where this used to be sixty-two: the 20 px line is 21 px
+	// tall and the padding is 10 a side, which still clears the line at the
+	// Large text size. The old font_ui_24 pair needed 57 of the 62 it took,
+	// and every one of those pixels came out of the results below.
+	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, SEARCH_FIELD_H);
 	lv_obj_set_scrollbar_mode(field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(field, &theme_style_card, 0);
 	lv_obj_set_style_radius(field, 12, 0);
 	lv_obj_set_style_border_width(field, 0, 0);
 	lv_obj_set_style_shadow_width(field, 0, 0);
-	lv_obj_set_style_pad_all(field, 14, 0);
-	lv_obj_set_style_text_font(field, &font_ui_24, 0);
+	lv_obj_set_style_pad_all(field, 10, 0);
+	lv_obj_set_style_text_font(field, &font_ui_20, 0);
 	lv_obj_add_event_cb(field, field_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	lv_obj_add_event_cb(field, field_clicked_cb, LV_EVENT_CLICKED, NULL);
 
@@ -887,8 +917,8 @@ void search_init(gui_config_t *cfg) {
 	// The clear button, over the field's right edge: wipes the query and the
 	// results in one tap. Hidden while the field is empty.
 	clear_btn = lv_btn_create(search_screen);
-	lv_obj_set_size(clear_btn, 56, 56);
-	lv_obj_align(clear_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - 4, top + (62 - 56) / 2);
+	lv_obj_set_size(clear_btn, 44, 44);
+	lv_obj_align(clear_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - 4, top + (SEARCH_FIELD_H - 44) / 2);
 	lv_obj_set_style_bg_opa(clear_btn, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_shadow_width(clear_btn, 0, 0);
 	lv_obj_set_style_border_width(clear_btn, 0, 0);
@@ -902,8 +932,9 @@ void search_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_opa(clear_icon, LV_OPA_70, 0);
 	lv_obj_center(clear_icon);
 
-	// Room for it, so a long query never runs underneath the x.
-	lv_obj_set_style_pad_right(field, 60, 0);
+	// Room for it, so a long query never runs underneath the x: the 44-px
+	// button reaches 48 px into the field from its right edge.
+	lv_obj_set_style_pad_right(field, 56, 0);
 
 	// The three categories, in a row under the field.
 	pills = lv_obj_create(search_screen);
