@@ -84,13 +84,18 @@ static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_
 // The glyph each pill wears, and the glyph its own rows carry: the icon says
 // which list is on screen without a word of it having to fit.
 static const lv_image_dsc_t *const CAT_ICON[CAT_COUNT] = {&icon_music2, &icon_album, &icon_artist};
-// Drawn at these sizes rather than one size for all three: the disc is a
-// full-bleed circle in its 32-px canvas, the note and the person sit inside
-// theirs with margin, and at a common size the three read as three sizes.
-// These bring each glyph's footprint -- the geometric mean of its ink width
-// and height -- onto the disc's, which is the measure the eye takes from the
-// row. The disc stays at the shell's usual 24.
-static const int CAT_ICON_BOX[CAT_COUNT] = {27, 24, 30};
+// The glyphs drawn at one size -- the disc's, the one the eye takes as the
+// measure. Their artwork fills the 32-px canvas very differently (the disc
+// is a full-bleed 28x28, the note 22x28, the person 20x26), so a common
+// box reads as three sizes: each box here is picked so the ink lands
+// twenty-one pixels tall, the height the disc draws at its usual 24, and
+// no glyph grows past the middle one.
+static const int CAT_ICON_BOX[CAT_COUNT] = {24, 24, 26};
+// Where each glyph's ink sits in its canvas. The note's is a pixel and a
+// half left of centre, which shows in the pill at 24 px, so its image is
+// nudged to centre the ink rather than the canvas; the other two sit within
+// half a pixel and need nothing.
+static const int CAT_ICON_OFF[CAT_COUNT][2] = {{1, 0}, {0, 0}, {0, 0}};
 
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
@@ -686,6 +691,8 @@ static lv_obj_t *pill_create(category_t cat) {
 	lv_obj_set_size(pill_icon[cat], CAT_ICON_BOX[cat], CAT_ICON_BOX[cat]);
 	lv_image_set_inner_align(pill_icon[cat], LV_IMAGE_ALIGN_CENTER);
 	theme_icon_fit_scale(pill_icon[cat], CAT_ICON[cat], CAT_ICON_BOX[cat]);
+	lv_image_set_offset_x(pill_icon[cat], CAT_ICON_OFF[cat][0]);
+	lv_image_set_offset_y(pill_icon[cat], CAT_ICON_OFF[cat][1]);
 	lv_obj_set_style_image_recolor_opa(pill_icon[cat], LV_OPA_COVER, 0);
 
 	// The count takes the pill's remaining width, so four digits fit before
