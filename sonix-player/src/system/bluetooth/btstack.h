@@ -153,6 +153,7 @@ bool btstack_connect_a2dp_source(const char *address, int timeout_ms);
 bool btstack_connect_a2dp_source_why(const char *address, int timeout_ms, char *err_out, size_t err_size);
 
 bool btstack_disconnect(const char *address);
+bool btstack_disconnect_a2dp(const char *address);
 bool btstack_trust(const char *address, bool on);
 
 // Adapter1.RemoveDevice: forgets the pairing and the link key.

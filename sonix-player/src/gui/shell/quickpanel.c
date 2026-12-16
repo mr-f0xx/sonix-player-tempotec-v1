@@ -2840,15 +2840,6 @@ static void leave_receiver_then(after_receiver_t then, void *user) {
 							 receiver_leave_confirmed, NULL, NULL, after_receiver_declined, NULL);
 }
 
-// The two switches that end the stream. True when the tap was dealt with here.
-static bool radios_held_by_receiver(void) {
-	if (!receiver_session()) {
-		return false;
-	}
-	gui_notify_popup(btreceiversession_background() ? "btreceiver_stop_from_card" : "btreceiver_radios_held");
-	return true;
-}
-
 static void wifi_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
@@ -2872,8 +2863,8 @@ static void bt_clicked_cb(lv_event_t *e) {
 	if (!bluetooth_available()) {
 		return;
 	}
-	if (radios_held_by_receiver()) {
-		return;
+	if (receiver_session()) {
+		btreceiversession_end();
 	}
 	bluetooth_set_enabled(!bluetooth_get_enabled());
 	toggled();
@@ -3205,8 +3196,8 @@ static void airplane_clicked_cb(lv_event_t *e) {
 	}
 
 	// Only ever on the way in: with the radios off there is no receiver to hold.
-	if (radios_held_by_receiver()) {
-		return;
+	if (receiver_session()) {
+		btreceiversession_end();
 	}
 
 	if (airplane_active()) {
