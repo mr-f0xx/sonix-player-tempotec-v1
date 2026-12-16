@@ -240,8 +240,11 @@ jobs:
             cp sonix-packer/boot-script-report.txt "$out/BOOT-SCRIPT-REPORT.txt"
             { echo "## Boot script patch report"; echo '```'; cat sonix-packer/boot-script-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          image_size="$(stat -c%s sonix-packer/v1.upt)"
           image_sha256="$(sha256sum sonix-packer/v1.upt | awk '{print $1}')"
           image_md5="$(md5sum sonix-packer/v1.upt | awk '{print $1}')"
+          echo "::notice title=Sonix UPT size::v1.upt is ${image_size} bytes"
+          echo "Sonix v1.upt size: ${image_size} bytes" >> "$GITHUB_STEP_SUMMARY"
           cat > "$out/BUILD-REPORT.txt" <<EOF
           COMMUNITY TEMPOTEC V1 FIRMWARE BUILD
 
@@ -254,6 +257,8 @@ jobs:
           Stock v1.upt SHA-256: ${STOCK_SHA256}
           Stock compatibility marker: ${COMPATIBILITY}
           Stock/output kernel SHA-256: ${KERNEL_SHA256}
+          Rootfs compression: LZO1X-999 (same LZO codec; no files/features removed)
+          v1.upt size: ${image_size} bytes
           v1.upt SHA-256: ${image_sha256}
           v1.upt MD5: ${image_md5}
 

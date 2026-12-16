@@ -852,7 +852,10 @@ if [ \"\$boot_sel\" = \"logo:4\" ]; then boot_waited=0; while [ \$boot_waited -l
 	ROOTFS_NEW="$OTA_DIR/rootfs.squashfs"
 
 	step "[$MODEL_NAME] building the filesystem"
-	mksquashfs "$SQUASH_DIR" "$ROOTFS_NEW" -comp lzo -all-root > /dev/null
+	# Keep SquashFS's LZO codec and default block size for stock-kernel
+	# compatibility, but use LZO1X-999's slower, denser encoder. This changes
+	# compression effort only; it does not omit files or features from the tree.
+	mksquashfs "$SQUASH_DIR" "$ROOTFS_NEW" -comp lzo -Xalgorithm lzo1x_999 -all-root > /dev/null
 
 	ORIGINAL_SUM="$(get_md5 "$ROOTFS_NEW")"
 	SIZE="$(get_size "$ROOTFS_NEW")"
