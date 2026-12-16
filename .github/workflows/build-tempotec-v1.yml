@@ -257,7 +257,6 @@ jobs:
           Stock v1.upt SHA-256: ${STOCK_SHA256}
           Stock compatibility marker: ${COMPATIBILITY}
           Stock/output kernel SHA-256: ${KERNEL_SHA256}
-          Rootfs compression: LZO1X-999 with 1 MiB blocks (stock LZO codec; no files/features removed)
           v1.upt size: ${image_size} bytes
           v1.upt SHA-256: ${image_sha256}
           v1.upt MD5: ${image_md5}
