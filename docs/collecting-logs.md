@@ -5,8 +5,8 @@ paths on the device; the card is the microSD, mounted at `/mnt/sd_0`.
 
 ## The short version
 
-1. **Settings → System → About**, tap **Build number** five times, until it says
-   developer options are on.
+1. **Settings → System → Developer mode** → on (or open **About** and tap
+   **Build number** five times).
 2. **Settings → Developer options → Log to microSD** → on.
 3. Reproduce the bug.
 4. Take **`.local/sonix_player.log`** from the root of the card. `.local` is a

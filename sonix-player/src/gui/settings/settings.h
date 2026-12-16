@@ -14,9 +14,9 @@ void settings_init(gui_config_t *cfg);
 // page calls it again whenever the slider moves.
 void settings_apply_screen_off(void);
 
-// Shows or hides the developer options entry according to whether it has been
-// unlocked. The page is built once at startup, so it has to be told when the
-// five taps on the build number unlock it.
+// Shows or hides the developer options entry according to whether developer
+// mode is enabled. The page is built once at startup, so it has to be told
+// when the System toggle or the build-number taps change it.
 void settings_refresh_devoptions(void);
 
 #endif // SETTINGS_H
