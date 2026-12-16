@@ -1,7 +1,10 @@
 #include "appearance.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lvgl/lvgl.h"
@@ -26,9 +29,11 @@
 #include "src/gui/settings/themefilepage.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
 #include "src/system/device/bootlogo.h"
 #include "src/system/device/bootpic.h"
 #include "src/system/device/system.h"
+#include "src/system/device/fontdownload.h"
 
 lv_obj_t *appearance_screen;
 
@@ -284,6 +289,71 @@ static void font_pills_rebuild(void) {
 static void font_pills_reload_cb(lv_event_t *e) {
 	(void)e;
 	font_pills_rebuild();
+}
+
+typedef struct {
+	char sd_root[512];
+	bool installed;
+} font_download_job_t;
+
+static atomic_bool font_download_busy;
+static char font_download_sd_root[512];
+
+static void font_download_done(void *user) {
+	font_download_job_t *job = user;
+	atomic_store(&font_download_busy, false);
+	toast_busy_end();
+	if (job->installed && fonts_reload()) {
+		font_pills_rebuild();
+		toast_success(tr("downloaded"));
+	} else {
+		toast_error(job->installed ? tr("appearance_font_failed") : tr("download_failed"));
+	}
+	free(job);
+}
+
+static void *font_download_worker(void *user) {
+	font_download_job_t *job = user;
+	thread_be_low_priority("font download");
+	job->installed = fontdownload_install(job->sd_root);
+	if (!gui_post(font_download_done, job)) {
+		atomic_store(&font_download_busy, false);
+		free(job);
+	}
+	return NULL;
+}
+
+static void font_download_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) return;
+	if (!gui_card_available()) {
+		toast_error(tr("download_no_card"));
+		return;
+	}
+	if (fontdownload_present(font_download_sd_root)) {
+		if (fonts_reload()) toast_success(tr("downloaded"));
+		else toast_error(tr("appearance_font_failed"));
+		return;
+	}
+	if (atomic_exchange(&font_download_busy, true)) return;
+
+	font_download_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		atomic_store(&font_download_busy, false);
+		toast_error(tr("download_failed"));
+		return;
+	}
+	snprintf(job->sd_root, sizeof(job->sd_root), "%s", font_download_sd_root);
+	toast_busy(tr("downloading"));
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, font_download_worker, job) != 0) {
+		atomic_store(&font_download_busy, false);
+		free(job);
+		toast_busy_end();
+		toast_error(tr("download_failed"));
+		return;
+	}
+	pthread_detach(thread);
 }
 
 // Paints the active theme choice. Dark and Light keep their original filled
@@ -1164,6 +1234,7 @@ static void build_theme_previews(lv_obj_t *container, bool compact) {
 }
 
 void appearance_init(gui_config_t *cfg) {
+	snprintf(font_download_sd_root, sizeof(font_download_sd_root), "%s", cfg->sd_root_path ? cfg->sd_root_path : "");
 	const bool compact = cfg->screen_width < 320;
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
 
@@ -1549,6 +1620,13 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_add_style(font_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(font_note, &font_ui_22, 0);
 	lv_label_set_text(font_note, tr("appearance_font_note"));
+	settingsrow_action(container, "appearance_font_download", font_download_cb, NULL);
+	lv_obj_t *font_download_note = lv_label_create(container);
+	lv_label_set_long_mode(font_download_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(font_download_note, lv_pct(100));
+	lv_obj_add_style(font_download_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(font_download_note, &font_ui_22, 0);
+	lv_label_set_text(font_download_note, tr("appearance_font_download_note"));
 
 	// Whether the status bar prints the charge as a number as well as drawing it.
 	settingsrow_toggle(container, "appearance_battery_percentage", &battery_percent_toggle, battery_percent_cb);

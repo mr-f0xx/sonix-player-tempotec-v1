@@ -17,9 +17,11 @@
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 
-// All text is drawn through LVGL's FreeType binding, from the faces the
-// firmware ships in FONT_DIR. One FT_Face per file serves however many sizes
-// use it; glyphs are rasterised on demand into a shared LRU cache.
+// All text is drawn through LVGL's FreeType binding. The regular UI and script
+// faces ship in FONT_DIR; MiSans Bold can instead be staged from the card's
+// Fonts folder when the user installs the optional companion. One FT_Face per
+// file serves however many sizes use it; glyphs are rasterised on demand into
+// a shared LRU cache.
 //
 // The lv_font_t objects the interface refers to (&font_ui_24 and friends) are
 // statically allocated here and filled in by copying the fonts FreeType
@@ -95,22 +97,21 @@ static const ui_face_t faces[] = {
 // <card>/Fonts/*.ttf and *.otf are offered under the built-in families, by
 // file name. They are read into the tmpfs before FreeType is allowed near
 // them: the file is on removable media, and a glyph read out of a card that
-// has just been pulled out is a SIGBUS, not an error code. The copy is named
-// after the file it came from, so a face built from a card font and the face
-// built from the last one are never the same path as far as FreeType's cache
-// is concerned.
-//
-// One copy per font in use; it is removed as soon as the font is left behind.
+// has just been pulled out is a SIGBUS, not an error code. Each staged copy
+// has a unique temporary path so a reload never truncates a file FreeType is
+// still using. It is removed as soon as the face is left behind.
 // ---------------------------------------------------------------------------
 #define CARD_DIR "Fonts"
 #define CARD_COPY_PREFIX "/tmp/sonix-font-"
 #define CARD_NAME_MAX 96
 #define CARD_LABEL_MAX 24 // what a pill can say before it is cut short
 #define CARD_LIST_MAX 16                   // how many the picker lists
-#define CARD_BYTES_MAX (4 * 1024 * 1024)   // more than this is not a UI font, and has to fit in RAM
+#define CARD_BYTES_MAX (8 * 1024 * 1024) // An optional full MiSans Bold face is about 6.5 MiB.
 #define CARD_ID_PREFIX "card:"
 
+static unsigned card_stage_serial;
 static char card_root[256];
+static char card_bold_source[sizeof(card_root) + sizeof(CARD_DIR) + sizeof("/bold.otf")];
 static char card_ids[CARD_LIST_MAX][6 + CARD_NAME_MAX];  // "card:<name>"
 static char card_labels[CARD_LIST_MAX][CARD_NAME_MAX];   // the same, without the extension
 static int card_count;
@@ -294,16 +295,25 @@ typedef struct {
 	const char *fallback_regular; // MiSans behind it, when the face is not MiSans itself
 	const char *fallback_bold;
 	char card_copy[64 + CARD_NAME_MAX]; // the tmpfs copy, when the face came off the card
+	char card_bold_copy[64 + CARD_NAME_MAX]; // optional MiSans Bold staged from the card
 	bool misans_tail; // MiSans has to close every chain
 } face_t;
 
-// Card faces point into their own card_copy buffer. Rebind that pointer when
-// copying a face, otherwise it still points into the source (often a local
+// Card faces point into their own staging buffers. Rebind those pointers when
+// copying a face, otherwise they still point into the source (often a local
 // variable that disappears after fonts_set_face returns).
 static void face_copy(face_t *dest, const face_t *src) {
 	*dest = *src;
 	if (dest->card_copy[0]) {
 		dest->regular_file = dest->card_copy;
+	}
+	if (dest->card_bold_copy[0]) {
+		if (dest->bold_file == src->card_bold_copy) {
+			dest->bold_file = dest->card_bold_copy;
+		}
+		if (dest->fallback_bold == src->card_bold_copy) {
+			dest->fallback_bold = dest->card_bold_copy;
+		}
 	}
 }
 
@@ -384,8 +394,8 @@ static bool card_font_stage(const char *name, char *out, size_t out_size) {
 		return false;
 	}
 
-	char target[sizeof(CARD_COPY_PREFIX) + CARD_NAME_MAX];
-	snprintf(target, sizeof(target), CARD_COPY_PREFIX "%s", name);
+	char target[sizeof(CARD_COPY_PREFIX) + 16 + CARD_NAME_MAX];
+	snprintf(target, sizeof(target), CARD_COPY_PREFIX "%08x-%s", card_stage_serial++, name);
 
 	FILE *copy = fopen(target, "wb");
 	if (!copy) {
@@ -415,6 +425,28 @@ static bool card_font_stage(const char *name, char *out, size_t out_size) {
 	return true;
 }
 
+// The original MiSans Bold is optional on the card. Firmware copies always
+// win; otherwise stage the card copy into tmpfs before FreeType opens it, for
+// the same removable-media safety as a user-selected font.
+static const char *misans_bold_file(face_t *face, bool stage) {
+	const char *bundled = first_present(FONT_BOLD_FILES);
+	if (bundled) {
+		return bundled;
+	}
+	if (!card_root[0]) {
+		return NULL;
+	}
+
+	int n = snprintf(card_bold_source, sizeof(card_bold_source), "%s/" CARD_DIR "/bold.otf", card_root);
+	if (n < 0 || (size_t)n >= sizeof(card_bold_source) || access(card_bold_source, R_OK) != 0) {
+		return NULL;
+	}
+	if (!stage) {
+		return card_bold_source;
+	}
+	return card_font_stage("bold.otf", face->card_bold_copy, sizeof(face->card_bold_copy)) ? face->card_bold_copy : NULL;
+}
+
 // What a [ui] font value names, resolved to files. False when it names nothing
 // this firmware has: an unknown id, or a card font that is not there any more.
 //
@@ -440,7 +472,7 @@ static bool face_resolve(const char *id, face_t *out, bool stage) {
 		}
 		out->regular_file = out->card_copy;
 		out->fallback_regular = first_present(FONT_DEFAULT_FILES);
-		out->fallback_bold = first_present(FONT_BOLD_FILES);
+		out->fallback_bold = misans_bold_file(out, stage);
 		out->misans_tail = true;
 		return true;
 	}
@@ -455,13 +487,13 @@ static bool face_resolve(const char *id, face_t *out, bool stage) {
 		}
 		snprintf(out->id, sizeof(out->id), "%s", faces[i].id);
 		out->regular_file = regular;
-		out->bold_file = faces[i].bold_files ? first_present(faces[i].bold_files) : NULL;
+		out->bold_file = faces[i].bold_files ? misans_bold_file(out, stage) : NULL;
 		if (i != 0) {
 			// Behind the chosen family: MiSans, for the letters it has and
 			// this one has not. The default face is MiSans, so it needs no
 			// second copy of itself.
 			out->fallback_regular = first_present(FONT_DEFAULT_FILES);
-			out->fallback_bold = first_present(FONT_BOLD_FILES);
+			out->fallback_bold = misans_bold_file(out, stage);
 			out->misans_tail = true;
 		}
 		return true;
@@ -474,6 +506,9 @@ static bool face_resolve(const char *id, face_t *out, bool stage) {
 static void face_discard_copy(const face_t *face) {
 	if (face->card_copy[0]) {
 		remove(face->card_copy);
+	}
+	if (face->card_bold_copy[0]) {
+		remove(face->card_bold_copy);
 	}
 }
 
@@ -988,15 +1023,15 @@ int fonts_choices(const char **ids, const char **labels, int max) {
 	return count;
 }
 
-bool fonts_set_face(const char *id) {
+static bool replace_face(const char *id, bool force) {
 	// Asked without opening anything first: a face that is already on screen
-	// is left alone, file and all.
+	// is left alone, file and all unless an installed companion needs a reload.
 	face_t wanted;
 	if (!face_resolve(id, &wanted, false)) {
 		fprintf(stderr, "fonts: %s is not a face this build can draw with\n", id ? id : "(nothing)");
 		return false;
 	}
-	if (strcmp(wanted.id, active.id) == 0) {
+	if (!force && strcmp(wanted.id, active.id) == 0) {
 		return true;
 	}
 
@@ -1042,12 +1077,21 @@ bool fonts_set_face(const char *id) {
 	if (previous.card_copy[0] && strcmp(previous.card_copy, active.card_copy) != 0) {
 		remove(previous.card_copy);
 	}
+	if (previous.card_bold_copy[0] && strcmp(previous.card_bold_copy, active.card_bold_copy) != 0) {
+		remove(previous.card_bold_copy);
+	}
 
 	build_summary();
 	fprintf(stderr, "fonts: face %s (%s)%s\n", active.id, basename_of(active.regular_file),
 			active.card_copy[0] ? " from the card" : "");
 	return true;
 }
+
+bool fonts_set_face(const char *id) { return replace_face(id, false); }
+
+// Rebuilds the active face after an optional card companion has been installed.
+// This also replaces every open size and refreshes the visible interface.
+bool fonts_reload(void) { return replace_face(active.id[0] ? active.id : FACE_DEFAULT_ID, true); }
 
 void fonts_set_card_root(const char *sd_root) {
 	snprintf(card_root, sizeof(card_root), "%s", sd_root ? sd_root : "");
@@ -1118,9 +1162,6 @@ bool fonts_init(void) {
 	japanese.bold = first_present(japanese.bold_files);
 	japanese_ui = strcmp(lang_current(), FONTS_JAPANESE_LANGUAGE) == 0;
 
-	face_t default_face;
-	face_resolve(FACE_DEFAULT_ID, &default_face, true);
-
 	const char *stored_font = config_get("ui", "font", FACE_DEFAULT_ID);
 	// Roboto and Roboto Mono are no longer carried: a device that had one of
 	// them selected comes up on MiSans, the face behind them, rather than
@@ -1132,7 +1173,10 @@ bool fonts_init(void) {
 		if (strcmp(chosen, FACE_DEFAULT_ID) != 0) {
 			fprintf(stderr, "fonts: [ui] font = %s cannot be used; drawing with %s\n", chosen, FACE_DEFAULT_ID);
 		}
-		active = default_face;
+		if (!face_resolve(FACE_DEFAULT_ID, &active, true)) {
+			fprintf(stderr, "fonts: cannot stage the default UI font\n");
+			return false;
+		}
 	}
 	building = &active;
 

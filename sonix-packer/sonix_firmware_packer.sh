@@ -19,12 +19,11 @@
 #   v1_md5.txt                 its checksum, in TempoTec's own wording
 #
 # The stock update is the frame and only its rootfs is replaced. The kernel
-# chunks and their MD5 chain, ota_config.in, the ota_v0.ok marker and -- from
-# the V1 1.3 stock update on -- ota_v0/ota_compatibility.in go back exactly as
-# TempoTec shipped them, and ota_update.in keeps the stock layout with only the
-# rootfs size and MD5 rewritten. The kernel is never rebuilt or swapped: the
-# 1.3 kernel knows an SPI NAND chip (Zbit ZB35Q01CYIG) the 1.2 kernel does not,
-# so an image for a unit that came with 1.3 has to carry the 1.3 kernel.
+# chunks and their MD5 chain, ota_config.in, the ota_v0.ok marker and any
+# ota_compatibility.in go back exactly as TempoTec shipped them, and
+# ota_update.in keeps the stock layout with only the rootfs size and MD5
+# rewritten. The kernel is never rebuilt or swapped: the output always keeps
+# the kernel belonging to the exact stock update used as its base.
 #
 # One player, one image. This fork of Sonix Player targets the TempoTec
 # Variations V1 and nothing else: the HiBy R1 and R3 Pro II builds the
@@ -248,11 +247,10 @@ build_image() {
 	[ -d "$OTA_DIR" ] || die "there is no ota_v0 folder inside the .upt: not a firmware of this kind."
 	[ -f "$OTA_DIR/ota_update.in" ] || die "there is no ota_v0/ota_update.in inside the .upt."
 
-	# The V1 1.3 stock update carries compatibility=<tag> in a file of its own
-	# beside ota_update.in; earlier ones have none. Nothing in the rootfs or the
-	# kernel reads it, so whatever does read it sits outside this image -- which
-	# is reason enough to hand it on untouched. It is checked again just before
-	# the image is written.
+	# Some stock updates carry compatibility=<tag> in a file of its own beside
+	# ota_update.in. Nothing in the rootfs or kernel reads it, so whatever does
+	# read it sits outside this image -- reason enough to hand it on untouched.
+	# It is checked again just before the image is written.
 	COMPAT_FILE="$OTA_DIR/ota_compatibility.in"
 	COMPAT_MD5=""
 	if [ -f "$COMPAT_FILE" ]; then
@@ -260,7 +258,7 @@ build_image() {
 		COMPATIBILITY="$(tr -d '\r' < "$COMPAT_FILE" | sed -n 's/^compatibility=//p' | head -n 1)"
 		say "    compatibility marker: ${COMPATIBILITY:-unreadable} (kept as is)"
 	else
-		say "    no compatibility marker (stock updates before 1.3 have none)"
+		say "    no compatibility marker in this stock update"
 	fi
 
 	say "    Joining the rootfs chunks..."

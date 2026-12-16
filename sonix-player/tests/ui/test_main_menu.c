@@ -148,6 +148,7 @@ lv_font_t font_ui_14, font_ui_16, font_ui_18, font_ui_20, font_ui_20_bold;
 lv_font_t font_ui_22, font_ui_22_bold, font_ui_24, font_ui_24_bold;
 lv_font_t font_ui_26, font_ui_28, font_ui_32;
 void thread_be_background(const char *name) { (void)name; }
+void thread_be_low_priority(const char *name) { (void)name; }
 
 static void (*font_callbacks[16])(void);
 static int font_callback_count;
@@ -180,6 +181,9 @@ bool fonts_set_text_size(int size) {
 }
 const char *fonts_choice(void) { return "default"; }
 bool fonts_set_face(const char *id) { return strcmp(id, "default") == 0; }
+bool fonts_reload(void) { return true; }
+bool fontdownload_present(const char *sd_root) { (void)sd_root; return false; }
+bool fontdownload_install(const char *sd_root) { (void)sd_root; return false; }
 int fonts_choices(const char **ids, const char **labels, int max) {
 	assert(max > 0);
 	ids[0] = "default";
@@ -868,6 +872,8 @@ int main(int argc, char **argv) {
 	themefilepage_init(&cfg);
 	appearance_screen = lv_obj_create(NULL); // after the page: its row points at it
 	appearance_init(&cfg);
+	assert(find_label(appearance_screen, tr("appearance_font_download")));
+	assert(find_label(appearance_screen, tr("appearance_font_download_note")));
 	lv_obj_t *toggle_label = find_label(appearance_screen, tr("appearance_main_menu_icons_only"));
 	assert(toggle_label);
 	menu_toggle = child_of_type(lv_obj_get_parent(toggle_label), &lv_switch_class);

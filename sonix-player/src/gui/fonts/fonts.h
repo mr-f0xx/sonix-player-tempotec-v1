@@ -128,6 +128,10 @@ const char *fonts_choice(void);
 // file that is not there, or one too large to hold in memory.
 bool fonts_set_face(const char *id);
 
+// Rebuilds the active face from disk, for a companion font installed onto the
+// card while the player is running. The current family and size are retained.
+bool fonts_reload(void);
+
 // Where the card's own fonts live: <root>/Fonts. Call once the card root is
 // known and before the pages are built. A card font chosen before the player
 // started is picked up here, and the picker's list of card fonts is read
