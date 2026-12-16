@@ -249,7 +249,7 @@ jobs:
           Commit: ${BUILT_SHA}
           Built from: ${BUILT_REF}
           Actions run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          Stock firmware source: ${STOCK_FIRMWARE_URL:-bundled TempoTec V1 1.3 OTA (sonix-packer/firmware-input/v1.zip.part1 + v1.zip.part2)}
+          Stock firmware source: ${STOCK_FIRMWARE_URL:-bundled TempoTec V1 stock 1.5 UPT (sonix-packer/firmware-input/v1_stock_1.5.upt.part1 + v1_stock_1.5.upt.part2)}
           Stock firmware version: TempoTec V1 ${BASE_VERSION}
           Stock v1.upt SHA-256: ${STOCK_SHA256}
           Stock compatibility marker: ${COMPATIBILITY}
