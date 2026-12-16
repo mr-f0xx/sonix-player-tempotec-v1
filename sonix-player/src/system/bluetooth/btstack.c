@@ -28,11 +28,16 @@
 #define PROPS_IFACE "org.freedesktop.DBus.Properties"
 #define OBJMAN_IFACE "org.freedesktop.DBus.ObjectManager"
 
-// The player's agent. NoInputNoOutput because the device has neither a keypad
-// nor a display the other end can be asked to compare a number on: pairing is
-// Just Works, which is what every pair of headphones expects anyway.
+// The player's agent. DisplayYesNo, as a phone declares itself: headphones and
+// speakers (NoInputNoOutput) still pair Just Works with it, exactly as they do
+// with a phone, while a car head unit -- which shows a six-digit code and
+// insists on MITM protection -- gets the numeric comparison it requires. With
+// NoInputNoOutput a Toyota answered every pairing with "Authentication
+// Failure": the two declared capabilities left no model that satisfied it.
+// The comparison itself is accepted by the agent (the user tapped the device);
+// the car asks its own driver to confirm the code on its screen.
 #define AGENT_PATH "/org/sonix/bluetooth/agent"
-#define AGENT_CAPABILITY "NoInputNoOutput"
+#define AGENT_CAPABILITY "DisplayYesNo"
 
 // The A2DP sink UUID, which is what separates a pair of headphones from a phone
 // in a scan list.
@@ -757,12 +762,23 @@ static void on_call(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 		return;
 	}
 
-	// A PIN or a passkey cannot be produced by a device with no keypad. Refused
-	// explicitly, because that is an answer: bluez gives up at once instead of
-	// waiting for a reply that was never coming.
-	if (strcmp(m->member, "RequestPinCode") == 0 || strcmp(m->member, "RequestPasskey") == 0) {
-		fprintf(stderr, "btstack: agent %s -> refused (no keypad on this device)\n", m->member);
-		dbus_error(c, m, "org.bluez.Error.Rejected", "no input on this device");
+	// A PIN or a passkey cannot be typed on a device with no keypad, but legacy
+	// pairing still asks for one -- car head units especially (a Toyota calls it
+	// the "Passkey" and ships it as 0000). Refusing failed every such pairing
+	// with "put the headphones in pairing mode". 0000 is the code audio devices
+	// without a keypad have always used, so it is what is answered.
+	if (strcmp(m->member, "RequestPinCode") == 0) {
+		fprintf(stderr, "btstack: agent RequestPinCode -> 0000\n");
+		dbus_writer_t *w = dbus_reply_begin(c, m, "s");
+		dbus_w_string(w, "0000");
+		dbus_reply_send(c);
+		return;
+	}
+	if (strcmp(m->member, "RequestPasskey") == 0) {
+		fprintf(stderr, "btstack: agent RequestPasskey -> 0\n");
+		dbus_writer_t *w = dbus_reply_begin(c, m, "u");
+		dbus_w_u32(w, 0);
+		dbus_reply_send(c);
 		return;
 	}
 
@@ -1341,6 +1357,29 @@ bool btstack_connect_a2dp_why(const char *address, int timeout_ms, char *err_out
 		if (err_out && err_size) {
 			snprintf(err_out, err_size, "%s", err);
 		}
+	}
+	return ok;
+}
+
+// Drops only the A2DP link to a sink, leaving the device connected: the way to
+// make bluez set the stream up again from this side.
+bool btstack_disconnect_a2dp(const char *address) {
+	char path[OBJECT_PATH_MAX];
+	if (!device_path(address, path, sizeof(path))) {
+		return false;
+	}
+	pthread_mutex_lock(&lock);
+	dbus_conn_t *c = conn;
+	pthread_mutex_unlock(&lock);
+	if (!c) {
+		return false;
+	}
+	dbus_writer_t *w = dbus_call_begin(c, BLUEZ_SERVICE, path, BLUEZ_DEVICE_IFACE, "DisconnectProfile", "s");
+	dbus_w_string(w, UUID_A2DP_SINK);
+	char err[DBUS_NAME_MAX];
+	bool ok = dbus_call_send(c, CALL_MS, err, sizeof(err));
+	if (!ok) {
+		fprintf(stderr, "btstack: DisconnectProfile(A2DP sink) on %s -> %s\n", address, err[0] ? err : "no reply");
 	}
 	return ok;
 }

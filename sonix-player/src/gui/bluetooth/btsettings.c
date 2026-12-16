@@ -91,11 +91,18 @@ static void rebuild_lists(void);
 
 #define PAIRING_WATCH_MS 300
 #define PAIRING_TIMEOUT_MS 90000
+// Reconnecting a device already paired is quicker: bluez only pages it.
+#define CONNECT_TIMEOUT_MS 45000
 
 static lv_timer_t *pairing_timer;
 static char pairing_mac[BT_MAC_MAX];
 static char pairing_name[BT_NAME_MAX];
 static uint32_t pairing_started_ms;
+// The same notice serves a plain connect to a device already paired: without
+// it, a tap on the row showed nothing at all until the link came up.
+static bool watch_is_connect;
+
+static const char *watch_fail_key(void) { return watch_is_connect ? "bt_connect_failed" : "bt_pairing_failed"; }
 
 static bool pairing_watch_active(void) { return pairing_timer != NULL; }
 
@@ -146,8 +153,9 @@ static void pairing_watch_cb(lv_timer_t *timer) {
 	char reported[BT_NAME_MAX];
 	bt_op_t result = bluetooth_take_op_result(reported, sizeof(reported));
 	if (result == BT_OP_FAILED) {
+		const char *fail = watch_fail_key();
 		pairing_watch_stop();
-		gui_notify_popup("bt_pairing_failed");
+		gui_notify_popup(fail);
 		return;
 	}
 	if (result == BT_OP_NEEDS_RECEIVER || result == BT_OP_PAIRED) {
@@ -159,19 +167,21 @@ static void pairing_watch_cb(lv_timer_t *timer) {
 	if (result == BT_OP_OK) {
 		bool audio_connected = pairing_device_audio_connected();
 		pairing_watch_stop();
-		toast_success(audio_connected ? "bt_device_connected" : "bt_device_paired");
+		toast_success((audio_connected || watch_is_connect) ? "bt_device_connected" : "bt_device_paired");
 		topbar_refresh_radios();
 		return;
 	}
 
 	// The radio was switched off, or nothing ever came of the request.
-	if (!bluetooth_get_enabled() || (lv_tick_get() - pairing_started_ms) > PAIRING_TIMEOUT_MS) {
+	uint32_t limit = watch_is_connect ? CONNECT_TIMEOUT_MS : PAIRING_TIMEOUT_MS;
+	if (!bluetooth_get_enabled() || (lv_tick_get() - pairing_started_ms) > limit) {
+		const char *fail = watch_fail_key();
 		pairing_watch_stop();
-		gui_notify_popup("bt_pairing_failed");
+		gui_notify_popup(fail);
 	}
 }
 
-static void pairing_watch_start(const char *mac, const char *name) {
+static void pairing_watch_start(const char *mac, const char *name, bool connect) {
 	if (pairing_timer) {
 		lv_timer_delete(pairing_timer);
 		pairing_timer = NULL;
@@ -180,11 +190,12 @@ static void pairing_watch_start(const char *mac, const char *name) {
 	snprintf(pairing_mac, sizeof(pairing_mac), "%s", mac);
 	snprintf(pairing_name, sizeof(pairing_name), "%s", name ? name : "");
 	pairing_started_ms = lv_tick_get();
+	watch_is_connect = connect;
 
 	// The Bluetooth glyph in the default accent blue, regardless of the accent
 	// the user picked elsewhere: here the colour identifies the radio rather
 	// than decorating the screen.
-	gui_modal_show(&icon_bluetooth_connecting, theme_accent_preset(0), "pairing",
+	gui_modal_show(&icon_bluetooth_connecting, theme_accent_preset(0), connect ? "connecting" : "pairing",
 				   pairing_name[0] ? pairing_name : NULL);
 
 	pairing_timer = lv_timer_create(pairing_watch_cb, PAIRING_WATCH_MS, NULL);
@@ -304,10 +315,35 @@ static void restore_name_action(void *user) {
 	toast_success("bt_name_changed");
 }
 
+// A connect to a paired device, with the same notice a pairing gets: the
+// device's name under "Connecting...", up until the radio answers.
+static void connect_with_notice(const char *mac) {
+	if (pairing_watch_active()) {
+		return; // one request at a time: a second one confuses the stack
+	}
+	char name[BT_NAME_MAX] = "";
+	bt_device_t devices[BT_MAX_DEVICES];
+	int count = bluetooth_get_paired(devices, BT_MAX_DEVICES);
+	for (int i = 0; i < count; i++) {
+		if (strcmp(devices[i].mac, mac) == 0) {
+			snprintf(name, sizeof(name), "%s", devices[i].name);
+			break;
+		}
+	}
+	char alias[BT_NAME_MAX];
+	if (bluetooth_get_device_alias(mac, alias, sizeof(alias))) {
+		snprintf(name, sizeof(name), "%s", alias);
+	}
+	char mac_copy[BT_MAC_MAX];
+	snprintf(mac_copy, sizeof(mac_copy), "%s", mac);
+	last_action = ACTION_NONE; // the watch owns this result, not the page poll
+	bluetooth_connect(mac_copy);
+	pairing_watch_start(mac_copy, name, true);
+}
+
 static void connect_action(void *user) {
 	(void)user;
-	last_action = ACTION_CONNECT;
-	bluetooth_connect(menu_mac);
+	connect_with_notice(menu_mac);
 }
 
 static void disconnect_action(void *user) {
@@ -374,8 +410,7 @@ static void paired_row_clicked_cb(lv_event_t *e) {
 		// already up; users do not need to cycle Bluetooth to recover audio.
 		show_device_menu(row, connected || audio_connected, audio_connected);
 	} else {
-		last_action = ACTION_CONNECT;
-		bluetooth_connect(mac);
+		connect_with_notice(mac);
 	}
 }
 
@@ -431,7 +466,7 @@ static void found_row_clicked_cb(lv_event_t *e) {
 	}
 
 	bluetooth_pair(mac);
-	pairing_watch_start(mac, name);
+	pairing_watch_start(mac, name, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -627,14 +662,9 @@ static void switch_changed_cb(lv_event_t *e) {
 		gui_notify_popup("bt_bluetooth_not_available");
 		return;
 	}
-	// A background receiver keeps the sink up even though its page is not on
-	// screen. Turning the radio off here would cut a stream the user cannot see
-	// from this page; stop it from the receiver's card first, as the control
-	// centre already requires.
+	// Turning off Bluetooth also ends a receiver waiting in the background.
 	if (!on && btreceiversession_in_use()) {
-		lv_obj_remove_state(bt_switch, LV_STATE_CHECKED);
-		gui_notify_popup("btreceiver_radios_held");
-		return;
+		btreceiversession_end();
 	}
 
 	bluetooth_set_enabled(on);
