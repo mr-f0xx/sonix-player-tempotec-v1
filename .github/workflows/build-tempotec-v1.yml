@@ -131,7 +131,10 @@ jobs:
                 -O "$RUNNER_TEMP/v1-stock-download"
               ;;
             *drive.google.com/*)
-              "$RUNNER_TEMP/gdown-venv/bin/gdown" --fuzzy "$STOCK_FIRMWARE_URL" \
+              # Current gdown parses Drive URLs and IDs directly; --fuzzy was
+              # removed from its CLI and made the workflow-dispatch download
+              # fail with argparse exit code 2.
+              "$RUNNER_TEMP/gdown-venv/bin/gdown" "$STOCK_FIRMWARE_URL" \
                 -O "$RUNNER_TEMP/v1-stock-download/download"
               ;;
             *)
