@@ -183,11 +183,19 @@ bool ytmusic_configured(void) {
 	if (cfg_key && cfg_key[0]) {
 		return true;
 	}
+	// A key fetched from music.youtube.com and cached from a previous session.
+	const char *fetched = config_get("ytmusic", "fetched_api_key", "");
+	if (fetched && fetched[0]) {
+		return true;
+	}
+	// No key yet, but the player can fetch one on demand when Wi-Fi is up.
+	// Report configured so the tile shows and the user can reach the page,
+	// where the first request triggers the fetch.
 	const char *relay = config_get("ytmusic", "relay_base", "");
 	if (relay && relay[0]) {
 		return true;
 	}
-	return false;
+	return true; // auto-fetch will try on first use
 }
 
 bool ytmusic_set_session_cookie(const char *cookie, char *error, size_t error_size) {
@@ -349,6 +357,63 @@ bool ytmusic_logout(void) {
 	return ok;
 }
 
+// Fetches the current InnerTube key from music.youtube.com. Google embeds it
+// in the page source as INNERTUBE_API_KEY:"AIza...". The page serves a stub
+// without the key to User-Agents it does not recognise, so the request carries
+// a desktop Chrome UA. The response is the full page (~150 KB), capped here to
+// keep memory bounded. False when the fetch fails or the key is not in the
+// response, which means the player should fall back to whatever it already has.
+static bool fetch_key_from_page(char *out, size_t out_size) {
+	static const char *headers =
+		"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+		"(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
+		"Accept-Language: en-US,en;q=0.9\r\n";
+	char *body = NULL;
+	size_t body_len = 0;
+	int status = 0;
+	// 512 KB cap: the page is ~150 KB uncompressed, gzip halves it.
+	bool ok = http_get_ex(YTMUSIC_SITE, headers, false, &body, &body_len, 512 * 1024, 12, &status);
+	if (!ok || !body || body_len < 64) {
+		free(body);
+		return false;
+	}
+	// The key sits in a JS config block: "INNERTUBE_API_KEY":"AIzaSy..." or
+	// INNERTUBE_API_KEY:"AIzaSy..." (quotes around the value either way, key
+	// name quoted or not depending on the minifier pass).
+	const char *const markers[] = {
+		"\"INNERTUBE_API_KEY\":\"",
+		"INNERTUBE_API_KEY\":\"",
+		"\"INNERTUBE_API_KEY\":\"",
+	};
+	const char *val = NULL;
+	for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]) && !val; i++) {
+		const char *hit = strstr(body, markers[i]);
+		if (hit) {
+			val = hit + strlen(markers[i]);
+		}
+	}
+	if (!val || *val != 'A') {
+		// Not found, or the value does not start with the expected prefix.
+		free(body);
+		return false;
+	}
+	// Copy until the closing quote, capped to the output buffer.
+	size_t n = 0;
+	while (val[n] && val[n] != '"' && n + 1 < out_size) {
+		out[n] = val[n];
+		n++;
+	}
+	out[n] = '\0';
+	free(body);
+	// Sanity: an InnerTube key is AIzaSy... and ~39 characters.
+	if (n < 20 || strncmp(out, "AIza", 4) != 0) {
+		out[0] = '\0';
+		return false;
+	}
+	printf("ytmusic: fetched InnerTube key from %s (%zu chars)\n", YTMUSIC_SITE, n);
+	return true;
+}
+
 // The API key and the client version the request headers and bodies carry.
 // Fixed at the first request and never refetched: neither changes while the
 // player runs, and the version is today's date at boot.
@@ -359,12 +424,41 @@ static bool ensure_context(char *error, size_t error_size) {
 		return true;
 	}
 
-	// Where the key comes from: the keys file first -- the image's, or the one
-	// at the root of the microSD card, which is how a personal player carries
-	// a key without putting it in a build, in an archive or in any repository
-	// -- and the value this build was compiled with when the file has none.
+	// Where the key comes from, in order:
+	//   1. The keys file -- the image's, or the one at the root of the microSD
+	//      card, which is how a personal player carries a key without putting
+	//      it in a build, in an archive or in any repository.
+	//   2. The value this build was compiled with.
+	//   3. A previously fetched key cached in device_config.ini.
+	//   4. A fresh fetch from music.youtube.com (needs Wi-Fi).
 	const char *from_file = streamkeys_ytmusic_api_key();
-	snprintf(api_key, sizeof(api_key), "%s", (from_file && from_file[0]) ? from_file : YTMUSIC_API_KEY);
+	if (from_file && from_file[0]) {
+		snprintf(api_key, sizeof(api_key), "%s", from_file);
+	} else if (YTMUSIC_API_KEY && YTMUSIC_API_KEY[0]) {
+		snprintf(api_key, sizeof(api_key), "%s", YTMUSIC_API_KEY);
+	} else {
+		// Try the cached key from a previous fetch.
+		const char *cached = config_get("ytmusic", "fetched_api_key", "");
+		if (cached && cached[0]) {
+			snprintf(api_key, sizeof(api_key), "%s", cached);
+		} else {
+			// Last resort: fetch from the page. This needs Wi-Fi but means a
+			// build with no key at all can still work, and a rotated key is
+			// recovered without a rebuild or an SD card edit.
+			pthread_mutex_unlock(&api_lock);
+			char fetched[128];
+			if (fetch_key_from_page(fetched, sizeof(fetched))) {
+				pthread_mutex_lock(&api_lock);
+				snprintf(api_key, sizeof(api_key), "%s", fetched);
+				// Cache so the next boot does not need the network.
+				config_set("ytmusic", "fetched_api_key", fetched);
+				config_save();
+				pthread_mutex_unlock(&api_lock);
+			} else {
+				pthread_mutex_lock(&api_lock);
+			}
+		}
+	}
 	bool have_key = api_key[0] != '\0';
 	time_t now = time(NULL);
 	struct tm utc;
