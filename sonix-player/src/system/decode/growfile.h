@@ -38,6 +38,11 @@
 void growfile_announce(const char *path, long total);
 void growfile_progress(const char *path, long done);
 
+// Stores the known total size of a download so that waiting readers and the
+// progress tracker can report it before the transfer has finished. Called by
+// streaming downloads that learn the total from a Content-Range header.
+void growfile_set_total(const char *path, long total);
+
 // End of the download: `ok` false means it died halfway, and waiting readers
 // must stop waiting instead of hanging there.
 void growfile_finish(const char *path, bool ok);

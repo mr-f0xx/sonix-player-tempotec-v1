@@ -199,6 +199,11 @@ jobs:
 
       - name: Build TempoTec V1 target binaries
         working-directory: sonix-player
+        env:
+          # InnerTube key for YouTube Music. Optional: a build without it still
+          # compiles, and the key can also come from streaming-keys.ini on the
+          # card. Add YTMUSIC_API_KEY as a repository secret to bake it in.
+          YTMUSIC_API_KEY: ${{ secrets.YTMUSIC_API_KEY }}
         run: make target -j"$(nproc)"
 
       - name: Build v1.upt

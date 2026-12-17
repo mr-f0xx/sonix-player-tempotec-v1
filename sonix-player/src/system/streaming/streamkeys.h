@@ -120,6 +120,10 @@ const char *streamkeys_qobuz_app_id(void);
 const char *streamkeys_qobuz_app_secret(void);
 const char *streamkeys_tidal_client_id(void);
 const char *streamkeys_tidal_client_secret(void);
+// The InnerTube key YouTube Music's requests carry. NULL when neither the keys
+// file nor the build supplied one; ytmusic.c answers "api_key_missing" instead
+// of sending a request that cannot work.
+const char *streamkeys_ytmusic_api_key(void);
 // Podcast Index, and the one pair of these that is optional. It identifies
 // this player rather than a HiBy application, is requested on podcastindex.org
 // -- whose terms do not allow a free email address, so it has to be an address

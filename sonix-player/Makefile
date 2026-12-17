@@ -81,6 +81,20 @@ include $(CURDIR)/lvgl-patch.mk
 #                               tests/ `make printf-flag` fails if any of
 #                               this goes.
 CFLAGS = -O3 -g -Wall -fno-builtin-printf -fno-builtin-__printf_chk -MMD -MP -D_FILE_OFFSET_BITS=64 -I. -I$(LVGL_DIR) -DLV_CONF_INCLUDE_SIMPLE=1 -DGB_CORE=1
+
+# The InnerTube key YouTube Music's requests carry. Not committed: it belongs to
+# Google rather than to this repository. Three ways in: the environment or the
+# command line (make YTMUSIC_API_KEY=...), then a .ytmusic-key file beside this
+# Makefile (gitignored). A build without any of these still works -- every
+# other feature is unaffected -- and YouTube Music answers "api_key_missing".
+YTMUSIC_API_KEY ?= $(shell cat .ytmusic-key 2>/dev/null)
+ifeq ($(strip $(YTMUSIC_API_KEY)),)
+YTMUSIC_API_KEY := $(shell cat .ytmusic-key 2>/dev/null)
+endif
+ifneq ($(strip $(YTMUSIC_API_KEY)),)
+CFLAGS += -DYTMUSIC_API_KEY='"$(strip $(YTMUSIC_API_KEY))"'
+endif
+
 # On the host the audio libraries are the system ones (libopusfile-dev,
 # libwavpack-dev); on the target they are the ones this Makefile builds below.
 # opusfile.h includes <opus_multistream.h> unprefixed, so the opus/ directory
