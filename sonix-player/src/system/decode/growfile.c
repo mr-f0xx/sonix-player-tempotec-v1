@@ -95,6 +95,15 @@ void growfile_progress(const char *path, long done) {
 	pthread_mutex_unlock(&lock);
 }
 
+void growfile_set_total(const char *path, long total) {
+	pthread_mutex_lock(&lock);
+	slot_t *slot = find_locked(path);
+	if (slot) {
+		slot->total = total;
+	}
+	pthread_mutex_unlock(&lock);
+}
+
 void growfile_finish(const char *path, bool ok) {
 	pthread_mutex_lock(&lock);
 	slot_t *slot = find_locked(path);

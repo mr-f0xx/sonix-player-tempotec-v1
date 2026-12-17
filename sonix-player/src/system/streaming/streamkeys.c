@@ -26,6 +26,7 @@ static char qobuz_app_id[64];
 static char qobuz_app_secret[128];
 static char tidal_client_id[64];
 static char tidal_client_secret[128];
+static char ytmusic_api_key[128];
 static char podcast_key[64];
 static char podcast_secret[128];
 static char lastfm_key[64];
@@ -140,6 +141,11 @@ static void parse_line(char *line, char section[32]) {
 		} else if (strcmp(key, "username") == 0 || strcmp(key, "user") == 0 || strcmp(key, "profile") == 0) {
 			dest = soundcloud_username;
 			dest_size = sizeof(soundcloud_username);
+		}
+	} else if (strcmp(section, "ytmusic") == 0) {
+		if (strcmp(key, "api_key") == 0) {
+			dest = ytmusic_api_key;
+			dest_size = sizeof(ytmusic_api_key);
 		}
 	}
 
@@ -274,11 +280,12 @@ static bool load(const char *path) {
 static void report(const char *path) {
 	snprintf(source_path, sizeof(source_path), "%s", path);
 
-	printf("streamkeys: from %s -- Qobuz %s, Tidal %s, Podcast %s, Last.fm %s\n", path,
-		   qobuz_app_id[0] && qobuz_app_secret[0] ? "yes" : "no",
-		   tidal_client_id[0] && tidal_client_secret[0] ? "yes" : "no",
-		   podcast_key[0] && podcast_secret[0] ? "yes" : "no",
-		   lastfm_key[0] && lastfm_secret[0] ? "yes" : "no");
+	printf("streamkeys: from %s -- Qobuz %s, Tidal %s, YouTube Music %s, Podcast %s, Last.fm %s\n", path,
+	   qobuz_app_id[0] && qobuz_app_secret[0] ? "yes" : "no",
+	   tidal_client_id[0] && tidal_client_secret[0] ? "yes" : "no",
+	   ytmusic_api_key[0] ? "yes" : "no",
+	   podcast_key[0] && podcast_secret[0] ? "yes" : "no",
+	   lastfm_key[0] && lastfm_secret[0] ? "yes" : "no");
 }
 
 const char *streamkeys_data_path(void) {
@@ -624,6 +631,8 @@ const char *streamkeys_qobuz_app_id(void) { return or_null(qobuz_app_id); }
 const char *streamkeys_qobuz_app_secret(void) { return or_null(qobuz_app_secret); }
 const char *streamkeys_tidal_client_id(void) { return or_null(tidal_client_id); }
 const char *streamkeys_tidal_client_secret(void) { return or_null(tidal_client_secret); }
+
+const char *streamkeys_ytmusic_api_key(void) { return or_null(ytmusic_api_key); }
 
 const char *streamkeys_podcast_key(void) { return or_null(podcast_key); }
 const char *streamkeys_podcast_secret(void) { return or_null(podcast_secret); }

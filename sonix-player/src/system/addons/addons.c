@@ -17,6 +17,7 @@
 static const addon_t ADDONS[] = {
 	{"tidal", "tidal", "addon_tidal_note", "plugins_section_services"},
 	{"qobuz", "qobuz", "addon_qobuz_note", "plugins_section_services"},
+	{"ytmusic", "YouTube Music", "Search, browse, stream and download music from YouTube Music. Requires an API key or relay.", "plugins_section_services"},
 	{"podcasts", "podcasts", "addon_podcasts_note", "plugins_section_services"},
 	// The offline catcher: feeds.txt on the card, read when Wi-Fi joins a
 	// network, new episodes downloaded into the Podcast folder. Opt-in even on
@@ -109,6 +110,7 @@ static bool addon_is_default_on(const char *id) {
 	if (strcmp(id, "subsonic") == 0) return true;
 	if (strcmp(id, "jellyfin") == 0) return true;
 	if (strcmp(id, "soundcloud") == 0) return true;
+	if (strcmp(id, "ytmusic") == 0) return true;
 	if (strcmp(id, "eq") == 0) return true;
 	if (strcmp(id, "peq") == 0) return true;
 	if (strcmp(id, "mseb") == 0) return true;
