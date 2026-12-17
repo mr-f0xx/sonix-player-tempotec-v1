@@ -35,7 +35,13 @@ static bool ensure_cache_dir(void);
 #define YTMUSIC_RESPONSE_LIMIT (3 * 1024 * 1024)
 #define YTMUSIC_RENDERER_SIZE_LIMIT (256 * 1024)
 #define YTMUSIC_RENDERER_TOKEN_LIMIT 8192
-#define YTMUSIC_PLAYER_TOKEN_LIMIT 24000
+// The player response carries 30-60 adaptive formats, each with a signed URL
+// that is 2000-4000 characters. At ~10 tokens per format (mimeType, url,
+// bitrate, itag, clen, etc.) and long string values, 24k tokens was not
+// enough to hold the full streamingData -- the parser stopped mid-array and
+// pick_audio_format() saw an empty list. 128k tokens holds the largest
+// response the endpoint has been measured to produce.
+#define YTMUSIC_PLAYER_TOKEN_LIMIT (128 * 1024)
 #define YTMUSIC_TIMEOUT 15
 #define YTMUSIC_SITE "https://music.youtube.com"
 
@@ -2435,26 +2441,45 @@ static bool pick_audio_format(const json_doc_t *doc, int root, char *url, size_t
 	int best = -1;
 	long best_bitrate = -1;
 	int formats = json_path(doc, root, "streamingData.adaptiveFormats");
-	for (int i = 0; i < json_len(doc, formats); i++) {
+	int format_count = json_len(doc, formats);
+	int audio_with_url = 0, audio_ciphered = 0;
+	fprintf(stderr, "ytmusic: pick_audio_format: %d adaptive formats\n", format_count);
+	for (int i = 0; i < format_count; i++) {
 		int format = json_at(doc, formats, i);
 		char mime[96] = "", candidate[YTMUSIC_URL_MAX] = "";
 		json_obj_str(doc, format, "mimeType", mime, sizeof(mime));
-		if (strncasecmp(mime, "audio/mp4", 9) != 0) continue;
-		if (!json_obj_str(doc, format, "url", candidate, sizeof(candidate)) || !candidate[0]) continue;
-		long bitrate = json_obj_long(doc, format, "bitrate", 0);
-		if (bitrate > best_bitrate) {
-			best = format;
-			best_bitrate = bitrate;
+		if (strncasecmp(mime, "audio/mp4", 9) != 0 && strncasecmp(mime, "audio/webm", 10) != 0) continue;
+		if (json_obj_str(doc, format, "url", candidate, sizeof(candidate)) && candidate[0]) {
+			audio_with_url++;
+			long bitrate = json_obj_long(doc, format, "bitrate", 0);
+			// Prefer AAC (mp4) over Opus (webm) since the device's AAC decoder
+			// is hardware-accelerated and the MP4 container is what the
+			// growfile reader expects. Among same-codec formats, highest bitrate.
+			bool is_aac = strncasecmp(mime, "audio/mp4", 9) == 0;
+			long score = is_aac ? (bitrate + 1000000) : bitrate;
+			if (score > best_bitrate) {
+				best = format;
+				best_bitrate = score;
+			}
+		} else {
+			// The format has no plain "url" -- it might carry signatureCipher
+			// instead, which this device cannot decipher.
+			audio_ciphered++;
 		}
 	}
+	fprintf(stderr, "ytmusic: audio formats: %d with plain url, %d ciphered\n",
+			audio_with_url, audio_ciphered);
 	if (best < 0) {
-		// Nothing audio-only answered a plain URL. That is the end of it: the
-		// muxed progressive file carries a video track this player must never
-		// fetch, demux or decode, so a video stream is not a fallback but the
-		// one answer that is refused. player_reply_media() names the error.
+		if (audio_ciphered > 0) {
+			fprintf(stderr, "ytmusic: all audio formats are ciphered (need JS to decode)\n");
+		}
 		return false;
 	}
-	return json_obj_str(doc, best, "url", url, url_size) && url[0];
+	bool ok = json_obj_str(doc, best, "url", url, url_size) && url[0];
+	if (ok) {
+		fprintf(stderr, "ytmusic: selected audio url (%zu chars)\n", strlen(url));
+	}
+	return ok;
 }
 
 // One player reply: the track that was asked for, playable, with its media URL
