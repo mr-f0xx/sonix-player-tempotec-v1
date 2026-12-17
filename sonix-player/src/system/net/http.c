@@ -50,6 +50,11 @@ static __thread char last_final_url[HTTP_URL_MAX];
 
 const char *http_last_final_url(void) { return last_final_url; }
 
+// Total size from the last response's Content-Range header, per thread.
+static __thread uint64_t last_content_range_total;
+
+uint64_t http_last_content_range_total(void) { return last_content_range_total; }
+
 static void clear_last_error(void) {
 	last_error[0] = '\0';
 }

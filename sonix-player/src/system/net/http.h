@@ -61,6 +61,11 @@ bool http_get_ex(const char *url, const char *extra_headers, bool want_error_bod
 // overwritten by the next request on the same thread, so copy it immediately.
 const char *http_last_final_url(void);
 
+// The total size from the last response's Content-Range header (the number
+// after the "/"), or 0 when there was none. Used by streaming downloads to
+// know the full file size before the transfer finishes.
+uint64_t http_last_content_range_total(void);
+
 // ---------------------------------------------------------------------------
 // Requests that are not GET
 //
