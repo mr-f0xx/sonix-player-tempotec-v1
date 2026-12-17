@@ -1,4 +1,5 @@
 #include "dlna.h"
+#include "dlna_watchdog.h"
 
 #include "src/system/core/respath.h"
 
@@ -20,6 +21,7 @@
 
 #include "src/system/decode/growfile.h"
 #include "src/system/net/http.h"
+#include "src/system/net/wifi.h"
 #include "src/system/device/sysserver.h"
 #include "src/system/core/utils.h"
 #include "src/system/core/lang.h"
@@ -1040,6 +1042,9 @@ static void *server_worker(void *unused) {
 static pthread_t heartbeat_thread;
 static bool heartbeat_live;
 
+// Defined with the control thread below, which is what acts on it.
+static void watchdog_tick_once(void);
+
 // The only place that writes to dmrd. It does two things: drain the outbox the
 // UI filled, and once per second report the position within the track.
 #define HEARTBEAT_TICK_MS 100
@@ -1062,6 +1067,8 @@ static void *heartbeat_worker(void *unused) {
 			continue;
 		}
 		ticks = 0;
+
+		watchdog_tick_once();
 
 		if (!dlna_owns_playback()) {
 			last_sent = -1;
@@ -1096,6 +1103,66 @@ static bool ctl_thread_started;
 static bool desired_on;
 static bool actual_on;
 static bool service_up;
+// Set by the heartbeat when the network address moved under a running
+// renderer; the control thread below is the only one that starts and stops
+// the service, so the request is made there rather than from the heartbeat.
+static bool restart_pending;
+static dlna_watchdog_t watchdog;
+
+// Is dmrd listening on its control socket? One connect() with a short
+// deadline: a UNIX connect to a socket with no listener fails at once, and to
+// a listening one succeeds at once, so a couple of retries only cover the
+// moment between dmrd writing its result file and opening the socket.
+static bool control_reachable(void) {
+	for (int attempt = 0; attempt < 10; attempt++) {
+		int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+		if (fd >= 0) {
+			struct sockaddr_un addr;
+			memset(&addr, 0, sizeof(addr));
+			addr.sun_family = AF_UNIX;
+			snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", CONTROL_SOCKET);
+			int rc = connect_with_timeout(fd, (struct sockaddr *)&addr, sizeof(addr), 300);
+			close(fd);
+			if (rc == 0) {
+				return true;
+			}
+		}
+		usleep(200 * 1000);
+	}
+	return false;
+}
+
+// Once a second while the renderer is up: dmrd bound its SSDP socket to
+// whatever address the interface had when it started and never re-reads it, so
+// a renewed lease or a reconnect with a new address leaves a renderer that is
+// running, answering, and unreachable -- the phone's list simply stops
+// containing the device. The restart itself happens on the control thread;
+// here only the decision is made, and after a few address changes in a row the
+// failure is reported instead of churning for ever.
+static void watchdog_tick_once(void) {
+	if (!dlna_get_enabled() || !dlna_running()) {
+		return;
+	}
+	wifi_status_t status;
+	wifi_get_status(&status);
+	pthread_mutex_lock(&ctl_lock);
+	dlna_watchdog_action action = dlna_watchdog_tick(&watchdog, status.ip);
+	pthread_mutex_unlock(&ctl_lock);
+	if (action == DLNA_WD_CONTINUE) {
+		return;
+	}
+	if (action == DLNA_WD_RESTART) {
+		printf("dlna: the network address is now %s; restarting the renderer\n", status.ip);
+		pthread_mutex_lock(&ctl_lock);
+		restart_pending = true;
+		pthread_cond_signal(&ctl_cond);
+		pthread_mutex_unlock(&ctl_lock);
+		return;
+	}
+	printf("dlna: the renderer did not follow the network; turning off\n");
+	set_error(tr("dlna_start_failed"));
+	dlna_set_enabled(false);
+}
 
 static void service_start(void) {
 	server_stopping = false;
@@ -1133,16 +1200,40 @@ static void service_start(void) {
 	char command[160];
 	snprintf(command, sizeof(command), "DLNA:TURN_ON:%s", wire);
 
+	// Half a minute, not fifteen seconds. sys_server's own worst case is a
+	// renderer that has to be stopped first -- up to five seconds of waiting
+	// for the old process to leave -- and then rounds of ten seconds each
+	// watching the result file. A player that gave up at fifteen seconds
+	// reported failure while the daemon was still starting dmrd, with the
+	// switch left on and no one watching what happened next.
 	char answer[64] = {0};
-	int rc = sysserver_request_timeout(command, answer, sizeof(answer), 15000);
+	int rc = sysserver_request_timeout(command, answer, sizeof(answer), 30000);
 	printf("dlna: '%s' -> %s\n", command, answer[0] ? answer : "(no answer)");
 
 	if (rc != 0) {
 		set_error(tr("dlna_start_failed"));
 		return;
 	}
+
+	// "OK" is dmrd having written the result file, and the socket it listens
+	// on for commands opens a moment later -- if it opens at all. A renderer
+	// that is not listening here is one no phone will ever talk to, so find
+	// out now instead of leaving the switch on over a dead daemon, and clear
+	// the daemon's remembered state so the next attempt starts dmrd again
+	// rather than answering OK from the flag the first attempt set.
+	if (!control_reachable()) {
+		printf("dlna: dmrd answered but is not listening on %s\n", CONTROL_SOCKET);
+		char off[64] = {0};
+		sysserver_request("DLNA:TURN_OFF", off, sizeof(off));
+		set_error(tr("dlna_start_failed"));
+		return;
+	}
+
+	wifi_status_t status;
+	wifi_get_status(&status);
 	pthread_mutex_lock(&ctl_lock);
 	service_up = true;
+	dlna_watchdog_started(&watchdog, status.ip);
 	pthread_mutex_unlock(&ctl_lock);
 }
 
@@ -1201,11 +1292,22 @@ static void *ctl_worker(void *unused) {
 
 	for (;;) {
 		pthread_mutex_lock(&ctl_lock);
-		while (desired_on == actual_on) {
+		while (desired_on == actual_on && !restart_pending) {
 			pthread_cond_wait(&ctl_cond, &ctl_lock);
 		}
 		bool want = desired_on;
+		// A restart only makes sense while the switch is still on and the
+		// service still believed to be up; if the switch went off in the
+		// meantime, the ordinary stop below is the whole of the work.
+		bool restart = restart_pending && want && actual_on;
+		restart_pending = false;
 		pthread_mutex_unlock(&ctl_lock);
+
+		if (restart) {
+			service_stop();
+			service_start();
+			continue; // actual_on is still want; nothing to reconcile
+		}
 
 		if (want) {
 			service_start();
@@ -1222,6 +1324,11 @@ static void *ctl_worker(void *unused) {
 
 void dlna_set_enabled(bool on) {
 	pthread_mutex_lock(&ctl_lock);
+
+	// Every switch movement is a fresh intent: however many times the
+	// watchdog had to restart the renderer, the count belongs to the enable
+	// that is ending or beginning here, not to the process.
+	dlna_watchdog_reset(&watchdog);
 
 	if (!ctl_thread_started) {
 		pthread_t t;

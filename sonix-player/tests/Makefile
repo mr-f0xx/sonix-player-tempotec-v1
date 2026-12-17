@@ -467,6 +467,19 @@ $(BUILD)/test_dlna_cast: $(DLNACAST_SRC) $(ROOT)/src/system/remote/dlna_cast.h \
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DLNACAST_SRC) $(LDFLAGS) $(LDLIBS)
 
+# The renderer-restart policy: when the network address moves under a running
+# dmrd the renderer has to be started again, and after too many moves the
+# failure has to be reported instead. Pure decision logic, no sockets.
+.PHONY: dlnawatchdog
+dlnawatchdog: $(BUILD)/test_dlna_watchdog
+	$(BUILD)/test_dlna_watchdog
+
+$(BUILD)/test_dlna_watchdog: test_dlna_watchdog.c \
+                             $(ROOT)/src/system/remote/dlna_watchdog.c \
+                             $(ROOT)/src/system/remote/dlna_watchdog.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
+
 # Bluetooth's real A2DP-direction decision, startup wait policy and D-Bus
 # signal cache, with fake controller/process state. No radio or ALSA required.
 .PHONY: bluetooth btvolume
