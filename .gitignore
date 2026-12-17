@@ -69,6 +69,10 @@ network-credentials.json.tmp
 sonix-player/tests/.build/
 sonix-player/tests/__pycache__/
 sonix-player/tools/__pycache__/
+sonix-player/build/
+.mimocode/
+androguard.db
+sonix-packer/__pycache__/
 sonix-player/web/build/
 
 # Generated browser USB transport
@@ -77,3 +81,6 @@ tools/v1-emulator/public/remote-usb.bundle.js
 
 # Local showcase preview staging
 .cache/
+sonix-player/openjoc/*.a
+.openjoc-src/
+.openjoc-build/

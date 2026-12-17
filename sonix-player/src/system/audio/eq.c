@@ -1,5 +1,7 @@
 #include "eq.h"
 
+#include "spatial.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
@@ -325,6 +327,8 @@ void eq_init(void) {
 	bal_enabled = addons_enabled("channel_balance") && (int)config_get_int("balance", "enabled", 0);
 	mono_enabled = addons_enabled("mono") && config_get_int("audio", "mono", 0) ? 1 : 0;
 	balance_set_gains(clamp_balance((int)config_get_int("balance", "value", BALANCE_CENTRE)));
+
+	spatial_init();
 
 	cf_enabled = addons_enabled("crossfeed") && (int)config_get_int("crossfeed", "enabled", 0);
 	cf_level = clamp_step((int)config_get_int("crossfeed", "level", CROSSFEED_LEVEL_DEFAULT), CROSSFEED_LEVEL_MIN,

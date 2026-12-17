@@ -4,13 +4,16 @@
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/decode/decode.h"
+#include "src/system/decode/jocdec.h"
 #include "src/system/decode/growfile.h"
 #include "src/system/streaming/subsonicstream.h"
+#include "src/system/streaming/ampstream.h"
 #include "src/system/decode/sndfile.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/audio/speed.h"
 #include "src/system/audio/swvolume.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/spatial.h"
 #include "src/system/audio/decimate.h"
 #include "src/system/audio/usbaudio.h"
 #include "src/system/core/config.h"
@@ -42,6 +45,12 @@ static long log_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int64_t mono_us(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
 
@@ -1019,9 +1028,19 @@ bool audio_get_gapless(void) { return gapless_enabled; }
 // frames; more than a period is queued and waited on, which is the same waiting
 // done in one piece.
 #define CHUNK_TARGET_MS 90
+// JOC/EC-3 decoding does far more work per second than the other decoders.
+// Cap each turn to one 6-block E-AC-3 access unit (1536 frames = 32 ms at
+// 48 kHz) so playback does not batch three AUs into a single SCHED_RR burst
+// that starves the interface on the one core. The pacing credit below hands
+// spare CPU back after writing each turn while the ALSA queue stays deep.
+#define EC3_TURN_MS 32
+#define EC3_CREDIT_MAX_US 50000
+#define EC3_CREDIT_MIN_US (-32000)
+#define EC3_CREDIT_NAP_MAX_US 12000
+#define EC3_CREDIT_LOW_WATER_MS 128
 
-static snd_pcm_uframes_t chunk_for(snd_pcm_uframes_t period, int sample_rate) {
-	snd_pcm_uframes_t want = (snd_pcm_uframes_t)(((long)sample_rate * CHUNK_TARGET_MS) / 1000);
+static snd_pcm_uframes_t chunk_for_ms(snd_pcm_uframes_t period, int sample_rate, int target_ms) {
+	snd_pcm_uframes_t want = (snd_pcm_uframes_t)(((long)sample_rate * target_ms) / 1000);
 	snd_pcm_uframes_t chunk = period;
 	while (chunk < want && chunk + period > chunk) {
 		chunk += period;
@@ -3781,6 +3800,7 @@ static void play_wav_file(const char *filepath) {
 				// module sits at the end of the chain too, taking whatever the
 				// tone shaping left it and widening that.
 				soundfield_process((short *)buffer, frames_read, info.channels);
+				spatial_process((short *)buffer, frames_read, info.channels, info.sample_rate);
 				crossfeed_process((short *)buffer, frames_read, info.channels, info.sample_rate);
 				mono_process((short *)buffer, frames_read, info.channels);
 				balance_process((short *)buffer, frames_read, info.channels);
@@ -3790,6 +3810,7 @@ static void play_wav_file(const char *filepath) {
 							   pos_now, total_secs, false, 1.0);
 				eq_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
 				soundfield_process_s32((int32_t *)buffer, frames_read, info.channels);
+				spatial_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
 				crossfeed_process_s32((int32_t *)buffer, frames_read, info.channels, info.sample_rate);
 				mono_process_s32((int32_t *)buffer, frames_read, info.channels);
 				balance_process_s32((int32_t *)buffer, frames_read, info.channels);
@@ -3982,8 +4003,15 @@ static void play_wav_file(const char *filepath) {
 // only mean more of them.
 #define DECIMATED_TURN_MS 24
 
-static snd_pcm_uframes_t decimated_chunk(snd_pcm_uframes_t period, int out_rate, int decim) {
-	snd_pcm_uframes_t chunk = chunk_for(period, out_rate);
+static snd_pcm_uframes_t playback_chunk_frames(snd_pcm_uframes_t period, int out_rate, int decim, bool ec3_turn) {
+	int target_ms = ec3_turn ? EC3_TURN_MS : CHUNK_TARGET_MS;
+	snd_pcm_uframes_t chunk = chunk_for_ms(period, out_rate, target_ms);
+	if (ec3_turn) {
+		snd_pcm_uframes_t cap = (snd_pcm_uframes_t)((long)out_rate * EC3_TURN_MS / 1000);
+		if (cap > 0 && chunk > cap) {
+			chunk = cap;
+		}
+	}
 	if (decim > 1) {
 		snd_pcm_uframes_t cap = (snd_pcm_uframes_t)((long)out_rate * DECIMATED_TURN_MS / 1000);
 		if (cap > 0 && chunk > cap) {
@@ -3991,6 +4019,49 @@ static snd_pcm_uframes_t decimated_chunk(snd_pcm_uframes_t period, int out_rate,
 		}
 	}
 	return chunk * (snd_pcm_uframes_t)decim;
+}
+
+static int64_t compute_turn_nap_us(bool ec3_turn, int64_t work_us, int64_t chunk_us, int64_t produced_us,
+								   int64_t *ec3_credit_us, bool *from_credit) {
+	*from_credit = false;
+	if (ec3_turn && produced_us > 0) {
+		*ec3_credit_us += produced_us - work_us;
+		if (*ec3_credit_us > EC3_CREDIT_MAX_US) {
+			*ec3_credit_us = EC3_CREDIT_MAX_US;
+		} else if (*ec3_credit_us < EC3_CREDIT_MIN_US) {
+			*ec3_credit_us = EC3_CREDIT_MIN_US;
+		}
+	}
+	int64_t slow_budget_us = ec3_turn ? produced_us : chunk_us;
+	if (slow_budget_us > 0 && work_us > slow_budget_us) {
+		int64_t nap_us = work_us / 10;
+		if (nap_us > 10000) {
+			nap_us = 10000;
+		}
+		return nap_us;
+	}
+	if (ec3_turn && produced_us > 0 && *ec3_credit_us >= 1000) {
+		int64_t nap_us = *ec3_credit_us / 2;
+		if (nap_us > EC3_CREDIT_NAP_MAX_US) {
+			nap_us = EC3_CREDIT_NAP_MAX_US;
+		}
+		*from_credit = true;
+		return nap_us;
+	}
+	return 0;
+}
+
+// E-AC-3 (and its JOC/Atmos object renderer) is the one decoded family whose
+// per-turn CPU cost is large enough to be felt on the interface thread. The
+// caller gives it shorter turns and returns some spare budget as a nap.
+static bool decoded_format_is_ec3(decode_format_t format) {
+#ifndef SONIX_NO_EC3
+	return format == DECODE_FORMAT_EC3 || format == DECODE_FORMAT_EC3_MP4 ||
+		   format == DECODE_FORMAT_EC3_STREAM;
+#else
+	(void)format;
+	return false;
+#endif
 }
 
 static int bluetooth_decimation(int sample_rate, int channels, int out_bits, bool passthrough) {
@@ -4024,7 +4095,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			xfade_close(&xfade_carry);
 		}
 		dec = decoder_open(filepath, format);
-		if (!dec && !subsonicstream_owns(filepath)) {
+		if (!dec && !subsonicstream_owns(filepath) && !ampstream_owns(filepath)) {
 			// A busy card (a cover decoding, the library scanning) can make the
 			// first open fail transiently; one more try costs nothing and saves
 			// the track.
@@ -4101,6 +4172,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	// crossfade overlap.
 	if (!from_xfade) {
 		crossfeed_reset();
+		spatial_reset();
 	}
 
 	// DoP: the frames are DSD bits with a marker byte the DAC watches for, not
@@ -4223,8 +4295,12 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 	double bytes_per_sec = (double)sample_rate * channels * (out_bits / 8);
 	int frame_bytes = channels * (out_bits / 8);
 	long paused_at_ms = 0; // when the current pause began (device power-down clock)
-	// In the track's frames: one chunk decimated is one chunk at the device.
-	snd_pcm_uframes_t chunk_frames = decimated_chunk(period_size, out_rate, decim_factor);
+	// Inspect the opened decoder's resolved format rather than the pre-open
+	// filename guess: Apple Music Atmos streams start out looking like AAC
+	// ADTS and local/kept Atmos .m4a files look like AAC MP4 until opened.
+	bool ec3_turn = decoded_format_is_ec3(decoder_format(dec));
+	snd_pcm_uframes_t chunk_frames = playback_chunk_frames(period_size, out_rate, decim_factor, ec3_turn);
+	int64_t ec3_credit_us = 0; // spare decode budget already handed to the interface
 	void *buffer = malloc(chunk_frames * frame_bytes);
 	if (!buffer) {
 		fprintf(stderr, "Audio: Out of memory for period buffer\n");
@@ -4355,10 +4431,12 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			}
 			// What it is holding belongs to the part of the book just left.
 			speed_reset(stretch);
+			ec3_credit_us = 0;
 			// Same for the crossfeed delay line: it holds half a millisecond of
 			// the point just left, which without this is heard crossing from
 			// one ear to the other.
 			crossfeed_reset();
+			spatial_reset();
 			if (decim_factor > 1) {
 				decimate_reset(&decim);
 			}
@@ -4487,7 +4565,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 						pthread_mutex_unlock(&audio_mutex);
 						break;
 					}
-					snd_pcm_uframes_t new_chunk = decimated_chunk(new_period, out_rate, decim_factor);
+					snd_pcm_uframes_t new_chunk =
+						playback_chunk_frames(new_period, out_rate, decim_factor, ec3_turn);
 					if (new_chunk > chunk_frames) {
 						void *bigger = realloc(buffer, new_chunk * frame_bytes);
 						if (!bigger) {
@@ -4503,6 +4582,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 					}
 					chunk_frames = new_chunk;
 					period_size = new_period;
+					ec3_credit_us = 0;
 					fprintf(stderr, "audio[%ld]: device taken back for the unpause\n", log_ms());
 					// A reopen is a fresh start for the sink as much as a new
 					// track is, and the clock has to start again with it: left
@@ -4568,6 +4648,8 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		uint64_t input_frames;
 		double pos_now = (double)bytes_played / bytes_per_sec;
 		health_mark(&health);
+		int64_t work_start_us = mono_us();
+		int64_t work_cpu_start_ns = ec3_turn ? thread_cpu_ns() : 0;
 		if (out_bits == 32) {
 			frames_read = decoder_read_pcm_frames_s32(dec, chunk_frames, (int32_t *)buffer);
 			input_frames = frames_read;
@@ -4590,6 +4672,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 							   pos_now, total_secs, passthrough, 1.0);
 				eq_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
 				soundfield_process_s32((int32_t *)buffer, (int)frames_read, channels);
+				spatial_process_s32((int32_t *)buffer, (int)frames_read, channels, out_rate);
 				// Crossfeed after soundfield and before balance: one widens the
 				// image, this pulls it back inside the head, and balance stays
 				// the last word on what reaches each ear.
@@ -4619,6 +4702,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				eq_process((short *)buffer, (int)frames_read, channels, sample_rate);
 				// ...then the stereo width, at the end of the chain.
 				soundfield_process((short *)buffer, (int)frames_read, channels);
+				spatial_process((short *)buffer, (int)frames_read, channels, sample_rate);
 				// Crossfeed right after: what soundfield widened, this pulls
 				// back inside the head.
 				crossfeed_process((short *)buffer, (int)frames_read, channels, sample_rate);
@@ -4628,6 +4712,31 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 				balance_process((short *)buffer, (int)frames_read, channels);
 			}
 		}
+		// A decoder slower than realtime never blocks on the card, so the
+		// playback thread stays runnable at SCHED_RR priority and can starve
+		// the interface on this single core. Give a tenth of that work back
+		// as a sleep: the UI keeps running even if the kernel's RT throttle
+		// is unavailable or the decode is only just missing realtime.
+		//
+		// E-AC-3/JOC takes the other side of that: it can meet realtime but
+		// spend almost the whole core doing it, or finish a whole turn in one
+		// burst. Measure its actual thread CPU time (so network/SD stalls do
+		// not look like CPU exhaustion), keep a bounded credit of produced-
+		// audio time minus work time, and hand half of it back as a short
+		// sleep AFTER writing the turn to ALSA (minus any wait time inside
+		// pcm_write_recover) while the hardware queue stays deep enough. A
+		// slow turn never sleeps on credit; it keeps the tenth-back rule.
+		int64_t work_wall_us = mono_us() - work_start_us;
+		int64_t work_cpu_end_ns = ec3_turn ? thread_cpu_ns() : 0;
+		int64_t work_us = (ec3_turn && work_cpu_start_ns > 0 && work_cpu_end_ns >= work_cpu_start_ns)
+							  ? (work_cpu_end_ns - work_cpu_start_ns) / 1000
+							  : work_wall_us;
+		int64_t chunk_us = sample_rate > 0 ? (int64_t)chunk_frames * 1000000LL / sample_rate : 0;
+		int64_t produced_us =
+			(ec3_turn && out_rate > 0) ? (int64_t)frames_read * 1000000LL / out_rate : 0;
+		bool nap_from_credit = false;
+		int64_t nap_us =
+			compute_turn_nap_us(ec3_turn, work_us, chunk_us, produced_us, &ec3_credit_us, &nap_from_credit);
 
 		// Has the decoder reached the edge of the download? Two signals:
 		//
@@ -4765,11 +4874,33 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		}
 
 		health_lap(&health, STAGE_EFFECTS);
+		int64_t write_start_us = mono_us();
 		snd_pcm_sframes_t written =
 			pcm_write_recover(&pcm_handle, buffer, frames_read, channels, out_rate, out_bits, &period_size);
+		int64_t write_wall_us = mono_us() - write_start_us;
 		// DoP contains DSD marker bytes, not PCM samples.
 		if (written > 0 && !passthrough) visualizer_feed(buffer, (int)written, channels, out_bits, out_rate);
 		health_lap(&health, STAGE_WRITE);
+		if (nap_us > 0 && written > 0) {
+			bool allow_nap = true;
+			if (nap_from_credit && pcm_handle && out_rate > 0) {
+				snd_pcm_sframes_t queued = 0;
+				snd_pcm_sframes_t low_water =
+					(snd_pcm_sframes_t)((long)out_rate * EC3_CREDIT_LOW_WATER_MS / 1000);
+				if (snd_pcm_delay(pcm_handle, &queued) == 0 && queued >= 0 && queued < low_water) {
+					allow_nap = false;
+				}
+			}
+			if (allow_nap) {
+				int64_t remaining_us = nap_us > write_wall_us ? (nap_us - write_wall_us) : 0;
+				if (nap_from_credit) {
+					ec3_credit_us -= nap_us;
+				}
+				if (remaining_us > 0 && !playback_reader_should_abort()) {
+					usleep((useconds_t)remaining_us);
+				}
+			}
+		}
 
 		if (written == -EINTR) {
 			// Not an error: a command (pause, stop, another track, a seek)
@@ -5094,6 +5225,7 @@ int audio_init(void) {
 	if (initialized)
 		return 0;
 
+	jocdec_init();
 	growfile_set_reader_abort_cb(playback_reader_should_abort);
 	streambridge_set_reader_abort(playback_stream_should_abort);
 
@@ -5119,8 +5251,9 @@ int audio_init(void) {
 }
 
 int audio_play(const char *filepath) {
-	if (!subsonicstream_owns(filepath)) {
+	if (!subsonicstream_owns(filepath) && !ampstream_owns(filepath)) {
 		subsonicstream_cancel();
+		ampstream_cancel();
 	}
 	fprintf(stderr, "audio[%ld]: play requested '%s'\n", log_ms(), filepath);
 

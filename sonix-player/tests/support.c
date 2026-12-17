@@ -11,9 +11,14 @@
 #include <sys/stat.h>
 
 const char *tr(const char *key) { return key; }
+const char *lang_current(void) { return "English"; }
 void thread_be_low_priority(const char *name) { (void)name; }
 void thread_be_background(const char *name) { (void)name; }
 void thread_signal_stack(void) {}
+
+// The tests never touch a real card; this is the temporary card root they
+// read and write under.
+const char *storage_sd_root(void) { return "/tmp"; }
 
 bool has_extension(const char *path, const char *ext) {
 	size_t p = strlen(path), e = strlen(ext);

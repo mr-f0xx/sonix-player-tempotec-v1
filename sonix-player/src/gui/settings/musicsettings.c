@@ -34,6 +34,7 @@
 #include "src/system/audio/audio.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/spatial.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/decode/decode.h"
 #include "src/system/audio/replaygain.h"
@@ -462,6 +463,13 @@ static lv_obj_t *soundfield_screen;
 static lv_obj_t *soundfield_switch;
 static lv_obj_t *soundfield_card, *soundfield_value, *soundfield_slider;
 
+// Spatial Audio: its own page, a switch and amount like Soundfield, plus the
+// preset pills that choose the reflection pattern.
+static lv_obj_t *spatial_screen;
+static lv_obj_t *spatial_switch;
+static lv_obj_t *spatial_card, *spatial_value, *spatial_slider;
+static lv_obj_t *spatial_preset_pill[SPATIAL_PRESET_COUNT];
+
 // 0.00 to 2.00 in steps of 0.05: exactly the range the original's own plugin
 // declares for its "width" parameter.
 #define SOUNDFIELD_STEPS ((SOUNDFIELD_WIDTH_MAX - SOUNDFIELD_WIDTH_MIN) / SOUNDFIELD_WIDTH_STEP + 1)
@@ -523,6 +531,85 @@ static void build_soundfield_page(gui_config_t *cfg) {
 	// The control centre has a button for it: read again whenever the page comes up.
 	lv_obj_add_event_cb(soundfield_screen, soundfield_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(soundfield_screen);
+}
+
+// ---------------------------------------------------------------------------
+// Spatial Audio -- the engine is in spatial.c, this is its page.
+//
+
+#define SPATIAL_STEPS ((SPATIAL_AMOUNT_MAX - SPATIAL_AMOUNT_MIN) / SPATIAL_AMOUNT_STEP + 1)
+
+static void spatial_refresh(void) {
+	bool on = spatial_get_enabled();
+	lv_label_set_text_fmt(spatial_value, "%d%%", spatial_get_amount());
+	if (on) {
+		lv_obj_add_state(spatial_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(spatial_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_toggle_slider_expanded(spatial_card, on);
+	for (int i = 0; i < SPATIAL_PRESET_COUNT; i++) {
+		settingsrow_pill_active(spatial_preset_pill[i], i == spatial_get_preset());
+	}
+}
+
+static void spatial_toggle_cb(lv_event_t *e) {
+	(void)e;
+	spatial_set_enabled(lv_obj_has_state(spatial_switch, LV_STATE_CHECKED));
+	spatial_refresh();
+}
+
+static void spatial_slider_cb(lv_event_t *e) {
+	(void)e;
+	int amount = SPATIAL_AMOUNT_MIN + (int)lv_slider_get_value(spatial_slider) * SPATIAL_AMOUNT_STEP;
+	spatial_set_amount(amount);
+	lv_label_set_text_fmt(spatial_value, "%d%%", spatial_get_amount());
+}
+
+static void spatial_preset_cb(lv_event_t *e) {
+	int value = (int)(intptr_t)lv_event_get_user_data(e);
+	spatial_set_preset(value);
+	spatial_refresh();
+}
+
+static void spatial_loaded_cb(lv_event_t *e) {
+	(void)e;
+	spatial_refresh();
+}
+
+static void build_spatial_page(gui_config_t *cfg) {
+	static const char *const labels[SPATIAL_PRESET_COUNT] = {
+		"spatial_preset_natural", "spatial_preset_wide", "spatial_preset_live",
+		"spatial_preset_headphones",
+	};
+
+	spatial_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(spatial_screen, cfg, "musicsettings_spatial");
+
+	spatial_card = settingsrow_toggle_slider(container, "musicsettings_spatial", SPATIAL_STEPS,
+											 &spatial_switch, &spatial_value, &spatial_slider,
+											 spatial_toggle_cb, spatial_slider_cb);
+	lv_slider_set_value(spatial_slider,
+						(spatial_get_amount() - SPATIAL_AMOUNT_MIN) / SPATIAL_AMOUNT_STEP, LV_ANIM_OFF);
+
+	lv_obj_t *preset_parent;
+	lv_obj_t *pills = settingsrow_pills(container, "musicsettings_spatial_preset", &preset_parent);
+	(void)pills;
+	for (int i = 0; i < SPATIAL_PRESET_COUNT; i++) {
+		spatial_preset_pill[i] =
+			settingsrow_pill_text(preset_parent, tr(labels[i]), i, spatial_preset_cb);
+	}
+
+	lv_obj_t *note = lv_label_create(container);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_22, 0);
+	lv_label_set_text(note, tr("musicsettings_spatial_note"));
+
+	spatial_refresh();
+	lv_obj_add_event_cb(spatial_screen, spatial_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	switcher_attach_back_gesture(spatial_screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -1436,7 +1523,7 @@ void musicsettings_set_mseb_enabled(bool enabled) {
 // The rows whose chevron says whether what lies behind it is on. Every row
 // that can be switched off, not a selection of them: a green chevron on MSEB
 // and a grey one on an enabled fade is not a nuance, it is a lie.
-static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
+static lv_obj_t *eq_row, *peq_row, *mseb_row, *soundfield_row, *spatial_row, *crossfeed_row, *fade_row, *balance_row, *vlimit_row;
 
 // A row whose module is off was never built, so there is no row to paint.
 static void chevron_if(lv_obj_t *row, bool active) {
@@ -1450,6 +1537,7 @@ static void refresh_active_chevrons(void) {
 	chevron_if(peq_row, peq_get_enabled());
 	chevron_if(mseb_row, mseb_get_enabled());
 	chevron_if(soundfield_row, soundfield_get_enabled());
+	chevron_if(spatial_row, spatial_get_enabled());
 	chevron_if(crossfeed_row, crossfeed_get_enabled());
 	settingsrow_chevron_active(fade_row, musicsettings_fade_enabled());
 	chevron_if(balance_row, balance_get_enabled());
@@ -2965,6 +3053,12 @@ void musicsettings_init(gui_config_t *cfg) {
 	// Crossfeed sits next to soundfield because they are relatives: one widens
 	// the stereo image, the other pulls it back inside the head. Anyone looking
 	// for one wants to see the other.
+	if (addons_enabled("spatial")) {
+		build_spatial_page(cfg);
+		spatial_row = musicsettings_section_row(container, "musicsettings_spatial", spatial_screen,
+												&icon_soundfield_quick);
+	}
+
 	if (addons_enabled("crossfeed")) {
 		build_crossfeed_page(cfg);
 		crossfeed_row = musicsettings_section_row(container, "musicsettings_crossfeed", crossfeed_screen,

@@ -119,6 +119,13 @@ void sha256_final(sha256_ctx *c, unsigned char out[SHA256_DIGEST_LEN]) {
 	}
 }
 
+// The digest without the wrapper's own typing: the anisette machine-data
+// hashing and the SRP inner keys were written against this spelling, and the
+// callers read the bytes as `uint8_t` rather than `unsigned char`.
+void sha256_final_raw(sha256_ctx *c, uint8_t out[SHA256_DIGEST_LEN]) {
+	sha256_final(c, out);
+}
+
 void sha256_final_hex(sha256_ctx *c, char out[SHA256_HEX_LEN]) {
 	unsigned char digest[SHA256_DIGEST_LEN];
 	sha256_final(c, digest);

@@ -990,7 +990,7 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 		return false;
 	}
 	int n = snprintf(request, req_cap,
-					 "%s %s HTTP/1.0\r\n"
+					 "%s %s HTTP/%s\r\n"
 					 "Host: %s\r\n"
 					 "User-Agent: %s\r\n"
 					 "Accept: */*\r\n"
@@ -999,7 +999,8 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 					 "%s"
 					 "%s"
 					 "\r\n",
-					 method, u->path, host_header, ua, req->accept_gzip ? "gzip, deflate" : "identity", body_headers,
+					 method, u->path, req->http_11 ? "1.1" : "1.0", host_header, ua,
+					 req->accept_gzip ? "gzip, deflate" : "identity", body_headers,
 					 extra_headers ? extra_headers : "");
 	// Compare the length against the buffer, not just against zero: snprintf
 	// truncates but returns what it would have written, so an over-long
@@ -1026,6 +1027,57 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 	                          timeout_secs);
 	*status_out = status;
 
+	// The session cookies a login flow is building its jar from: every
+	// Set-Cookie's name=value pair, joined so the next request can say
+	// "Cookie: ..." with the whole thing.
+	if (getenv("AMP_WIRE_DUMP") && req->collect_cookies) {
+		for (const char *l = headers; l && *l;) {
+			size_t ll = strcspn(l, "\n");
+			fprintf(stderr, "wire< %.*s\n", (int)(ll > 1 && l[ll-1] == '\r' ? ll - 1 : ll), l);
+			l += ll;
+			while (*l == '\n') {
+				l++;
+			}
+		}
+	}
+	if (req->collect_header && req->collect_header_size > 0 && req->collect_header_name &&
+		req->collect_header_name[0]) {
+		header_value(headers, req->collect_header_name, req->collect_header,
+					 req->collect_header_size);
+	}
+	if (req->collect_headers && req->collect_headers_size > 0) {
+		snprintf(req->collect_headers, req->collect_headers_size, "%s", headers);
+	}
+	if (req->collect_cookies && req->collect_cookies_size > 0) {
+		const char *line = headers;
+		while (line && *line) {
+			if (strncasecmp(line, "Set-Cookie:", 11) == 0) {
+				const char *v = line + 11;
+				while (*v == ' ' || *v == '\t') {
+					v++;
+				}
+				size_t pair = strcspn(v, ";");
+				if (pair > 0) {
+					size_t used = strlen(req->collect_cookies);
+					if (used + 3 < req->collect_cookies_size) {
+						if (used) {
+							memcpy(req->collect_cookies + used, "; ", 2);
+							used += 2;
+							req->collect_cookies[used] = '\0';
+						}
+						size_t room = req->collect_cookies_size - used - 1;
+						size_t take = pair < room ? pair : room;
+						strncat(req->collect_cookies, v, take);
+					}
+				}
+			}
+			line = strchr(line, '\n');
+			if (line) {
+				line++;
+			}
+		}
+	}
+
 	if (status >= 300 && status < 400) {
 		location[0] = '\0';
 		header_value(headers, "Location", location, location_size);
@@ -1036,7 +1088,9 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 	// what to show instead of "it did not work". Callers opt in.
 	// Any 2xx is fine for callers that allow a missing body: a DELETE's
 	// success is read from the status code, and that code is 204.
-	bool ok_status = status == 200 || (req->allow_empty_body && status >= 200 && status < 300);
+	bool ok_status = status == 200 || (status == 206 && req->extra_headers &&
+									   strstr(req->extra_headers, "Range:")) ||
+					(req->allow_empty_body && status >= 200 && status < 300);
 	if (!ok_status && !(want_error_body && status >= 400 && status < 500)) {
 		fprintf(stderr, "http: %s%.*s -> status %d\n", u->host, (int)strcspn(u->path, "?"), u->path, status);
 		// The status goes into last_error as well as the log, so that a server

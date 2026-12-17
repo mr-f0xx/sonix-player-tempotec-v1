@@ -133,6 +133,7 @@ static uint32_t display_tick(void) { return test_ms; }
 #undef usleep
 
 static long saved_brightness = -1;
+
 static long wake_hold;
 static bool bt_tx, bt_rx, credible_vsync;
 static bool waveform_lit, led_dark;

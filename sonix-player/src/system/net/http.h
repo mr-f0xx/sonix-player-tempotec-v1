@@ -123,6 +123,34 @@ typedef struct {
 	// Optional User-Agent override; NULL sends HTTP_USER_AGENT.
 	const char *user_agent;
 
+	// Ask the call to collect the response's Set-Cookie pairs (name=value,
+	// joined with "; ") into the caller's buffer: the login flow's session
+	// cookies ride the answers of both GrandSlam POSTs, and the token
+	// service that follows them wants the jar back verbatim. The buffer is
+	// only appended to when the call succeeds.
+	char *collect_cookies;
+	size_t collect_cookies_size;
+
+	// Speak HTTP/1.1 on the wire instead of the 1.0 the template sends. The
+	// reply still ends by Content-Length or connection close, and chunked
+	// bodies are handled either way; a caller whose peer cares about the
+	// protocol version of the request line asks for this. The GrandSlam
+	// route's edge reads the shape of a client, and every client that
+	// signs accounts in today speaks 1.1.
+	bool http_11;
+
+	// Optional single response header copy (name/value), used by the
+	// native Store sign-in for X-Set-Apple-Store-Front.
+	const char *collect_header_name;
+	char *collect_header;
+	size_t collect_header_size;
+
+	// Optional raw final-response header block, NUL terminated, for callers
+	// that need several headers at once (Android Store sign-in: AMD action/data,
+	// storefront, pod, Set-Cookie).
+	char *collect_headers;
+	size_t collect_headers_size;
+
 } http_req_t;
 
 // Like http_get_ex(), but with the method and body chosen by the caller.

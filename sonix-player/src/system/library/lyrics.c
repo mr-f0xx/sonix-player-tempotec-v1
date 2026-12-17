@@ -373,7 +373,7 @@ static bool parse(char *text, lyrics_t *out) {
 		}
 	}
 
-	out->lines = malloc((size_t)count * sizeof(*out->lines));
+	out->lines = count > 0 ? malloc((size_t)count * sizeof(*out->lines)) : NULL;
 	if (!out->lines) {
 		free(lines);
 		return false;
@@ -388,6 +388,25 @@ static bool parse(char *text, lyrics_t *out) {
 }
 
 // ---------------------------------------------------------------------------
+
+bool lyrics_from_text(const char *text, lyrics_t *out) {
+	memset(out, 0, sizeof(*out));
+	if (!text || !text[0]) {
+		return false;
+	}
+	// The parser takes the arena over: it keeps line pointers into it.
+	size_t len = strlen(text) + 1;
+	out->arena = malloc(len);
+	if (!out->arena) {
+		return false;
+	}
+	memcpy(out->arena, text, len);
+	if (!parse(out->arena, out)) {
+		lyrics_free(out);
+		return false;
+	}
+	return true;
+}
 
 bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 	memset(out, 0, sizeof(*out));
@@ -417,6 +436,455 @@ bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 		lyrics_free(out);
 		return false;
 	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// TTML (Apple Music catalog lyrics)
+// ---------------------------------------------------------------------------
+
+// "12.5s", "00:12.500" or "1:02:03.456" into milliseconds.
+static bool ttml_time(const char *s, size_t n, int32_t *ms) {
+	while (n && isspace((unsigned char)*s)) {
+		s++;
+		n--;
+	}
+	while (n && isspace((unsigned char)s[n - 1])) {
+		n--;
+	}
+	if (n && (s[n - 1] == 's' || s[n - 1] == 'S')) {
+		n--;
+	}
+	if (!n) {
+		return false;
+	}
+	int colons = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (s[i] == ':') {
+			colons++;
+		}
+	}
+	if (colons > 2) {
+		return false;
+	}
+	const char *p = s;
+	const char *end = s + n;
+	int64_t total = 0;
+	for (int idx = 0; idx <= colons; idx++) {
+		const char *pe = idx < colons ? memchr(p, ':', (size_t)(end - p)) : end;
+		if (!pe) {
+			return false;
+		}
+		int64_t val = 0;
+		bool any = false;
+		while (p < pe && isdigit((unsigned char)*p)) {
+			val = val * 10 + (*p - '0');
+			p++;
+			any = true;
+		}
+		if (!any) {
+			return false;
+		}
+		int64_t frac_ms = 0;
+		int scale = 100;
+		if (p < pe && (*p == '.' || *p == ',')) {
+			p++;
+			while (p < pe && isdigit((unsigned char)*p)) {
+				if (scale > 0) {
+					frac_ms += (*p - '0') * scale;
+					scale /= 10;
+				}
+				p++;
+			}
+		}
+		if (p != pe) {
+			return false;
+		}
+		if (idx < colons) {
+			if (colons == 2 && idx == 0) {
+				total += val * 3600000 + frac_ms * 3600;
+			} else {
+				total += val * 60000 + frac_ms * 60;
+			}
+			p = pe + 1;
+		} else {
+			total += val * 1000 + frac_ms;
+		}
+	}
+	if (total < 0 || total > INT32_MAX) {
+		return false;
+	}
+	*ms = (int32_t)total;
+	return true;
+}
+
+// One XML entity at `s` (which points at '&'), decoded into `out` as UTF-8.
+// Returns the bytes consumed including the ';', or 0 when it is not one.
+static size_t ttml_entity(const char *s, const char *end, char *out, size_t *out_len) {
+	const char *semi = memchr(s, ';', (size_t)(end - s));
+	if (!semi || semi == s + 1) {
+		return 0;
+	}
+	const char *name = s + 1;
+	size_t n = (size_t)(semi - name);
+	if (n == 3 && !memcmp(name, "amp", 3)) {
+		out[(*out_len)++] = '&';
+	} else if (n == 2 && !memcmp(name, "lt", 2)) {
+		out[(*out_len)++] = '<';
+	} else if (n == 2 && !memcmp(name, "gt", 2)) {
+		out[(*out_len)++] = '>';
+	} else if (n == 4 && !memcmp(name, "quot", 4)) {
+		out[(*out_len)++] = '"';
+	} else if (n == 4 && !memcmp(name, "apos", 4)) {
+		out[(*out_len)++] = '\'';
+	} else if (n == 4 && !memcmp(name, "nbsp", 4)) {
+		out[(*out_len)++] = ' ';
+	} else if (n >= 2 && name[0] == '#') {
+		uint32_t cp = 0;
+		bool ok = false;
+		if (name[1] == 'x' || name[1] == 'X') {
+			for (size_t i = 2; i < n; i++) {
+				char c = name[i];
+				uint32_t d;
+				if (c >= '0' && c <= '9') {
+					d = (uint32_t)(c - '0');
+				} else if (c >= 'a' && c <= 'f') {
+					d = (uint32_t)(c - 'a' + 10);
+				} else if (c >= 'A' && c <= 'F') {
+					d = (uint32_t)(c - 'A' + 10);
+				} else {
+					ok = false;
+					break;
+				}
+				cp = cp * 16 + d;
+				ok = true;
+			}
+		} else {
+			for (size_t i = 1; i < n; i++) {
+				if (!isdigit((unsigned char)name[i])) {
+					ok = false;
+					break;
+				}
+				cp = cp * 10 + (uint32_t)(name[i] - '0');
+				ok = true;
+			}
+		}
+		if (!ok || cp == 0 || cp > 0x10FFFF) {
+			return 0;
+		}
+		*out_len += put_utf8(out + *out_len, cp);
+	} else {
+		return 0;
+	}
+	return (size_t)(semi - s) + 1;
+}
+
+// The local name of a tag (namespace prefix dropped) and whether it closes.
+// Only the tag name is inspected, so colons inside attribute values (a
+// timestamp, a URL) do not look like a prefix.
+static const char *ttml_tag_name(const char *p, const char *gt, bool *closing) {
+	const char *name = p + 1;
+	if (name > gt) {
+		name = gt;
+	}
+	bool close = false;
+	if (name < gt && *name == '/') {
+		close = true;
+		name++;
+	}
+	if (closing) {
+		*closing = close;
+	}
+	const char *name_end = name;
+	while (name_end < gt && !isspace((unsigned char)*name_end) && *name_end != '/') {
+		name_end++;
+	}
+	const char *colon = name_end > name ? memchr(name, ':', (size_t)(name_end - name)) : NULL;
+	if (colon) {
+		name = colon + 1;
+	}
+	return name;
+}
+
+// The text between a <p> and its closing tag: nested tags dropped, entities
+// decoded, whitespace collapsed.
+static char *ttml_text(const char *start, const char *end) {
+	char *out = malloc((size_t)(end - start) + 1);
+	if (!out) {
+		return NULL;
+	}
+	size_t len = 0;
+	bool pending_space = false;
+	for (const char *p = start; p < end;) {
+		if (*p == '<') {
+			const char *gt = memchr(p, '>', (size_t)(end - p));
+			if (!gt) {
+				break;
+			}
+			const char *name = ttml_tag_name(p, gt, NULL);
+			if (gt - name >= 2 && (name[0] == 'b' || name[0] == 'B') &&
+				(name[1] == 'r' || name[1] == 'R')) {
+				if (len > 0) {
+					pending_space = true;
+				}
+			}
+			p = gt + 1;
+			continue;
+		}
+		if (*p == '&') {
+			char ent[8];
+			size_t elen = 0;
+			size_t used = ttml_entity(p, end, ent, &elen);
+			if (used) {
+				for (size_t i = 0; i < elen; i++) {
+					char c = ent[i];
+					if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+						if (len > 0) {
+							pending_space = true;
+						}
+					} else {
+						if (pending_space) {
+							out[len++] = ' ';
+							pending_space = false;
+						}
+						out[len++] = c;
+					}
+				}
+				p += used;
+				continue;
+			}
+		}
+		char c = *p++;
+		if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+			if (len > 0) {
+				pending_space = true;
+			}
+		} else {
+			if (pending_space) {
+				out[len++] = ' ';
+				pending_space = false;
+			}
+			out[len++] = c;
+		}
+	}
+	out[len] = '\0';
+	return out;
+}
+
+static bool ttml_attr(const char *tag, const char *tag_end, const char *name, char *out,
+					  size_t out_size) {
+	size_t name_len = strlen(name);
+	for (const char *p = tag; p < tag_end; p++) {
+		if (p > tag && !isspace((unsigned char)p[-1])) {
+			continue;
+		}
+		if ((size_t)(tag_end - p) <= name_len || memcmp(p, name, name_len) != 0) {
+			continue;
+		}
+		const char *q = p + name_len;
+		while (q < tag_end && isspace((unsigned char)*q)) {
+			q++;
+		}
+		if (q >= tag_end || *q != '=') {
+			continue;
+		}
+		q++;
+		while (q < tag_end && isspace((unsigned char)*q)) {
+			q++;
+		}
+		if (q >= tag_end || (*q != '"' && *q != '\'')) {
+			continue;
+		}
+		char quote = *q++;
+		const char *e = memchr(q, quote, (size_t)(tag_end - q));
+		if (!e) {
+			continue;
+		}
+		size_t n = (size_t)(e - q);
+		if (n >= out_size) {
+			n = out_size - 1;
+		}
+		memcpy(out, q, n);
+		out[n] = '\0';
+		return true;
+	}
+	return false;
+}
+
+// The closing </p> (namespace prefix allowed) at or after `start`.
+static const char *ttml_close_p(const char *start) {
+	for (const char *p = start; (p = strchr(p, '<')) != NULL; p++) {
+		const char *gt = strchr(p, '>');
+		if (!gt) {
+			return NULL;
+		}
+		bool closing = false;
+		const char *name = ttml_tag_name(p, gt, &closing);
+		if (closing && gt - name >= 1 && (name[0] == 'p' || name[0] == 'P') &&
+			(name + 1 == gt || isspace((unsigned char)name[1]))) {
+			return p;
+		}
+	}
+	return NULL;
+}
+
+// Apple's <audio lyricOffset="1.167"/> calibration: seconds every line's
+// timestamp is late by, added to the parsed times. Zero when absent or
+// unreadable.
+static int32_t ttml_lyric_offset_ms(const char *ttml) {
+	const char *p = ttml;
+	while ((p = strstr(p, "lyricOffset")) != NULL) {
+		const char *q = p + 11;
+		while (*q && isspace((unsigned char)*q)) {
+			q++;
+		}
+		if (*q == '=') {
+			q++;
+			while (*q && isspace((unsigned char)*q)) {
+				q++;
+			}
+			if (*q == '"' || *q == '\'') {
+				char quote = *q++;
+				char *end = NULL;
+				double secs = strtod(q, &end);
+				if (end && end != q && (*end == quote || isspace((unsigned char)*end))) {
+					double ms = secs * 1000.0;
+					if (ms > 60000.0) {
+						ms = 60000.0;
+					} else if (ms < -60000.0) {
+						ms = -60000.0;
+					}
+					return (int32_t)(ms >= 0 ? ms + 0.5 : ms - 0.5);
+				}
+			}
+		}
+		p += 11;
+	}
+	return 0;
+}
+
+bool lyrics_from_ttml(const char *ttml, lyrics_t *out) {
+	memset(out, 0, sizeof(*out));
+	if (!ttml || !ttml[0]) {
+		return false;
+	}
+	sortable_t *lines = NULL;
+	int count = 0;
+	int cap = 0;
+	bool synced = false;
+	const char *p = ttml;
+	while ((p = strchr(p, '<')) != NULL) {
+		const char *tag_end = strchr(p, '>');
+		if (!tag_end) {
+			break;
+		}
+		bool closing = false;
+		const char *name = ttml_tag_name(p, tag_end, &closing);
+		if (closing) {
+			p = tag_end + 1;
+			continue;
+		}
+		if (!(tag_end - name >= 1 && (name[0] == 'p' || name[0] == 'P') &&
+			  (name + 1 == tag_end || isspace((unsigned char)name[1]) || name[1] == '/'))) {
+			p = tag_end + 1;
+			continue;
+		}
+		bool self_closing = tag_end > p && tag_end[-1] == '/';
+		const char *content = tag_end + 1;
+		if (self_closing) {
+			p = content;
+			continue;
+		}
+		const char *close = ttml_close_p(content);
+		const char *content_end = close ? close : content + strlen(content);
+		char begin[64];
+		int32_t ms = -1;
+		bool has_begin = ttml_attr(p, tag_end, "begin", begin, sizeof(begin)) &&
+						 ttml_time(begin, strlen(begin), &ms);
+		if (has_begin) {
+			synced = true;
+		}
+		char *text = ttml_text(content, content_end);
+		if (!text) {
+			break;
+		}
+		if (text[0]) {
+			if (!add_line(&lines, &count, &cap, has_begin ? ms : -1, text)) {
+				free(text);
+				break;
+			}
+		} else {
+			free(text);
+		}
+		if (!close) {
+			break;
+		}
+		const char *close_end = strchr(close, '>');
+		p = close_end ? close_end + 1 : close + 1;
+	}
+	if (count == 0) {
+		free(lines);
+		return false;
+	}
+	if (synced) {
+		// A timed document should only carry timed lines; drop any stray
+		// untimed paragraph so the binary search stays ordered.
+		int kept = 0;
+		for (int i = 0; i < count; i++) {
+			if (lines[i].line.ms >= 0) {
+				lines[kept++] = lines[i];
+			} else {
+				free((void *)lines[i].line.text);
+			}
+		}
+		count = kept;
+		if (count == 0) {
+			free(lines);
+			return false;
+		}
+		int32_t offset = ttml_lyric_offset_ms(ttml);
+		if (offset) {
+			for (int i = 0; i < count; i++) {
+				int64_t ms = (int64_t)lines[i].line.ms + offset;
+				lines[i].line.ms = ms < 0 ? 0 : (int32_t)ms;
+			}
+		}
+		qsort(lines, (size_t)count, sizeof(*lines), by_time);
+	}
+	size_t total = 0;
+	for (int i = 0; i < count; i++) {
+		total += strlen(lines[i].line.text) + 1;
+	}
+	char *arena = malloc(total ? total : 1);
+	if (!arena) {
+		for (int i = 0; i < count; i++) {
+			free((void *)lines[i].line.text);
+		}
+		free(lines);
+		return false;
+	}
+	out->lines = count > 0 ? malloc((size_t)count * sizeof(*out->lines)) : NULL;
+	if (!out->lines) {
+		free(arena);
+		for (int i = 0; i < count; i++) {
+			free((void *)lines[i].line.text);
+		}
+		free(lines);
+		return false;
+	}
+	size_t off = 0;
+	for (int i = 0; i < count; i++) {
+		size_t n = strlen(lines[i].line.text) + 1;
+		memcpy(arena + off, lines[i].line.text, n);
+		out->lines[i].ms = lines[i].line.ms;
+		out->lines[i].text = arena + off;
+		off += n;
+		free((void *)lines[i].line.text);
+	}
+	free(lines);
+	out->arena = arena;
+	out->count = count;
+	out->synced = synced;
 	return true;
 }
 

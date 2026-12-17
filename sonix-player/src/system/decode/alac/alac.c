@@ -484,7 +484,10 @@ void entropy_rice_decode(alac_file* alac,
 	}
 }
 
-#define SIGN_EXTENDED32(val, bits) ((val << (32 - bits)) >> (32 - bits))
+/* Unsigned shifts keep the bit pattern without relying on signed overflow,
+   which is undefined and trips the sanitizer on the uncompressed path. */
+#define SIGN_EXTENDED32(val, bits) \
+    ((int32_t)((uint32_t)(val) << (32 - (bits))) >> (32 - (bits)))
 
 #define SIGN_ONLY(v) \
                      ((v < 0) ? (-1) : \
@@ -884,13 +887,30 @@ void decode_frame(alac_file *alac,
             }
             else
             {
-                fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type);
-                /* i think the only other prediction type (or perhaps this is just a
-                 * boolean?) runs adaptive fir twice.. like:
-                 * predictor_decompress_fir_adapt(predictor_error, tempout, ...)
-                 * predictor_decompress_fir_adapt(predictor_error, outputsamples ...)
-                 * little strange..
-                 */
+                /* The 4-bit type is not only 0: Apple's 24-bit streams carry
+                 * 15, which runs the FIR twice -- first with the special-case
+                 * coef_num 31 (a plain first-order prediction), then with the
+                 * bitstream's own coefs. Leaving the output buffer stale here
+                 * -- what this decoder did -- was audible noise in every
+                 * affected sub-frame. Types 1-14 have no published meaning;
+                 * the bitstream coefs' own FIR is the only sane answer. */
+                if (prediction_type == 15)
+                {
+                    predictor_decompress_fir_adapt(alac->predicterror_buffer_a,
+                                                   alac->predicterror_buffer_a,
+                                                   outputsamples,
+                                                   readsamplesize,
+                                                   NULL,
+                                                   31,
+                                                   0);
+                }
+                predictor_decompress_fir_adapt(alac->predicterror_buffer_a,
+                                               alac->outputsamples_buffer_a,
+                                               outputsamples,
+                                               readsamplesize,
+                                               predictor_coef_table,
+                                               predictor_coef_num,
+                                               prediction_quantitization);
             }
 
         }
@@ -1095,8 +1115,24 @@ void decode_frame(alac_file *alac,
                                                prediction_quantitization_a);
             }
             else
-            { /* see mono case */
-                fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type_a);
+            { /* see mono case: 15 runs the FIR twice, the rest fall back */
+                if (prediction_type_a == 15)
+                {
+                    predictor_decompress_fir_adapt(alac->predicterror_buffer_a,
+                                                   alac->predicterror_buffer_a,
+                                                   outputsamples,
+                                                   readsamplesize,
+                                                   NULL,
+                                                   31,
+                                                   0);
+                }
+                predictor_decompress_fir_adapt(alac->predicterror_buffer_a,
+                                               alac->outputsamples_buffer_a,
+                                               outputsamples,
+                                               readsamplesize,
+                                               predictor_coef_table_a,
+                                               predictor_coef_num_a,
+                                               prediction_quantitization_a);
             }
 
             /* channel 2 */
@@ -1120,8 +1156,24 @@ void decode_frame(alac_file *alac,
                                                prediction_quantitization_b);
             }
             else
-            {
-                fprintf(stderr, "FIXME: unhandled predicition type: %i\n", prediction_type_b);
+            { /* see mono case: 15 runs the FIR twice, the rest fall back */
+                if (prediction_type_b == 15)
+                {
+                    predictor_decompress_fir_adapt(alac->predicterror_buffer_b,
+                                                   alac->predicterror_buffer_b,
+                                                   outputsamples,
+                                                   readsamplesize,
+                                                   NULL,
+                                                   31,
+                                                   0);
+                }
+                predictor_decompress_fir_adapt(alac->predicterror_buffer_b,
+                                               alac->outputsamples_buffer_b,
+                                               outputsamples,
+                                               readsamplesize,
+                                               predictor_coef_table_b,
+                                               predictor_coef_num_b,
+                                               prediction_quantitization_b);
             }
         }
         else

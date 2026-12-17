@@ -455,6 +455,10 @@ static void parse_stsd(mp4_file_t *m, track_t *t, const box_t *stsd) {
 			codec = MP4_CODEC_AAC;
 		} else if (entry.type == FOURCC('a', 'l', 'a', 'c')) {
 			codec = MP4_CODEC_ALAC;
+		} else if (entry.type == FOURCC('a', 'c', '-', '3')) {
+			codec = MP4_CODEC_AC3;
+		} else if (entry.type == FOURCC('e', 'c', '-', '3')) {
+			codec = MP4_CODEC_EAC3;
 		} else {
 			continue;
 		}
@@ -471,8 +475,12 @@ static void parse_stsd(mp4_file_t *m, track_t *t, const box_t *stsd) {
 
 		// Which configuration box to look for depends on the codec: `esds` for
 		// AAC, `alac` for ALAC -- the latter carrying the same name as the
-		// sample entry that contains it, which is how Apple writes it.
-		uint32_t want = (codec == MP4_CODEC_ALAC) ? FOURCC('a', 'l', 'a', 'c') : FOURCC('e', 's', 'd', 's');
+		// sample entry that contains it, which is how Apple writes it. AC-3
+		// and E-AC-3 carry their configuration in the syncframes themselves
+		// (dac3/dec3 only repeat it), so there is no box to load.
+		uint32_t want = (codec == MP4_CODEC_ALAC) ? FOURCC('a', 'l', 'a', 'c')
+						  : (codec == MP4_CODEC_AAC) ? FOURCC('e', 's', 'd', 's')
+									     : 0;
 
 		// Children of the sample entry: the box directly, or wrapped in `wave`
 		// as QuickTime writes it.
@@ -1356,8 +1364,9 @@ mp4_file_t *mp4_open(const char *path) {
 
 	for (int i = 0; i < m->track_count; i++) {
 		track_t *t = &m->tracks[i];
-		if (t->handler == FOURCC('s', 'o', 'u', 'n') && t->codec != MP4_CODEC_NONE && t->asc_len > 0 &&
-			t->sample_count > 0) {
+		bool self_describing = t->codec == MP4_CODEC_AC3 || t->codec == MP4_CODEC_EAC3;
+		if (t->handler == FOURCC('s', 'o', 'u', 'n') && t->codec != MP4_CODEC_NONE &&
+			(t->asc_len > 0 || self_describing) && t->sample_count > 0) {
 			m->audio = i;
 			break;
 		}

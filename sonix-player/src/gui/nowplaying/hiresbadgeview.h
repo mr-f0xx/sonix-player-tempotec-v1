@@ -20,8 +20,12 @@ typedef struct {
 // the box only when the stream qualifies and the layout's setting is on.
 void hiresbadge_build(hiresbadge_view_t *view, lv_obj_t *parent);
 
-// Switches design in place. Safe to call while hidden; the box stays hidden
-// until the player shows it. Invalid values fall back to the original look.
+// Switches design and tier in place: the style picks the shape, the tier the
+// words -- HI-RES above 16 bit or 48 kHz (and DSD), LOSSLESS for every other
+// lossless stream. Safe to call while hidden; the box stays hidden until the
+// player shows it. Invalid values fall back to the original look.
+void hiresbadge_apply_tier(hiresbadge_view_t *view, hiresbadge_style_t style,
+						   hiresbadge_tier_t tier);
 void hiresbadge_apply(hiresbadge_view_t *view, hiresbadge_style_t style);
 
 // The active design's scaled width in the header, even while it is hidden.

@@ -63,9 +63,10 @@ void hiresbadge_build(hiresbadge_view_t *view, lv_obj_t *parent) {
 	lv_obj_set_hidden(view->box, true);
 }
 
-void hiresbadge_apply(hiresbadge_view_t *view, hiresbadge_style_t style) {
+void hiresbadge_apply_tier(hiresbadge_view_t *view, hiresbadge_style_t style,
+						   hiresbadge_tier_t tier) {
 	style = hiresbadge_style_from_int(style);
-	const char *text = hiresbadge_text(style);
+	const char *text = hiresbadge_tier_text(style, tier);
 	lv_obj_set_hidden(view->label, text == NULL);
 	lv_obj_set_hidden(view->image, text != NULL);
 	if (text) {
@@ -77,6 +78,10 @@ void hiresbadge_apply(hiresbadge_view_t *view, hiresbadge_style_t style) {
 	// the logo without changing any text.
 	lv_obj_mark_layout_as_dirty(view->box);
 	lv_obj_update_layout(view->box);
+}
+
+void hiresbadge_apply(hiresbadge_view_t *view, hiresbadge_style_t style) {
+	hiresbadge_apply_tier(view, style, HIRESBADGE_TIER_HIRES);
 }
 
 int hiresbadge_header_width(const hiresbadge_view_t *view, int chevron_height) {

@@ -46,6 +46,7 @@ patch_dir="$rockboxdevdir/toolchain-patches"
 
 # Mirrors
 : "${GNU_MIRROR:=https://mirrors.kernel.org/gnu}"
+: "${GNU_MIRROR_ALT:=https://ftp.gnu.org/gnu}"
 : "${LINUX_MIRROR:=https://www.kernel.org/pub/linux}"
 
 # Required host tools
@@ -116,11 +117,23 @@ getfile_ex() {
     fi
 
     shift 2
+    # The callers pass URLs as separate arguments, and the Linux caller
+    # packs several into one argument (its longterm path varies by
+    # version). Iterate words so both shapes work; a busy GNU mirror
+    # drops connections mid-transfer, so each URL retries before the next.
     for url in "$@"; do
-        echo "ROCKBOXDEV: try $url/$srv_file"
-        if $tool "$out_file" "$url/$srv_file"; then
-            return
-        fi
+        for u in $url; do
+            if [ -z "$u" ]; then
+                continue
+            fi
+            for try in 1 2 3; do
+                echo "ROCKBOXDEV: try $u/$srv_file (attempt $try)"
+                if $tool "$out_file" "$u/$srv_file"; then
+                    return
+                fi
+                sleep 5
+            done
+        done
     done
     echo "ROCKBOXDEV: couldn't download the file!"
     exit
@@ -142,18 +155,21 @@ gettool() {
                 srv_file="gcc-core-$version"
             fi
             url="$GNU_MIRROR/gcc/gcc-$version"
+            url2="$GNU_MIRROR_ALT/gcc/gcc-$version"
             if ! version_lt "$version" "7.2"; then
                 ext="tar.xz"
             fi
             ;;
         binutils)
             url="$GNU_MIRROR/binutils"
+            url2="$GNU_MIRROR_ALT/binutils"
             if ! version_lt "$version" "2.28.1"; then
                 ext="tar.xz"
             fi
             ;;
         glibc)
             url="$GNU_MIRROR/glibc"
+            url2="$GNU_MIRROR_ALT/glibc"
             if ! version_lt "$version" "2.11"; then
                 ext="tar.xz"
             fi
@@ -176,7 +192,7 @@ gettool() {
             ;;
         *) echo "ROCKBOXDEV: Bad toolname $toolname"; exit ;;
     esac
-    getfile_ex "$file.$ext" "$srv_file.$ext" $url
+    getfile_ex "$file.$ext" "$srv_file.$ext" $url $url2
 }
 
 extract() {
