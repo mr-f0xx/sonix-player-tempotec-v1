@@ -458,6 +458,22 @@ $(BUILD)/test_wifitransfer_server: $(WIFITRANSFER_SRC) $(ROOT)/src/system/net/we
 DLNACAST_SRC = test_dlna_cast.c $(ROOT)/src/system/remote/dlna_cast.c \
                $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/tls.c \
                $(ROOT)/src/system/core/config.c $(ROOT)/src/system/image/png_scaled.c
+# The description parser on its own: which <device> element of a device
+# description is the renderer (issue #583), without sockets or SSDP.
+.PHONY: dlnacastdesc
+dlnacastdesc: $(BUILD)/test_dlna_cast_description
+	$(BUILD)/test_dlna_cast_description
+
+$(BUILD)/test_dlna_cast_description: test_dlna_cast_description.c \
+                                     $(ROOT)/src/system/remote/dlna_cast.c $(ROOT)/src/system/remote/dlna_cast.h \
+                                     $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/http.h \
+                                     $(ROOT)/src/system/net/tls.c $(ROOT)/src/system/core/config.c \
+                                     $(ROOT)/src/system/image/png_scaled.c \
+                                     $(ROOT)/src/system/decode/decode.h \
+                                     $(ROOT)/src/system/net/wifi.h $(ROOT)/src/system/remote/dlna.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
+
 .PHONY: dlnacast
 dlnacast: $(BUILD)/test_dlna_cast
 	python3 run_dlna_cast_tests.py $(BUILD)/test_dlna_cast
