@@ -256,7 +256,7 @@ static bool cookies_from_netscape(const char *file, char *out, size_t size) {
 		char *at = line;
 		while (count < 7) {
 			field[count++] = at;
-			char *tab = strchr(at, '\t');
+			char *tab = strchr(at, '	');
 			if (!tab) break;
 			*tab = '\0';
 			at = tab + 1;
@@ -303,7 +303,7 @@ bool ytmusic_import_session_file(const char *card_root, char *error, size_t erro
 	file[got] = '\0';
 	fclose(f);
 	bool ok = false;
-	if (got > 0 && strchr(file, '\t') &&
+	if (got > 0 && strchr(file, '	') &&
 		(strstr(file, "youtube.com") || strstr(file, "google.com"))) {
 		char *header = calloc(YTMUSIC_COOKIE_MAX, 1);
 		if (header) {
@@ -322,7 +322,7 @@ bool ytmusic_import_session_file(const char *card_root, char *error, size_t erro
 		// in an invalid nested `Cookie: Cookie: ...` request after import/reboot.
 		if (strncasecmp(value, "Cookie:", 7) == 0) {
 			value += 7;
-			while (*value == ' ' || *value == '\t') value++;
+			while (*value == ' ' || *value == '	') value++;
 		}
 		ok = got > 0 && ytmusic_set_session_cookie(value, error, error_size);
 	}
@@ -535,7 +535,7 @@ static bool auth_headers(char *out, size_t size, bool required, bool allow_accou
 		const char *p = strstr(cookie, name);
 		if (!p || (p != cookie && p[-1] != ';' && !isspace((unsigned char)p[-1]))) continue;
 		p += strlen(name);
-		const char *end = strpbrk(p, "; \t");
+		const char *end = strpbrk(p, "; 	");
 		if (!end) end = p + strlen(p);
 		if (end > p && (size_t)(end - p) < sizeof(sapisid)) {
 			memcpy(sapisid, p, (size_t)(end - p));
@@ -574,7 +574,7 @@ static bool json_escape(const char *in, char *out, size_t size) {
 		case '\f': escape = "\\f"; break;
 		case '\n': escape = "\\n"; break;
 		case '\r': escape = "\\r"; break;
-		case '\t': escape = "\\t"; break;
+		case '	': escape = "\	"; break;
 		default: if (*p < 0x20) return false;
 		}
 		const char *s = escape ? escape : simple;
@@ -593,11 +593,11 @@ static bool json_escape(const char *in, char *out, size_t size) {
 // error.
 static const char *youtubei_json_start(const char *body) {
 	if (!body) return NULL;
-	while (*body == ' ' || *body == '\t' || *body == '\r' || *body == '\n') body++;
+	while (*body == ' ' || *body == '	' || *body == '\r' || *body == '\n') body++;
 	if (strncmp(body, ")]}'", 4) == 0) {
 		body += 4;
 		if (*body == ',') body++;
-		while (*body == ' ' || *body == '\t' || *body == '\r' || *body == '\n') body++;
+		while (*body == ' ' || *body == '	' || *body == '\r' || *body == '\n') body++;
 	}
 	return body;
 }
@@ -613,7 +613,7 @@ static bool response_is_complete(const char *body) {
 		return false;
 	}
 	size_t n = strlen(body);
-	while (n > 0 && (body[n - 1] == ' ' || body[n - 1] == '\t' || body[n - 1] == '\r' || body[n - 1] == '\n')) {
+	while (n > 0 && (body[n - 1] == ' ' || body[n - 1] == '	' || body[n - 1] == '\r' || body[n - 1] == '\n')) {
 		n--;
 	}
 	return n > 0 && (body[n - 1] == '}' || body[n - 1] == ']');
@@ -999,25 +999,110 @@ bool ytmusic_relay_stream_url(const char *base, const char *video_id, long itag,
 // answered 502, 403 or nothing at all. So the list starts with the host that
 // was measured, and the settings page can pin another (a self-hosted instance
 // is the version of this that keeps working).
+//
+// Public instances come and go weekly. This list is the verified set that were
+// confirmed working (API enabled, serving audio) as of December 2026. When all
+// of these fail, the player fetches a fresh list from api.invidious.io.
 static const char *const builtin_instances[] = {
-	"https://yt.chocolatemoo53.com",
+	// Invidious: /api/v1/videos endpoint + /latest_version?local=true proxy
+	"https://iv.catgirl.cloud",
+	"https://invidious.ritoge.com",
+	"https://inv.thepixora.com",
 	"https://inv.nadeko.net",
 	"https://invidious.nerdvpn.de",
-	"https://invidious.tiekoetter.com",
-	// Piped hosts answer this player's API shape when they are up; every one
-	// named on the official list was down when the hosts above were measured,
-	// so they sit after the hosts that were not.
-	"https://pipedapi.kavin.rocks",
-	"https://pipedapi.adminforge.de",
+	"https://yt.chocolatemoo53.com",
+	// Piped: /streams endpoint with audioStreams[].url on same host
+	"https://api.piped.private.coffee",
+	"https://pipedapi.ducks.party",
 };
+
+// The official Invidious directory. Returns a JSON array where each entry has
+// a URL and an "api" boolean. Queried when all built-in instances fail, so the
+// player can recover from a fully stale list without a firmware update.
+#define INVIDIOUS_DIRECTORY "https://api.invidious.io/instances.json?sort_by=type,health"
+#define DIRECTORY_TIMEOUT 10
+#define DIRECTORY_CACHE_SECS (4 * 3600) // four hours
+
+// A set of instances fetched from the directory, kept for the lifetime of the
+// process. The first playback failure against the built-in list triggers the
+// fetch; subsequent failures within the cache window reuse the result.
+static pthread_mutex_t directory_lock = PTHREAD_MUTEX_INITIALIZER;
+static char directory_instances[YTMUSIC_SOURCES_MAX][YTMUSIC_SOURCE_MAX];
+static int directory_count;
+static time_t directory_fetched;
+
+static int fetch_directory_instances(void) {
+	pthread_mutex_lock(&directory_lock);
+	time_t now = time(NULL);
+	if (directory_count > 0 && (now - directory_fetched) < DIRECTORY_CACHE_SECS) {
+		int count = directory_count;
+		pthread_mutex_unlock(&directory_lock);
+		return count;
+	}
+
+	char *body = NULL;
+	size_t body_len = 0;
+	int status = 0;
+	bool ok = http_get_ex(INVIDIOUS_DIRECTORY, NULL, false, &body, &body_len,
+						  256 * 1024, DIRECTORY_TIMEOUT, &status);
+	if (!ok || !body || status >= 400) {
+		free(body);
+		pthread_mutex_unlock(&directory_lock);
+		return directory_count;
+	}
+
+	// The directory is a JSON array of arrays: [name, {details}], where details
+	// has "api" (bool), "cors" (bool), "uri" (string). Parse it with the same
+	// lightweight JSON reader the rest of the file uses.
+	json_doc_t doc;
+	int found = 0;
+	if (json_parse_limited(youtubei_json_start(body), &doc, 256 * 1024)) {
+		int root = json_root(&doc);
+		for (int i = 0; i < json_len(&doc, root) && found < YTMUSIC_SOURCES_MAX; i++) {
+			int entry = json_at(&doc, root, i);
+			// Each entry is [name, {details}]. The details object is the second
+			// element of the array.
+			if (json_len(&doc, entry) < 2) continue;
+			int details = json_at(&doc, entry, 1);
+			// Only instances with API enabled can serve /api/v1/videos.
+			if (!json_obj_bool(&doc, details, "api", false)) continue;
+			char uri[YTMUSIC_SOURCE_MAX] = "";
+			json_obj_str(&doc, details, "uri", uri, sizeof(uri));
+			if (!uri[0]) continue;
+			// Normalise: strip trailing slash, ensure https.
+			size_t len = strlen(uri);
+			while (len > 0 && uri[len - 1] == '/') uri[--len] = '\0';
+			if (strncmp(uri, "https://", 8) != 0 && strncmp(uri, "http://", 7) != 0) {
+				char tmp[YTMUSIC_SOURCE_MAX];
+				snprintf(tmp, sizeof(tmp), "https://%s", uri);
+				snprintf(uri, sizeof(uri), "%s", tmp);
+			}
+			// Skip .onion and .i2p addresses -- the device has no Tor/I2P.
+			if (strstr(uri, ".onion") || strstr(uri, ".i2p")) continue;
+			snprintf(directory_instances[found], YTMUSIC_SOURCE_MAX, "%s", uri);
+			found++;
+		}
+		json_free(&doc);
+	}
+	free(body);
+
+	directory_count = found;
+	directory_fetched = now;
+	if (found > 0) {
+		printf("ytmusic: directory returned %d API-enabled instances\n", found);
+	}
+	pthread_mutex_unlock(&directory_lock);
+	return found;
+}
 
 // One instance request, not a page: the ones that are down fail on the
 // connection, and the ones that answer do it quickly. Waiting the relay's
 // minute on each would turn a failed track into a two-minute stall.
 #define YTMUSIC_INSTANCE_TIMEOUT 12
 // How many of the built-in hosts are tried before the player gives up: they
-// are guesses, and a play attempt should not wait on six of them.
-#define YTMUSIC_INSTANCE_TRIES 4
+// are guesses, and a play attempt should not wait on all of them. Six is the
+// whole built-in list; the directory fetch runs after these fail.
+#define YTMUSIC_INSTANCE_TRIES 6
 // Room for the [ytmusic] instances line, which lists hosts by hand.
 #define YTMUSIC_INSTANCE_LIST_MAX 512
 
@@ -1026,7 +1111,7 @@ static const char *const builtin_instances[] = {
 // name typed into the settings is.
 static bool normalise_instance(const char *in, char *out, size_t size) {
 	if (!in || !out || size < 16) return false;
-	while (*in == ' ' || *in == '\t') in++;
+	while (*in == ' ' || *in == '	') in++;
 	if (!in[0]) return false;
 	// A bare host is what people type -- "invidious.example" -- and https is
 	// what every instance serves, so it is filled in rather than refused.
@@ -1040,7 +1125,7 @@ static bool normalise_instance(const char *in, char *out, size_t size) {
 	while (len > 8 && out[len - 1] == '/') out[--len] = '\0';
 	// A host name is all that may follow the scheme: no path, no space.
 	const char *host = out + (strncmp(out, "https://", 8) == 0 ? 8 : 7);
-	return host[0] != '\0' && strpbrk(host, " \t/?#") == NULL;
+	return host[0] != '\0' && strpbrk(host, " 	/?#") == NULL;
 }
 
 // The instance a choice pins, or empty for the three built-in answers.
@@ -1074,7 +1159,7 @@ int ytmusic_instance_bases(char out[][YTMUSIC_SOURCE_MAX], int limit) {
 	if (configured[0]) {
 		char list[YTMUSIC_INSTANCE_LIST_MAX];
 		snprintf(list, sizeof(list), "%s", configured);
-		for (char *token = strtok(list, " ,;\t\r\n"); token; token = strtok(NULL, " ,;\t\r\n")) {
+		for (char *token = strtok(list, " ,;	\r\n"); token; token = strtok(NULL, " ,;	\r\n")) {
 			instance_add(out, &count, limit, token);
 		}
 		return count;
@@ -1519,16 +1604,16 @@ static void read_album(const json_doc_t *doc, int renderer, ytmusic_item_t *item
 	}
 	// A duration where the album should be: the page did not name one.
 	size_t len = strlen(album);
-	while (len > 0 && (album[len - 1] == ' ' || album[len - 1] == '\t')) album[--len] = '\0';
+	while (len > 0 && (album[len - 1] == ' ' || album[len - 1] == '	')) album[--len] = '\0';
 	char *start = album;
-	while (*start == ' ' || *start == '\t') start++;
+	while (*start == ' ' || *start == '	') start++;
 	if (!start[0] || (isdigit((unsigned char)start[0]) && strchr(start, ':'))) return;
 	snprintf(item->album, sizeof(item->album), "%s", start);
 }
 
 static bool is_bare_year(const char *s) {
 	if (!s) return false;
-	while (*s == ' ' || *s == '\t') s++;
+	while (*s == ' ' || *s == '	') s++;
 	if (strlen(s) != 4) return false;
 	for (int i = 0; i < 4; i++) {
 		if (!isdigit((unsigned char)s[i])) return false;
@@ -1586,14 +1671,14 @@ static void read_subtitle_from_runs(const json_doc_t *doc, int runs_arr, char *o
 		}
 
 		char *b = before_bullet;
-		while (*b == ' ' || *b == '\t') b++;
+		while (*b == ' ' || *b == '	') b++;
 		size_t blen = strlen(b);
-		while (blen > 0 && (b[blen - 1] == ' ' || b[blen - 1] == '\t')) b[--blen] = '\0';
+		while (blen > 0 && (b[blen - 1] == ' ' || b[blen - 1] == '	')) b[--blen] = '\0';
 
 		char *a = after_bullet;
-		while (*a == ' ' || *a == '\t') a++;
+		while (*a == ' ' || *a == '	') a++;
 		size_t alen = strlen(a);
-		while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '\t')) a[--alen] = '\0';
+		while (alen > 0 && (a[alen - 1] == ' ' || a[alen - 1] == '	')) a[--alen] = '\0';
 
 		if (is_release_type(b)) {
 			if (a[0] && !text_is_play_count(a) && !is_bare_year(a)) {
@@ -1613,9 +1698,9 @@ static void read_subtitle_from_runs(const json_doc_t *doc, int runs_arr, char *o
 		char t[YTMUSIC_NAME_MAX] = "";
 		if (json_obj_str(doc, json_at(doc, runs_arr, i), "text", t, sizeof(t)) && t[0]) {
 			char *trimmed = t;
-			while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
+			while (*trimmed == ' ' || *trimmed == '	') trimmed++;
 			size_t tlen = strlen(trimmed);
-			while (tlen > 0 && (trimmed[tlen - 1] == ' ' || trimmed[tlen - 1] == '\t')) trimmed[--tlen] = '\0';
+			while (tlen > 0 && (trimmed[tlen - 1] == ' ' || trimmed[tlen - 1] == '	')) trimmed[--tlen] = '\0';
 			if (trimmed[0] && !text_is_play_count(trimmed) && !is_release_type(trimmed) && !is_bare_year(trimmed)) {
 				snprintf(out, size, "%s", trimmed);
 				return;
@@ -1684,7 +1769,7 @@ static bool read_item(const json_doc_t *doc, int renderer, ytmusic_item_t *item)
 }
 
 static const char *skip_json_space(const char *p) {
-	while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+	while (*p == ' ' || *p == '	' || *p == '\r' || *p == '\n') p++;
 	return p;
 }
 
@@ -2489,6 +2574,35 @@ bool ytmusic_audio_url(const char *video_id, char *url, size_t url_size,
 		fprintf(stderr, "ytmusic: %.11s: %s had nothing (%s)\n", video_id, label,
 				reason[0] ? reason : "no reason given");
 	}
+	// Every built-in source failed. Try the live Invidious directory -- it
+	// returns API-enabled instances verified by the project, so a player with
+	// a fully stale list can still recover without a firmware update.
+	int dir_count = fetch_directory_instances();
+	if (dir_count > 0) {
+		pthread_mutex_lock(&directory_lock);
+		for (int i = 0; i < dir_count && i < YTMUSIC_SOURCES_MAX; i++) {
+			char dir_source[YTMUSIC_SOURCE_MAX];
+			snprintf(dir_source, sizeof(dir_source), "%s", directory_instances[i]);
+			pthread_mutex_unlock(&directory_lock);
+
+			char label[YTMUSIC_SOURCE_MAX], reason[192] = "";
+			source_label(dir_source, label, sizeof(label));
+			if (resolve_via(dir_source, video_id, url, url_size, duration, title, title_size,
+							artist, artist_size, relay_proxied, NULL, reason, sizeof(reason))) {
+				printf("ytmusic: %.11s: %s (from directory) served it\n", video_id, label);
+				return true;
+			}
+			url[0] = '\0';
+			if (relay_proxied) *relay_proxied = false;
+			if (reason[0]) snprintf(last, sizeof(last), "%s", reason);
+			fprintf(stderr, "ytmusic: %.11s: %s (directory) had nothing (%s)\n", video_id, label,
+					reason[0] ? reason : "no reason given");
+
+			pthread_mutex_lock(&directory_lock);
+		}
+		pthread_mutex_unlock(&directory_lock);
+	}
+
 	set_error(error, error_size, last[0] ? last : "ytmusic_no_source");
 	return false;
 }
@@ -2667,7 +2781,7 @@ static void mark_complete(const char *path, bool done) {
 // /tmp is still the answer when there is no card: the song is scratch, and a
 // player with no card at all should still play. SONIX_YTMUSIC_CACHE moves it,
 // which is what lets the host suite write it at all -- some Windows machines
-// refuse every create under \tmp, and a suite that cannot make the folder would
+// refuse every create under 	mp, and a suite that cannot make the folder would
 // have to skip the download checks it exists to make.
 #define YTMUSIC_CACHE_DIR ".local/ytmusic-cache"
 
@@ -2931,7 +3045,7 @@ static bool download_ranged(const char *url, const char *part, uint64_t from, ui
 			if (n) memcpy(why, body, n);
 			why[n] = '\0';
 			for (size_t k = 0; k < n; k++) {
-				if (why[k] == '\r' || why[k] == '\n' || why[k] == '\t') why[k] = ' ';
+				if (why[k] == '\r' || why[k] == '\n' || why[k] == '	') why[k] = ' ';
 			}
 			fprintf(stderr, "http: media answered %d: %s\n", status, n ? why : "(no body)");
 		}
