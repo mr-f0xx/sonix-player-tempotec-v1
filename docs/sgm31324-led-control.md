@@ -28,8 +28,7 @@ dim base and the selected brightness as the ceiling; at brightness 1 there
 is only one lit step, so the styles move between dark and that step. Bass
 Pulse and Energy Glow keep the sample-rate colour: yellow at ≤48 kHz
 (including 44.1 kHz), aqua above 48 through 192 kHz, and orange above 192 kHz.
-DSD stays steady white in all styles. USB DAC and Bluetooth receiver
-indicators remain unchanged.
+DSD stays steady white in all styles, including DoP identified on the USB DAC input. USB DAC PCM and Bluetooth receiver indicators remain unchanged.
 
 **Event notices** work with any Smart LED style: three short red blinks
 accompany the normal 5% battery warning, and two green blinks confirm

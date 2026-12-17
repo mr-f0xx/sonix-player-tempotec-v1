@@ -31,9 +31,9 @@ static const char *extension(const subsonic_entry_t *track, subsonic_quality_t q
 	if (q.format == SUBSONIC_FORMAT_OPUS) {
 		return "opus";
 	}
-	// Raw means the original compressed file. Only forward-readable, light
-	// codecs belong on this bridge. MP4/DSD/APE/Vorbis need another transport
-	// or costly decoding and must be transcoded by the server instead.
+	// Raw means the original file, not PCM. Only formats with a streaming
+	// decoder belong on this bridge. DSD is unpacked directly into DoP; MP4,
+	// APE and Vorbis still need another transport or server-side transcoding.
 	if (strcasecmp(track->suffix, "flac") == 0) {
 		return "flac";
 	}
@@ -42,6 +42,12 @@ static const char *extension(const subsonic_entry_t *track, subsonic_quality_t q
 	}
 	if (strcasecmp(track->suffix, "opus") == 0) {
 		return "opus";
+	}
+	if (strcasecmp(track->suffix, "dsf") == 0) {
+		return "dsf";
+	}
+	if (strcasecmp(track->suffix, "dff") == 0) {
+		return "dff";
 	}
 	return NULL;
 }

@@ -159,6 +159,7 @@ static bool s_bt_receiver;	 // Bluetooth receiver mode is on
 static bool s_dac_active;	 // DAC mode is on: the gadget is up
 static bool s_dac_streaming; // ...and the computer is actually sending audio
 static int s_dac_rate;
+static bool s_dac_dsd;
 
 static bool s_led_enabled = true; // the LED master switch, with its charge exception
 static bool s_stealth;
@@ -787,9 +788,9 @@ static void apply(void) {
 	} else if (s_dac_streaming && s_dac_rate > 0) {
 		// In DAC mode nothing plays through audio.c, so s_playing is false and
 		// the LED went dark twenty seconds after the screen did -- with the
-		// computer still sending music. The rate the host chose gets the same
-		// colour a local PCM track of that rate would.
-		state = rate_state(s_dac_rate, false);
+		// computer still sending music. PCM follows the host's chosen rate;
+		// DoP follows its explicit DSD flag, not the PCM carrier rate.
+		state = rate_state(s_dac_rate, s_dac_dsd);
 	} else if (s_wifi_transfer) {
 		// A Wi-Fi transfer is running: its light stays lit even with the screen
 		// off, since it is the only sign the server is running, and it
@@ -904,13 +905,14 @@ void led_update_playback(bool playing, int sample_rate, bool podcast, bool dsd) 
 	apply();
 }
 
-void led_set_dac(bool active, bool streaming, int sample_rate) {
-	if (active == s_dac_active && streaming == s_dac_streaming && sample_rate == s_dac_rate) {
+void led_set_dac(bool active, bool streaming, int sample_rate, bool dsd) {
+	if (active == s_dac_active && streaming == s_dac_streaming && sample_rate == s_dac_rate && dsd == s_dac_dsd) {
 		return;
 	}
 	s_dac_active = active;
 	s_dac_streaming = streaming;
 	s_dac_rate = sample_rate;
+	s_dac_dsd = dsd;
 	apply();
 }
 
