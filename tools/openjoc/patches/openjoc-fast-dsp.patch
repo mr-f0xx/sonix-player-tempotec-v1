@@ -1,0 +1,2963 @@
+diff --git a/crates/openjoc-api/src/binaural.rs b/crates/openjoc-api/src/binaural.rs
+index c73bb9c..821d3b7 100644
+--- a/crates/openjoc-api/src/binaural.rs
++++ b/crates/openjoc-api/src/binaural.rs
+@@ -353,6 +353,7 @@ impl BinauralState {
+             logical_start_sample,
+             sample_count,
+             channels: vec![left, right],
++            channels_f32: None,
+         })
+     }
+ 
+@@ -411,6 +412,7 @@ impl BinauralState {
+             logical_start_sample,
+             sample_count,
+             channels: vec![left, right],
++            channels_f32: None,
+         }))
+     }
+ 
+@@ -462,6 +464,7 @@ impl BinauralState {
+                 logical_start_sample: cursor,
+                 sample_count: count,
+                 channels: vec![left, right],
++                channels_f32: None,
+             });
+             cursor = cursor.saturating_add(count as u64);
+         }
+diff --git a/crates/openjoc-api/src/flat7_speaker.rs b/crates/openjoc-api/src/flat7_speaker.rs
+index 3cc381a..8e0c6e7 100644
+--- a/crates/openjoc-api/src/flat7_speaker.rs
++++ b/crates/openjoc-api/src/flat7_speaker.rs
+@@ -1,11 +1,11 @@
+ //! Causal PCM and OAMD adaptation for the Flat7 point renderer.
+ 
+ use crate::OpenJocError;
+-use openjoc_eac3::ChannelLocation;
+-use openjoc_joc::FLAT7_QMF_LATENCY_SAMPLES;
++use openjoc_eac3::{ChannelLocation, DecodedAccessUnitPcm};
++use openjoc_joc::{Complex32, FLAT7_QMF_LATENCY_SAMPLES, StereoQmfRenderer};
+ use openjoc_render::{
+     CartesianPosition, FLAT7_POINT_CHANNEL_IDENTITIES, Flat7PointEvent, Flat7PointPanning,
+-    Flat7PointRenderer, Flat7PointRows, SampleDelay, flat7_point_channel_index,
++    Flat7PointRenderer, Flat7PointRows, FinalLinkedGain, SampleDelay, flat7_point_channel_index,
+     flat7_point_leaves_silent,
+ };
+ #[cfg(test)]
+@@ -22,6 +22,8 @@ pub(super) struct Flat7Speaker {
+     lfe: SampleDelay,
+     bed: Vec<SampleDelay>,
+     row_delays: Vec<SampleDelay>,
++    stereo_mixer: StereoQmfRenderer,
++    stereo_limiter: FinalLinkedGain,
+ }
+ 
+ impl Default for Flat7Speaker {
+@@ -51,6 +53,9 @@ impl Flat7Speaker {
+             // The reconstruction rows already arrive aligned with each other;
+             // only the base LFE waits for the filterbank latency.
+             row_delays: (0..15).map(|_| SampleDelay::new(0)).collect(),
++            stereo_mixer: StereoQmfRenderer::new(),
++            stereo_limiter: FinalLinkedGain::new(48_000, 32, &[true, true])
++                .expect("the 48 kHz, 32-sample stereo linked gain row is supported"),
+         }
+     }
+ }
+@@ -105,6 +110,47 @@ fn point_positions(updates: &[MetadataUpdate]) -> Option<(usize, [CartesianPosit
+ }
+ 
+ impl Flat7Speaker {
++    /// Mixes the 15 QMF reconstruction rows directly into stereo and
++    /// synthesizes only the two output channels.
++    pub(super) fn render_qmf_stereo(
++        &mut self,
++        rows: &[Vec<[Complex32; 64]>],
++        base: &DecodedAccessUnitPcm,
++        event: &Flat7PointEvent,
++    ) -> Result<Vec<Vec<f32>>, OpenJocError> {
++        if rows.len() != 15 || rows.iter().any(|row| row.len() != 24) {
++            return Err(OpenJocError::Render(
++                "invalid QMF rows for the Flat7 stereo presentation".into(),
++            ));
++        }
++        let weights = self
++            .renderer
++            .qmf_stereo_weights(Some(event))
++            .map_err(|error| OpenJocError::Render(error.to_string()))?;
++        let mut left = vec![0.0_f32; 1536];
++        let mut right = vec![0.0_f32; 1536];
++        self.stereo_mixer
++            .render(rows, &weights, &mut left, &mut right);
++        if !base.dialnorm_is_unity() {
++            base.apply_dialnorm_to_f32_samples(&mut left);
++            base.apply_dialnorm_to_f32_samples(&mut right);
++        }
++        let mut block = [[0.0_f32; 2]; 32];
++        for block_index in 0..(left.len() / 32) {
++            let offset = block_index * 32;
++            for sample in 0..32 {
++                block[sample][0] = left[offset + sample];
++                block[sample][1] = right[offset + sample];
++            }
++            self.stereo_limiter.process_stereo_block(&mut block);
++            for sample in 0..32 {
++                left[offset + sample] = block[sample][0];
++                right[offset + sample] = block[sample][1];
++            }
++        }
++        Ok(vec![left, right])
++    }
++
+     /// Renders one causal access unit in
+     /// [`openjoc_render::FLAT7_POINT_CHANNEL_IDENTITIES`] order.
+     pub(super) fn render(
+@@ -115,7 +161,7 @@ impl Flat7Speaker {
+         bed_source: &[Vec<f64>],
+         locations: &[ChannelLocation],
+         event: &Flat7PointEvent,
+-    ) -> Result<Vec<Vec<f64>>, OpenJocError> {
++    ) -> Result<Vec<Vec<f32>>, OpenJocError> {
+         if rows.len() != 15 || lfe.len() != 1536 || rows.iter().any(|row| row.len() != lfe.len()) {
+             return Err(OpenJocError::Render(
+                 "invalid Flat7 causal speaker frame".into(),
+@@ -145,29 +191,42 @@ impl Flat7Speaker {
+             row_delays,
+             ..
+         } = self;
+-        let bed_index: Vec<Option<usize>> = locations
+-            .iter()
+-            .map(|location| bed_channel(*location))
+-            .collect();
+-        let mut bed = vec![[0.0_f32; FLAT7_POINT_CHANNEL_IDENTITIES.len()]; lfe.len()];
+-        for (channel, index) in bed_source.iter().zip(&bed_index) {
+-            let Some(index) = *index else { continue };
+-            let delay = &mut bed_delays[index];
+-            for (frame, sample) in bed.iter_mut().zip(channel.iter()) {
+-                frame[index] = delay.process_sample(*sample) as f32;
++        let has_bed = !bed_source.is_empty();
++        let bed = if has_bed {
++            let bed_index: Vec<Option<usize>> = locations
++                .iter()
++                .map(|location| bed_channel(*location))
++                .collect();
++            let mut bed = vec![[0.0_f32; FLAT7_POINT_CHANNEL_IDENTITIES.len()]; lfe.len()];
++            for (channel, index) in bed_source.iter().zip(&bed_index) {
++                let Some(index) = *index else { continue };
++                let delay = &mut bed_delays[index];
++                for (frame, sample) in bed.iter_mut().zip(channel.iter()) {
++                    frame[index] = delay.process_sample(*sample) as f32;
++                }
+             }
+-        }
++            bed
++        } else {
++            Vec::new()
++        };
++        let rows_delayed = row_delays.iter().any(|delay| delay.delay_samples() != 0);
+         let input: Vec<_> = lfe
+             .iter()
+             .enumerate()
+             .map(|(i, &sample)| {
+                 let mut lanes = [0.0; 16];
+                 lanes[0] = lfe_delay.process_sample(sample) as f32;
+-                for (lane, (row, delay)) in lanes[1..]
+-                    .iter_mut()
+-                    .zip(rows.iter().zip(row_delays.iter_mut()))
+-                {
+-                    *lane = delay.process_sample(row[i]) as f32;
++                if rows_delayed {
++                    for (lane, (row, delay)) in lanes[1..]
++                        .iter_mut()
++                        .zip(rows.iter().zip(row_delays.iter_mut()))
++                    {
++                        *lane = delay.process_sample(row[i]) as f32;
++                    }
++                } else {
++                    for (lane, row) in lanes[1..].iter_mut().zip(rows.iter()) {
++                        *lane = row[i] as f32;
++                    }
+                 }
+                 lanes
+             })
+@@ -207,13 +266,18 @@ impl Flat7Speaker {
+             );
+         }
+         let output = renderer
+-            .render_access_unit_split(&input, quadrature.as_deref(), Some(&bed), Some(event))
++            .render_access_unit_split(
++                &input,
++                quadrature.as_deref(),
++                has_bed.then_some(bed.as_slice()),
++                Some(event),
++            )
+             .map_err(|error| OpenJocError::Render(error.to_string()))?;
+         let mut channels =
+             vec![Vec::with_capacity(output.len()); FLAT7_POINT_CHANNEL_IDENTITIES.len()];
+         for frame in output {
+             for (channel, sample) in channels.iter_mut().zip(frame) {
+-                channel.push(f64::from(sample));
++                channel.push(sample);
+             }
+         }
+         Ok(channels)
+diff --git a/crates/openjoc-api/src/lib.rs b/crates/openjoc-api/src/lib.rs
+index 283a24f..ccc2a16 100644
+--- a/crates/openjoc-api/src/lib.rs
++++ b/crates/openjoc-api/src/lib.rs
+@@ -1107,6 +1107,7 @@ struct RenderedBlock {
+     logical_start_sample: u64,
+     sample_count: usize,
+     channels: Vec<Vec<f64>>,
++    channels_f32: Option<Vec<Vec<f32>>>,
+ }
+ 
+ #[derive(Clone, Debug)]
+@@ -1146,6 +1147,7 @@ struct SpeakerRenderer {
+     /// not allocate the in-phase and quadrature rows for every frame.
+     flat7_row_scratch: Vec<Vec<f64>>,
+     flat7_quadrature_scratch: Vec<Vec<f64>>,
++    stereo_fold: bool,
+     #[cfg(not(target_arch = "wasm32"))]
+     render_timing: render_timing::SpeakerTimingState,
+ }
+diff --git a/crates/openjoc-api/src/session.rs b/crates/openjoc-api/src/session.rs
+index 0d69840..b2ebfc9 100644
+--- a/crates/openjoc-api/src/session.rs
++++ b/crates/openjoc-api/src/session.rs
+@@ -1147,6 +1147,12 @@ impl OpenJocSession {
+                 try_profile(JocValidationProfile::ObservedVendorCompat)
+             }
+             ValidationProfile::Auto => {
++                // The profile is a stream property. Once the first frame has
++                // selected one, reuse it instead of re-parsing the carrier
++                // twice on every frame.
++                if let Some(profile) = self.selected_profile {
++                    return try_profile(profile);
++                }
+                 let parsed = parse_joc_access_unit(stream, frames, unit)?.ok_or_else(|| {
+                     OpenJocError::InvalidPacket("JOC metadata is absent".to_owned())
+                 })?;
+@@ -1164,7 +1170,21 @@ impl OpenJocSession {
+                         });
+                     }
+                 }
+-                try_profile(JocValidationProfile::ObservedVendorCompat)
++                let metadata =
++                    validate_joc_access_unit(&parsed, JocValidationProfile::ObservedVendorCompat)?;
++                let oamd_proof = ParsedOamdProof::parse_with_profile(
++                    &metadata.oamd,
++                    self.config.oamd,
++                    OamdParseProfile::ObservedVendorCompat,
++                    OAMD_PAYLOAD_ID,
++                )
++                .map_err(|error| OpenJocError::Decode(error.to_string()))?;
++                Ok(SelectedMetadata {
++                    metadata,
++                    profile: JocValidationProfile::ObservedVendorCompat,
++                    oamd_profile: OamdParseProfile::ObservedVendorCompat,
++                    oamd_proof,
++                })
+             }
+         }
+     }
+@@ -1255,29 +1275,56 @@ impl OpenJocSession {
+     }
+ 
+     fn to_pcm_frame(&self, frame: &RenderedBlock) -> Result<OpenJocPcmFrame, OpenJocError> {
+-        let channels = frame.channels.len();
+         let samples = frame.sample_count;
+         let (layout_name, labels) = self.output_layout_info();
+-        if channels != labels.len()
+-            || frame
+-                .channels
+-                .iter()
+-                .any(|channel| channel.len() != samples)
+-        {
+-            return Err(OpenJocError::Render(
+-                "renderer returned inconsistent PCM shape".to_owned(),
+-            ));
+-        }
+-        let mut interleaved = Vec::with_capacity(samples.saturating_mul(channels));
+-        for sample in 0..samples {
+-            for channel in &frame.channels {
+-                let value = channel[sample];
+-                if !value.is_finite() {
+-                    return Err(OpenJocError::Render(
+-                        "renderer returned non-finite PCM".to_owned(),
+-                    ));
++        let mut interleaved;
++        let channels;
++        if let Some(channels_f32) = &frame.channels_f32 {
++            channels = channels_f32.len();
++            if channels != labels.len()
++                || channels_f32
++                    .iter()
++                    .any(|channel| channel.len() != samples)
++            {
++                return Err(OpenJocError::Render(
++                    "renderer returned inconsistent PCM shape".to_owned(),
++                ));
++            }
++            interleaved = Vec::with_capacity(samples.saturating_mul(channels));
++            for sample in 0..samples {
++                for channel in channels_f32 {
++                    let value = channel[sample];
++                    if !value.is_finite() {
++                        return Err(OpenJocError::Render(
++                            "renderer returned non-finite PCM".to_owned(),
++                        ));
++                    }
++                    interleaved.push(value);
++                }
++            }
++        } else {
++            channels = frame.channels.len();
++            if channels != labels.len()
++                || frame
++                    .channels
++                    .iter()
++                    .any(|channel| channel.len() != samples)
++            {
++                return Err(OpenJocError::Render(
++                    "renderer returned inconsistent PCM shape".to_owned(),
++                ));
++            }
++            interleaved = Vec::with_capacity(samples.saturating_mul(channels));
++            for sample in 0..samples {
++                for channel in &frame.channels {
++                    let value = channel[sample];
++                    if !value.is_finite() {
++                        return Err(OpenJocError::Render(
++                            "renderer returned non-finite PCM".to_owned(),
++                        ));
++                    }
++                    interleaved.push(value as f32);
+                 }
+-                interleaved.push(value as f32);
+             }
+         }
+         let pts_samples = self
+@@ -1308,6 +1355,8 @@ impl OpenJocSession {
+                 "Binaural stereo".to_owned(),
+                 vec!["Left Ear".to_owned(), "Right Ear".to_owned()],
+             )
++        } else if self.speaker.stereo_fold() {
++            ("Stereo".to_owned(), vec!["L".to_owned(), "R".to_owned()])
+         } else {
+             let layout = self.speaker.layout_info();
+             (layout.name, layout.labels)
+diff --git a/crates/openjoc-api/src/speaker.rs b/crates/openjoc-api/src/speaker.rs
+index 32eb38c..c48f4b6 100644
+--- a/crates/openjoc-api/src/speaker.rs
++++ b/crates/openjoc-api/src/speaker.rs
+@@ -66,6 +66,9 @@ impl SpeakerRenderer {
+             physical_speakers,
+             std::env::var_os("OPENJOC_POINT_PANNING").as_deref(),
+         );
++        let stereo_fold = std::env::var_os("OPENJOC_FAST_DSP").is_some()
++            && std::env::var_os("OPENJOC_STEREO_FOLD").is_some()
++            && matches!(panning_policy, SpeakerPanning::Automatic | SpeakerPanning::Legacy);
+         Self {
+             assembler: BridgeControlAssembler::new_with_base_projection(
+                 64,
+@@ -91,6 +94,7 @@ impl SpeakerRenderer {
+             flat7_point: None,
+             flat7_row_scratch: Vec::new(),
+             flat7_quadrature_scratch: Vec::new(),
++            stereo_fold,
+             #[cfg(not(target_arch = "wasm32"))]
+             render_timing: super::render_timing::SpeakerTimingState::default(),
+         }
+@@ -118,6 +122,10 @@ impl SpeakerRenderer {
+         self.layout.semantic_channel_layout()
+     }
+ 
++    pub(super) fn stereo_fold(&self) -> bool {
++        self.stereo_fold
++    }
++
+     fn uses_compatibility_stereo(&self, frame: &DecodedPayloadFrame) -> bool {
+         self.common_profile_stereo_enabled
+             && self.panning_policy != SpeakerPanning::Objects
+@@ -174,7 +182,8 @@ impl SpeakerRenderer {
+             && (splice_tail.is_none() || self.final_linked_gain.is_none())
+             && flat7_speaker::point_layout(&self.layout).is_some();
+         let flat7_rows = frame.uses_flat7_qmf()
+-            && frame.decoded.reconstruction_basis.rows.len() == 15
++            && (frame.decoded.reconstruction_basis.rows.len() == 15
++                || frame.decoded.reconstruction_qmf32.len() == 15)
+             && base.lfe.is_some();
+         let use_legacy = self.panning_policy.uses_legacy_presentation();
+         #[cfg(not(target_arch = "wasm32"))]
+@@ -295,7 +304,13 @@ impl SpeakerRenderer {
+                 "the Flat7 point presentation does not own this speaker layout".to_owned(),
+             )
+         })?;
+-        let calibrated_base = base.with_dialnorm_applied();
++        let calibrated_owned;
++        let calibrated_base = if base.dialnorm_is_unity() {
++            base
++        } else {
++            calibrated_owned = base.with_dialnorm_applied();
++            &calibrated_owned
++        };
+         let lfe = calibrated_base.lfe.as_deref().ok_or_else(|| {
+             OpenJocError::Render(
+                 "the Flat7 point presentation requires an internal base LFE plane".to_owned(),
+@@ -303,16 +318,26 @@ impl SpeakerRenderer {
+         })?;
+         // The scratch planes are reused across access units; the rows are
+         // copied and calibrated in place instead of cloned per frame.
++        let identity_calibration = base.dialnorm_is_unity();
+         let mut rows = core::mem::take(&mut self.flat7_row_scratch);
+-        load_plane(&mut rows, &frame.decoded.reconstruction_basis.rows, base);
++        let rows_ref: &[Vec<f64>] = if identity_calibration {
++            &frame.decoded.reconstruction_basis.rows
++        } else {
++            load_plane(&mut rows, &frame.decoded.reconstruction_basis.rows, base);
++            &rows
++        };
+         // The quadrature plane carries the same object signal, so it needs the
+         // same calibration; leaving it uncalibrated tilts the surround level.
+         let mut quadrature_rows = core::mem::take(&mut self.flat7_quadrature_scratch);
+-        load_plane(
+-            &mut quadrature_rows,
+-            &frame.decoded.quadrature_basis.rows,
+-            base,
+-        );
++        if !frame.decoded.quadrature_basis.rows.is_empty() {
++            load_plane(
++                &mut quadrature_rows,
++                &frame.decoded.quadrature_basis.rows,
++                base,
++            );
++        } else {
++            quadrature_rows.clear();
++        }
+         let latency = self.timeline.active_qmf_latency_samples();
+         let state = self.flat7_point.get_or_insert_with(|| {
+             flat7_speaker::Flat7Speaker::new(
+@@ -321,6 +346,23 @@ impl SpeakerRenderer {
+                 self.panning_policy == SpeakerPanning::Phase,
+             )
+         });
++        if frame.decoded.reconstruction_qmf32.len() == 15
++            && plan.rows != openjoc_render::Flat7PointRows::FrontOnly
++            && frame.decoded.quadrature_basis.rows.is_empty()
++        {
++            let rendered = state.render_qmf_stereo(
++                &frame.decoded.reconstruction_qmf32,
++                base,
++                event,
++            )?;
++            return Ok(RenderedBlock {
++                sample_rate: frame.sample_rate,
++                logical_start_sample: frame.sample_range.start_sample,
++                sample_count: lfe.len(),
++                channels: Vec::new(),
++                channels_f32: Some(rendered),
++            });
++        }
+         // The base plane of this presentation is the carrier input, not a bed
+         // to re-add: the reconstruction rows already carry the whole object
+         // presentation, and summing the carriers back in double-counts it.
+@@ -371,7 +413,7 @@ impl SpeakerRenderer {
+         #[cfg(not(target_arch = "wasm32"))]
+         let spatial_start = super::decode_timing::start(self.render_timing.enabled);
+         let rendered = state.render(
+-            &rows,
++            rows_ref,
+             &quadrature_rows,
+             lfe,
+             bed_source,
+@@ -387,17 +429,22 @@ impl SpeakerRenderer {
+         self.flat7_row_scratch = rows;
+         self.flat7_quadrature_scratch = quadrature_rows;
+         let rendered = rendered?;
+-        let empty = vec![0.0; lfe.len()];
+-        let channels = plan
++        let mut rendered: Vec<Option<Vec<f32>>> = rendered.into_iter().map(Some).collect();
++        let channels_f32 = plan
+             .order
+             .into_iter()
+-            .map(|source| source.map_or_else(|| empty.clone(), |index| rendered[index].clone()))
++            .map(|source| {
++                source
++                    .and_then(|index| rendered.get_mut(index).and_then(Option::take))
++                    .unwrap_or_else(|| vec![0.0_f32; lfe.len()])
++            })
+             .collect();
+         Ok(RenderedBlock {
+             sample_rate: frame.sample_rate,
+             logical_start_sample: frame.sample_range.start_sample,
+             sample_count: lfe.len(),
+-            channels,
++            channels: Vec::new(),
++            channels_f32: Some(channels_f32),
+         })
+     }
+ 
+@@ -672,6 +719,7 @@ impl SpeakerRenderer {
+             logical_start_sample,
+             sample_count,
+             channels,
++            channels_f32: None,
+         })
+     }
+ 
+@@ -762,6 +810,7 @@ impl SpeakerRenderer {
+                     logical_start_sample: self.expected_sample,
+                     sample_count: FINAL_LINKED_GAIN_BLOCK_SAMPLES,
+                     channels,
++                    channels_f32: None,
+                 });
+             }
+         }
+diff --git a/crates/openjoc-api/src/tests.rs b/crates/openjoc-api/src/tests.rs
+index 00baff0..6b58240 100644
+--- a/crates/openjoc-api/src/tests.rs
++++ b/crates/openjoc-api/src/tests.rs
+@@ -614,6 +614,7 @@ fn binaural_probe_frame(channels: usize, count: usize, start: u64) -> RenderedBl
+                     .collect()
+             })
+             .collect(),
++        channels_f32: None,
+     }
+ }
+ 
+@@ -1466,6 +1467,7 @@ fn resampled_lfe_delay_survives_short_input_tail_and_reset() {
+                     logical_start_sample: start,
+                     sample_count: 1,
+                     channels,
++                    channels_f32: None,
+                 })
+                 .unwrap();
+             actual.extend(block.channels[0].iter().copied());
+diff --git a/crates/openjoc-cli/src/joc_render.rs b/crates/openjoc-cli/src/joc_render.rs
+index 36eea56..0a92319 100644
+--- a/crates/openjoc-cli/src/joc_render.rs
++++ b/crates/openjoc-cli/src/joc_render.rs
+@@ -3353,6 +3353,7 @@ mod tests {
+             oamd,
+             decoded: DecodedJocFrame {
+                 reconstruction_qmf: Vec::new(),
++                reconstruction_qmf32: Vec::new(),
+                 reconstruction_basis: ReconstructionBasis {
+                     rows: vec![vec![6.0; samples]],
+                 },
+@@ -3443,6 +3444,7 @@ mod tests {
+             },
+             decoded: DecodedJocFrame {
+                 reconstruction_qmf: Vec::new(),
++                reconstruction_qmf32: Vec::new(),
+                 reconstruction_basis: ReconstructionBasis {
+                     rows: vec![vec![500.0; samples]; usize::from(objects)],
+                 },
+diff --git a/crates/openjoc-eac3/src/access_unit.rs b/crates/openjoc-eac3/src/access_unit.rs
+index e04347a..3e87453 100644
+--- a/crates/openjoc-eac3/src/access_unit.rs
++++ b/crates/openjoc-eac3/src/access_unit.rs
+@@ -124,6 +124,37 @@ impl DecodedAccessUnitPcm {
+         state.apply_to_samples(&mut samples[start..]);
+     }
+ 
++    /// Whether every calibration segment in this access unit is unity gain.
++    #[must_use]
++    pub fn dialnorm_is_unity(&self) -> bool {
++        self.dialnorm.linear_gain() == 1.0
++            && self
++                .dialnorm_segments
++                .iter()
++                .all(|segment| segment.state.linear_gain() == 1.0)
++    }
++
++    /// Applies the same per-syncframe calibration to one f32 plane.
++    pub fn apply_dialnorm_to_f32_samples(&self, samples: &mut [f32]) {
++        let mut start = 0;
++        let mut state = self.dialnorm;
++        for segment in &self.dialnorm_segments {
++            let end = usize::from(segment.start_sample)
++                .min(samples.len())
++                .max(start);
++            let gain = state.linear_gain() as f32;
++            for sample in &mut samples[start..end] {
++                *sample *= gain;
++            }
++            start = end;
++            state = segment.state;
++        }
++        let gain = state.linear_gain() as f32;
++        for sample in &mut samples[start..] {
++            *sample *= gain;
++        }
++    }
++
+     /// Validates the channel sets admitted by TS 103 420 Table 47.
+     ///
+     /// The lower-level E-AC-3 assembler intentionally remains able to
+diff --git a/crates/openjoc-eac3/src/audio_block.rs b/crates/openjoc-eac3/src/audio_block.rs
+index cacd281..31650be 100644
+--- a/crates/openjoc-eac3/src/audio_block.rs
++++ b/crates/openjoc-eac3/src/audio_block.rs
+@@ -1407,11 +1407,12 @@ pub(crate) fn decode_audio_frame_pcm_with_policy_override_and_timing(
+     paired_dither: Option<&mut PairedDitherBank>,
+     mut timing: Option<&mut Eac3DecodeStageTiming>,
+ ) -> Result<DecodedAudioPcm, Eac3Error> {
+-    let single_precision = paired_dither.is_some()
+-        && matches!(
+-            policy.dynamic_range_control(),
+-            DynamicRangeControl::Disabled
+-        );
++    let single_precision = crate::fast_dsp_enabled()
++        || (paired_dither.is_some()
++            && matches!(
++                policy.dynamic_range_control(),
++                DynamicRangeControl::Disabled
++            ));
+     let blocks = decode_audio_blocks_until(
+         bytes,
+         dither_values,
+@@ -1730,7 +1731,7 @@ impl AudioPcmSynthesizer {
+                                 &coefficients,
+                                 &mut lfe_delay,
+                                 false,
+-                                true,
++                                !crate::fast_dsp_enabled(),
+                             ))
+                         },
+                     )?;
+diff --git a/crates/openjoc-eac3/src/lib.rs b/crates/openjoc-eac3/src/lib.rs
+index 4957bfb..9693516 100644
+--- a/crates/openjoc-eac3/src/lib.rs
++++ b/crates/openjoc-eac3/src/lib.rs
+@@ -48,6 +48,11 @@ mod transform;
+ 
+ use ac3::validate_ac3_crc;
+ 
++pub(crate) fn fast_dsp_enabled() -> bool {
++    static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *FAST.get_or_init(|| std::env::var_os("OPENJOC_FAST_DSP").is_some())
++}
++
+ pub use access_unit::{
+     ChannelLocation, DecodedAccessUnitPcm, DecodedJocAccessUnitPcm, JocAccessUnitPcmDecoder,
+     JocAccessUnitProfile, inspect_channel_locations, inspect_programme_channels,
+@@ -1224,7 +1229,6 @@ fn parse_ac3_header_reader(bits: &mut BitReader<'_>) -> Result<SyncframeHeader,
+     };
+     let frame_size_code = read_u8(bits, 6)?;
+     let bitstream_id = read_u8(bits, 5)?;
+-    bsi_stage_trace(bits, "header");
+     let frame_words = FRAME_SIZE_WORDS
+         .get(usize::from(frame_size_code))
+         .and_then(|sizes| sizes.get(usize::from(sample_rate_code)))
+@@ -1310,9 +1314,6 @@ pub fn parse_bsi(bytes: &[u8]) -> Result<BitstreamInformation, Eac3Error> {
+         });
+     }
+     let mut bits = BitReader::new(&bytes[..header.frame_size]);
+-    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+-        eprintln!("parse_bsi entry: {:?}", header.stream_type);
+-    }
+     if header.stream_type == StreamType::LegacyIndependent {
+         parse_ac3_bsi_reader(&mut bits)
+     } else {
+@@ -1402,7 +1403,6 @@ fn parse_ac3_bsi_reader(bits: &mut BitReader<'_>) -> Result<BitstreamInformation
+     } else {
+         None
+     };
+-    bsi_stage_trace(bits, "addbsi");
+     let map_center = |code: u8| match code {
+         0 => 4,
+         1 => 5,
+@@ -1443,16 +1443,7 @@ fn parse_ac3_bsi_reader(bits: &mut BitReader<'_>) -> Result<BitstreamInformation
+     })
+ }
+ 
+-fn bsi_stage_trace(bits: &BitReader<'_>, label: &str) {
+-    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+-        eprintln!("bsi {label}: remaining {}", bits.bits_remaining());
+-    }
+-}
+-
+ fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u8), Eac3Error> {
+-    if std::env::var_os("JOC_BSI_TRACE").is_some() {
+-        eprintln!("parse_bsi_reader entry");
+-    }
+     let (header, num_blocks_code) = parse_header_reader(bits)?;
+     let acmod = read_u8(bits, 3)?;
+     let lfe_on = bits.read_bit()?;
+@@ -1471,23 +1462,19 @@ fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u
+     } else {
+         None
+     };
+-    bsi_stage_trace(bits, "channel_map");
+     let downmix = if bits.read_bit()? {
+         parse_mixing_metadata(bits, header.stream_type, acmod, lfe_on, num_blocks_code)?
+     } else {
+         DownmixMetadata::default()
+     };
+-    bsi_stage_trace(bits, "downmix");
+     if bits.read_bit()? {
+         parse_informational_metadata(bits, acmod)?;
+     }
+-    bsi_stage_trace(bits, "informational");
+     let convsync = if header.stream_type == StreamType::Independent && num_blocks_code != 3 {
+         Some(bits.read_bit()?)
+     } else {
+         None
+     };
+-    bsi_stage_trace(bits, "convsync");
+     if header.stream_type == StreamType::ConvertedIndependent {
+         let block_id = num_blocks_code == 3 || bits.read_bit()?;
+         if block_id {
+@@ -1504,7 +1491,6 @@ fn parse_bsi_reader(bits: &mut BitReader<'_>) -> Result<(BitstreamInformation, u
+     } else {
+         None
+     };
+-    bsi_stage_trace(bits, "eac3_addbsi");
+     Ok((
+         BitstreamInformation {
+             header,
+@@ -2765,7 +2751,16 @@ fn parse_joc_access_unit_impl(
+             }
+         }
+         if include_skip_fields {
+-            inspect_skip_joc_carriers(frame, frame_index, &mut found)?;
++            let parsed_frame = parse_audio_frame(frame)?;
++            if parsed_frame.bsi.header.stream_type == StreamType::LegacyIndependent {
++                validate_ac3_crc(frame)?;
++            } else if parsed_frame.syntax.skip_field() {
++                if let Some(parsed) = scan_skip_joc_carrier(frame)? {
++                    register_joc_carrier(&mut found, frame_index, parsed)?;
++                } else {
++                    inspect_skip_joc_carriers(frame, frame_index, &mut found)?;
++                }
++            }
+         }
+     }
+     let Some((carrier_frame, parsed)) = found else {
+@@ -2822,6 +2817,112 @@ fn register_joc_carrier(
+     Ok(())
+ }
+ 
++/// Finds a JOC EMDF carrier in a frame's skip fields without walking the
++/// audio-block mantissa syntax. The EMDF synchronization word is unique enough
++/// in practice; any ambiguity or parse failure falls back to the full walk.
++const fn build_b0_mask() -> [u8; 256] {
++    let mut table = [0_u8; 256];
++    let mut b = 0_usize;
++    while b < 256 {
++        let mut mask = 0_u8;
++        let mut k = 0_usize;
++        while k < 8 {
++            let mask_hi = (1_u16 << (8 - k)) - 1;
++            let target_hi = 0x5838_u16 >> (8 + k);
++            if ((b as u16) & mask_hi) == target_hi {
++                mask |= 1 << k;
++            }
++            k += 1;
++        }
++        table[b] = mask;
++        b += 1;
++    }
++    table
++}
++
++const fn build_ctz() -> [u8; 256] {
++    let mut table = [0_u8; 256];
++    let mut value = 1_usize;
++    while value < 256 {
++        table[value] = value.trailing_zeros() as u8;
++        value += 1;
++    }
++    table
++}
++
++static B0_MASK: [u8; 256] = build_b0_mask();
++static CTZ: [u8; 256] = build_ctz();
++
++/// Finds a JOC EMDF carrier in a frame's skip fields without walking the
++/// audio-block mantissa syntax. The EMDF synchronization word is unique enough
++/// in practice; any ambiguity or parse failure falls back to the full walk.
++fn scan_skip_joc_carrier(frame: &[u8]) -> Result<Option<ParsedEmdf>, Eac3Error> {
++    let header = parse_syncframe_header(frame)?;
++    if header.frame_size > frame.len() {
++        return Ok(None);
++    }
++    let frame = &frame[..header.frame_size];
++    let total_bits = frame.len() * 8;
++    let mut found: Option<ParsedEmdf> = None;
++    let mut saw_malformed = false;
++    let mut i = 0_usize;
++    while i + 1 < frame.len() {
++        let b0 = frame[i];
++        let mut mask = B0_MASK[b0 as usize];
++        while mask != 0 {
++            let k = CTZ[mask as usize] as usize;
++            mask &= mask - 1;
++            let start = i * 8 + k;
++            if start + 16 > total_bits {
++                continue;
++            }
++            let b1 = frame[i + 1];
++            if b1 != ((0x5838_u16 >> k) & 0xff) as u8 {
++                continue;
++            }
++            let b2 = if i + 2 < frame.len() { frame[i + 2] } else { 0 };
++            if ((b2 as u16) >> (8 - k)) != (0x5838_u16 & ((1_u16 << k) - 1)) {
++                continue;
++            }
++            let byte_idx = start >> 3;
++            let bit_off = start & 7;
++            let extract = |index: usize| -> u8 {
++                let hi = if index < frame.len() { frame[index] } else { 0 };
++                let lo = if index + 1 < frame.len() { frame[index + 1] } else { 0 };
++                (((hi as u16) << 8 | lo as u16) >> (8 - bit_off)) as u8
++            };
++            let declared = u16::from_be_bytes([extract(byte_idx + 2), extract(byte_idx + 3)]) as usize;
++            let need = 4 + declared;
++            let avail = (total_bits - start).div_ceil(8);
++            let copy_len = need.min(avail);
++            let mut bytes = vec![0_u8; copy_len];
++            for (j, out) in bytes.iter_mut().enumerate() {
++                *out = extract(byte_idx + j);
++            }
++            let Ok(parsed) = parse_emdf_sync(&bytes) else {
++                if found.is_none() {
++                    saw_malformed = true;
++                }
++                continue;
++            };
++            if !parsed
++                .container
++                .payloads
++                .iter()
++                .any(|payload| payload.id == OAMD_PAYLOAD_ID || payload.id == JOC_PAYLOAD_ID)
++            {
++                continue;
++            }
++            if found.is_some() || saw_malformed {
++                return Ok(None);
++            }
++            found = Some(parsed);
++        }
++        i += 1;
++    }
++    Ok(found)
++}
++
+ fn inspect_skip_joc_carriers(
+     frame: &[u8],
+     frame_index: usize,
+diff --git a/crates/openjoc-eac3/src/single_precision_transform.rs b/crates/openjoc-eac3/src/single_precision_transform.rs
+index bc31b99..7c10cac 100644
+--- a/crates/openjoc-eac3/src/single_precision_transform.rs
++++ b/crates/openjoc-eac3/src/single_precision_transform.rs
+@@ -96,47 +96,69 @@ fn rotate((r, i): Complex, (a, b): Complex) -> Complex {
+ 
+ fn transform(track: &[f32], output: &mut [f32]) {
+     let size = track.len() / 2;
+-    let (rotations, order): (&Rotations, &[usize]) = if size == HALF {
+-        (&LONG, &RADIX8)
+-    } else {
+-        (&SHORT, &RADIX4)
+-    };
+-    let result: [Complex; HALF] = std::array::from_fn(|k| {
+-        if k >= size {
+-            return (0.0, 0.0);
+-        }
++    let rotations: &Rotations = if size == HALF { &LONG } else { &SHORT };
++    let order: &[usize] = if size == HALF { &RADIX8 } else { &RADIX4 };
++    let mut result = std::mem::MaybeUninit::<[Complex; HALF]>::uninit();
++    let result_ptr = result.as_mut_ptr() as *mut Complex;
++    for k in 0..size {
+         let (a, b) = rotations.before[k];
+         let u = track[2 * k];
+         let v = track[2 * size - 1 - 2 * k];
+-        (v * a + u * b, v * b - u * a)
+-    });
+-    let mut columns = [(0.0, 0.0); HALF];
+-    for i in 0..16 {
+-        if size == HALF {
+-            let lanes = radix8(std::array::from_fn(|k| result[i + 16 * k]));
++        unsafe {
++            result_ptr.add(k).write((v * a + u * b, v * b - u * a));
++        }
++    }
++    let mut columns = std::mem::MaybeUninit::<[Complex; HALF]>::uninit();
++    let columns_ptr = columns.as_mut_ptr() as *mut Complex;
++    if size == HALF {
++        for i in 0..16 {
++            let lanes = radix8([
++                unsafe { *result_ptr.add(i) },
++                unsafe { *result_ptr.add(i + 16) },
++                unsafe { *result_ptr.add(i + 32) },
++                unsafe { *result_ptr.add(i + 48) },
++                unsafe { *result_ptr.add(i + 64) },
++                unsafe { *result_ptr.add(i + 80) },
++                unsafe { *result_ptr.add(i + 96) },
++                unsafe { *result_ptr.add(i + 112) },
++            ]);
+             for (group, value) in lanes.into_iter().enumerate() {
+-                columns[i + 16 * group] = value;
++                unsafe {
++                    columns_ptr.add(i + 16 * group).write(value);
++                }
+             }
+-        } else {
+-            let lanes = radix4(std::array::from_fn(|k| result[i + 16 * k]));
++        }
++    } else {
++        for i in 0..16 {
++            let lanes = radix4([
++                unsafe { *result_ptr.add(i) },
++                unsafe { *result_ptr.add(i + 16) },
++                unsafe { *result_ptr.add(i + 32) },
++                unsafe { *result_ptr.add(i + 48) },
++            ]);
+             for (group, value) in lanes.into_iter().enumerate() {
+-                columns[i + 16 * group] = value;
++                unsafe {
++                    columns_ptr.add(i + 16 * group).write(value);
++                }
+             }
+         }
+     }
+     for (group, &digit) in order.iter().enumerate() {
+         let base = group * 16;
+         for column in 0..4 {
+-            let values = radix4(std::array::from_fn(|k| {
+-                let input = columns[base + column + 4 * k];
++            let input = |k: usize| -> Complex {
++                let value = unsafe { *columns_ptr.add(base + column + 4 * k) };
+                 if group == 0 || k == 0 {
+-                    input
++                    value
+                 } else {
+-                    rotate(input, rotations.fft[digit * 4 * k])
++                    rotate(value, rotations.fft[digit * 4 * k])
+                 }
+-            }));
++            };
++            let values = radix4([input(0), input(1), input(2), input(3)]);
+             for (lane, value) in values.into_iter().enumerate() {
+-                columns[base + column + 4 * lane] = value;
++                unsafe {
++                    columns_ptr.add(base + column + 4 * lane).write(value);
++                }
+             }
+         }
+     }
+@@ -144,14 +166,15 @@ fn transform(track: &[f32], output: &mut [f32]) {
+         for (row, &radix_digit) in RADIX4.iter().enumerate() {
+             let frequency = digit + order.len() * radix_digit;
+             let base = group * 16 + row * 4;
+-            let values = radix4(std::array::from_fn(|k| {
+-                let input = columns[base + k];
++            let input = |k: usize| -> Complex {
++                let value = unsafe { *columns_ptr.add(base + k) };
+                 if k == 0 {
+-                    input
++                    value
+                 } else {
+-                    rotate(input, rotations.fft[(frequency * k) % size])
++                    rotate(value, rotations.fft[(frequency * k) % size])
+                 }
+-            }));
++            };
++            let values = radix4([input(0), input(1), input(2), input(3)]);
+             for ((x, y), lane) in values.into_iter().zip(RADIX4) {
+                 let k = frequency + 4 * order.len() * lane;
+                 let (a, b) = rotations.after[k];
+@@ -162,59 +185,68 @@ fn transform(track: &[f32], output: &mut [f32]) {
+     }
+ }
+ 
+-fn fullband_fold(coefficients: &[f64; BINS], short: bool) -> [f32; BINS] {
+-    let mut folded = [0.0; BINS];
++fn fullband_fold(coefficients: &[f64; BINS], short: bool, folded_ptr: *mut f32) {
+     let partitions = if short { 2 } else { 1 };
+     let size = BINS / partitions;
+-    let mut track = [0.0_f32; BINS];
+-    let mut output = [0.0_f32; BINS];
++    let mut track = std::mem::MaybeUninit::<[f32; BINS]>::uninit();
++    let track_ptr = track.as_mut_ptr() as *mut f32;
++    let mut output = std::mem::MaybeUninit::<[f32; BINS]>::uninit();
++    let output_ptr = output.as_mut_ptr() as *mut f32;
+     for part in 0..partitions {
+-        for (k, value) in track[..size].iter_mut().enumerate() {
++        for k in 0..size {
+             let index = BINS - partitions + part - k * partitions;
+             let coefficient = coefficients[index] as f32;
+-            *value = if k % 2 == 0 {
+-                coefficient
+-            } else {
+-                -coefficient
+-            };
++            unsafe {
++                track_ptr.add(k).write(if k % 2 == 0 { coefficient } else { -coefficient });
++            }
+         }
+-        transform(&track[..size], &mut output[..size]);
++        let track_slice = unsafe { std::slice::from_raw_parts(track_ptr, size) };
++        let output_slice = unsafe { std::slice::from_raw_parts_mut(output_ptr, size) };
++        transform(track_slice, output_slice);
+         for k in 0..size / 2 {
+-            folded[part * size / 2 + k] = output[2 * k];
+-            folded[BINS - 1 - part * size / 2 - k] = output[2 * k + 1];
++            let head = unsafe { *output_ptr.add(2 * k) };
++            let tail = unsafe { *output_ptr.add(2 * k + 1) };
++            unsafe {
++                folded_ptr.add(part * size / 2 + k).write(head);
++                folded_ptr.add(BINS - 1 - part * size / 2 - k).write(tail);
++            }
+         }
+     }
+-    folded
+ }
+ 
+ static SINE: LazyLock<[f32; 4096]> =
+     LazyLock::new(|| std::array::from_fn(|i| (PI * i as f64 / 2048.0).sin() as f32));
+ 
+-fn lfe_fold(coefficients: &[f64; BINS]) -> [f32; BINS] {
+-    let mut real = [0.0; HALF];
+-    let mut imaginary = [0.0; HALF];
++fn lfe_fold(coefficients: &[f64; BINS], folded_ptr: *mut f32) {
++    let sine: &[f32; 4096] = &SINE;
++    let mut real = std::mem::MaybeUninit::<[f32; HALF]>::uninit();
++    let mut imaginary = std::mem::MaybeUninit::<[f32; HALF]>::uninit();
++    let real_ptr = real.as_mut_ptr() as *mut f32;
++    let imaginary_ptr = imaginary.as_mut_ptr() as *mut f32;
+     for k in 0..64 {
+         let phase = |j: usize| 4 * j + 1 + 2 * (j % 2) + 32 * j.div_ceil(2) * k;
+         let real_term =
+-            |j: usize| coefficients[j] as f32 * SINE[(phase(j) + 2048 * (j % 2)) & 4095];
+-        let imag_term = |j: usize| coefficients[j] as f32 * SINE[(phase(j) + 3072) & 4095];
++            |j: usize| coefficients[j] as f32 * sine[(phase(j) + 2048 * (j % 2)) & 4095];
++        let imag_term = |j: usize| coefficients[j] as f32 * sine[(phase(j) + 3072) & 4095];
+         let a = ((real_term(4) + real_term(0)) + real_term(7)) + real_term(3);
+         let b = ((real_term(2) + real_term(6)) + real_term(5)) + real_term(1);
+-        real[k] = b + a;
+-        real[k + 64] = a - b;
+-        let a = ((imag_term(4) + imag_term(0)) + imag_term(7)) + imag_term(3);
+-        let b = ((imag_term(6) + imag_term(2)) + imag_term(5)) + imag_term(1);
+-        imaginary[k] = b + a;
+-        imaginary[k + 64] = a - b;
++        let a_imag = ((imag_term(4) + imag_term(0)) + imag_term(7)) + imag_term(3);
++        let b_imag = ((imag_term(6) + imag_term(2)) + imag_term(5)) + imag_term(1);
++        unsafe {
++            real_ptr.add(k).write(b + a);
++            real_ptr.add(k + 64).write(a - b);
++            imaginary_ptr.add(k).write(b_imag + a_imag);
++            imaginary_ptr.add(k + 64).write(a_imag - b_imag);
++        }
+     }
+-    let mut folded = [0.0; BINS];
+     for k in 0..HALF {
+-        let (x, y) = (real[k], imaginary[k]);
+-        let (a, b) = (SINE[2049 + k * 8], SINE[3073 + k * 8]);
+-        folded[k] = x * b - y * a;
+-        folded[k + HALF] = x * a + y * b;
++        let (x, y) = unsafe { (*real_ptr.add(k), *imaginary_ptr.add(k)) };
++        let (a, b) = (sine[2049 + k * 8], sine[3073 + k * 8]);
++        unsafe {
++            folded_ptr.add(k).write(x * b - y * a);
++            folded_ptr.add(k + HALF).write(x * a + y * b);
++        }
+     }
+-    folded
+ }
+ 
+ static WINDOW: LazyLock<[f32; BINS]> = LazyLock::new(|| {
+@@ -251,33 +283,49 @@ pub(crate) fn synthesize(
+     short: bool,
+     lfe: bool,
+ ) -> [f64; BINS] {
+-    let folded = if lfe {
+-        lfe_fold(coefficients)
++    let fast = crate::fast_dsp_enabled();
++    let mut folded = std::mem::MaybeUninit::<[f32; BINS]>::uninit();
++    let folded_ptr = folded.as_mut_ptr() as *mut f32;
++    if lfe {
++        lfe_fold(coefficients, folded_ptr);
+     } else {
+-        fullband_fold(coefficients, short)
+-    };
+-    let folded = folded.map(|x| x.clamp(-1.0, 1.0));
+-    let mut output = [0.0; BINS];
+-    let scaled = |x: f32| f64::from(2.0 * x.clamp(-1.0, 1.0));
++        fullband_fold(coefficients, short, folded_ptr);
++    }
++    if !fast {
++        for i in 0..BINS {
++            unsafe {
++                let value = *folded_ptr.add(i);
++                *folded_ptr.add(i) = value.clamp(-1.0, 1.0);
++            }
++        }
++    }
++    let window: &[f32; BINS] = &WINDOW;
++    let mut output = std::mem::MaybeUninit::<[f64; BINS]>::uninit();
++    let output_ptr = output.as_mut_ptr() as *mut f64;
++    let scaled = |x: f32| f64::from(2.0 * if fast { x } else { x.clamp(-1.0, 1.0) });
+     for i in 0..64 {
+         let j = 2 * i;
+         let t = 255 - j;
+-        let x = folded[192 + i];
++        let x = unsafe { *folded_ptr.add(192 + i) };
+         let y = delay[i] as f32;
+-        output[j] = scaled(-(y * WINDOW[t]) - x * WINDOW[j]);
+-        output[t] = scaled(x * WINDOW[t] - y * WINDOW[j]);
++        unsafe {
++            output_ptr.add(j).write(scaled(-(y * window[t]) - x * window[j]));
++            output_ptr.add(t).write(scaled(x * window[t] - y * window[j]));
++        }
+ 
+         let j = j + 1;
+         let t = t - 1;
+-        let x = folded[63 - i];
++        let x = unsafe { *folded_ptr.add(63 - i) };
+         let y = delay[127 - i] as f32;
+-        output[j] = scaled(x * WINDOW[j] + y * WINDOW[t]);
+-        output[t] = scaled(y * WINDOW[j] - x * WINDOW[t]);
++        unsafe {
++            output_ptr.add(j).write(scaled(x * window[j] + y * window[t]));
++            output_ptr.add(t).write(scaled(y * window[j] - x * window[t]));
++        }
+     }
+-    for (slot, &value) in delay.iter_mut().zip(&folded[64..192]) {
+-        *slot = f64::from(value);
++    for slot in 0..HALF {
++        delay[slot] = f64::from(unsafe { *folded_ptr.add(64 + slot) });
+     }
+-    output
++    unsafe { output.assume_init() }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/openjoc-ffmpeg/src/lib.rs b/crates/openjoc-ffmpeg/src/lib.rs
+index 93848b1..be22d76 100644
+--- a/crates/openjoc-ffmpeg/src/lib.rs
++++ b/crates/openjoc-ffmpeg/src/lib.rs
+@@ -1536,6 +1536,17 @@ fn channel_layout_for_config(config: &OpenJocConfig) -> Result<FfmpegChannelLayo
+         );
+     }
+     if config.render_mode == RenderMode::Speaker {
++        let stereo_fold = std::env::var_os("OPENJOC_FAST_DSP").is_some()
++            && std::env::var_os("OPENJOC_STEREO_FOLD").is_some()
++            && !matches!(
++                std::env::var_os("OPENJOC_POINT_PANNING")
++                    .as_deref()
++                    .and_then(|value| value.to_str()),
++                Some("phase" | "objects")
++            );
++        if stereo_fold && config.speaker_layout_definition.is_none() {
++            return build_layout("stereo", Some("stereo"), &["FL", "FR"], &["FL", "FR"]);
++        }
+         if let Some(layout) = &config.speaker_layout_definition {
+             let labels = layout.channel_labels();
+             let mut channels = Vec::with_capacity(labels.len());
+diff --git a/crates/openjoc-joc/src/decoder.rs b/crates/openjoc-joc/src/decoder.rs
+index b59a8c7..99c209b 100644
+--- a/crates/openjoc-joc/src/decoder.rs
++++ b/crates/openjoc-joc/src/decoder.rs
+@@ -2,13 +2,13 @@
+ 
+ use crate::flat7_reconstruction::Flat7Reconstruction;
+ use crate::{
+-    InterpolatedMatrix, JocBandCount, JocFrame, JocParseError, JocPayloadData, ReconstructionError,
+-    decode_full_coefficients, decode_sparse_coefficients, dequantize, joc_clip_gain,
+-    parse_joc_payload, reconstruct_basis_qmf,
++    InterpolatedMatrix, JocBandCount, JocFrame, JocParseError, JocPayloadData, QuantMode,
++    ReconstructionError, Slope, decode_full_coefficients, decode_sparse_coefficients, dequantize,
++    joc_clip_gain, parse_joc_payload, reconstruct_basis_qmf,
+     reconstruction::{MATRIX_TIMESLOTS, MatrixTiming, interpolate_matrix_with_timing},
+ };
+-use num_complex::Complex64;
+-use openjoc_qmf::{QMF_ROUNDTRIP_LATENCY_SAMPLES, ReferenceQmf64F64};
++use num_complex::{Complex32, Complex64};
++use openjoc_qmf::{QMF_ROUNDTRIP_LATENCY_SAMPLES, ReferenceQmf64F64, SinglePrecisionQmf64};
+ use serde::{Deserialize, Serialize};
+ use std::{
+     fmt,
+@@ -17,6 +17,94 @@ use std::{
+ 
+ const QMF_SUBBANDS: usize = 64;
+ 
++#[derive(Clone, Debug)]
++enum QmfState {
++    Reference(ReferenceQmf64F64),
++    Single(SinglePrecisionQmf64),
++}
++
++impl QmfState {
++    fn new(fast: bool) -> Self {
++        if fast {
++            Self::Single(SinglePrecisionQmf64::new())
++        } else {
++            Self::Reference(ReferenceQmf64F64::new())
++        }
++    }
++
++    fn analyze(&mut self, pcm: &[f64; QMF_SUBBANDS]) -> [Complex64; QMF_SUBBANDS] {
++        match self {
++            Self::Reference(qmf) => qmf.analyze(pcm),
++            Self::Single(qmf) => {
++                let input: [f32; QMF_SUBBANDS] =
++                    std::array::from_fn(|index| pcm[index] as f32);
++                qmf.analyze_slot(&input).map(|value| {
++                    Complex64::new(f64::from(value.re), f64::from(value.im))
++                })
++            }
++        }
++    }
++
++    fn analyze32(&mut self, pcm: &[f64; QMF_SUBBANDS]) -> [Complex32; QMF_SUBBANDS] {
++        match self {
++            Self::Reference(qmf) => {
++                let input: [Complex64; QMF_SUBBANDS] = qmf.analyze(pcm);
++                std::array::from_fn(|index| {
++                    Complex32::new(input[index].re as f32, input[index].im as f32)
++                })
++            }
++            Self::Single(qmf) => {
++                let input: [f32; QMF_SUBBANDS] =
++                    std::array::from_fn(|index| pcm[index] as f32);
++                qmf.analyze_slot(&input)
++            }
++        }
++    }
++
++    fn analyze_f64_into(
++        &mut self,
++        pcm: &[f64],
++        out: &mut [Complex32; QMF_SUBBANDS],
++    ) {
++        match self {
++            Self::Reference(qmf) => {
++                let mut input = [0.0_f64; QMF_SUBBANDS];
++                input.copy_from_slice(pcm);
++                let values = qmf.analyze(&input);
++                for (dst, value) in out.iter_mut().zip(values) {
++                    *dst = Complex32::new(value.re as f32, value.im as f32);
++                }
++            }
++            Self::Single(qmf) => qmf.analyze_slot_f64_into(pcm, out),
++        }
++    }
++
++    fn synthesize(&mut self, subbands: &[Complex64; QMF_SUBBANDS]) -> [f64; QMF_SUBBANDS] {
++        match self {
++            Self::Reference(qmf) => qmf.synthesize(subbands),
++            Self::Single(qmf) => {
++                let input: [Complex32; QMF_SUBBANDS] = std::array::from_fn(|index| {
++                    Complex32::new(subbands[index].re as f32, subbands[index].im as f32)
++                });
++                qmf.synthesize_slot(&input)
++                    .map(|value| f64::from(value))
++            }
++        }
++    }
++
++    fn synthesize32(&mut self, subbands: &[Complex32; QMF_SUBBANDS]) -> [f32; QMF_SUBBANDS] {
++        match self {
++            Self::Reference(qmf) => {
++                let input: [Complex64; QMF_SUBBANDS] = std::array::from_fn(|index| {
++                    Complex64::new(f64::from(subbands[index].re), f64::from(subbands[index].im))
++                });
++                qmf.synthesize(&input).map(|value| value as f32)
++            }
++            Self::Single(qmf) => qmf.synthesize_slot(subbands),
++        }
++    }
++}
++
+ /// Opt-in timing for the reconstruction stages that make up one JOC decode.
+ ///
+ /// This is diagnostic state only. It is disabled on the normal render path and
+@@ -64,6 +152,8 @@ pub struct ReconstructionRowStages {
+ pub struct DecodedJocFrame {
+     /// QMF output indexed by reconstruction row, not authored object.
+     pub reconstruction_qmf: Vec<Vec<[Complex64; QMF_SUBBANDS]>>,
++    /// Single-precision QMF rows retained for the stereo-fold fast path.
++    pub reconstruction_qmf32: Vec<Vec<[Complex32; QMF_SUBBANDS]>>,
+     /// PCM rows emitted by the JOC reconstruction basis.
+     pub reconstruction_basis: ReconstructionBasis,
+     /// Alternative PCM rows for the experimental phase-matrix presentation.
+@@ -187,9 +277,9 @@ pub struct JocDecoderState {
+     previous_matrices: Vec<Vec<[f64; QMF_SUBBANDS]>>,
+     previous_matrix_available: Vec<bool>,
+     single_precision_matrix_timing: bool,
+-    synthesis_states: Vec<ReferenceQmf64F64>,
+-    quadrature_synthesis_states: Vec<ReferenceQmf64F64>,
+-    analysis_states: Vec<ReferenceQmf64F64>,
++    synthesis_states: Vec<QmfState>,
++    quadrature_synthesis_states: Vec<QmfState>,
++    analysis_states: Vec<QmfState>,
+     flat7_reconstruction: Option<Flat7Reconstruction>,
+     reconstruction_tail_flushed: bool,
+     reconstruction_timing_enabled: bool,
+@@ -400,11 +490,51 @@ impl JocDecoderState {
+             return Ok(decoded);
+         }
+ 
++        if crate::fast_dsp_enabled()
++            && !flat7_qmf
++            && samples == MATRIX_TIMESLOTS * QMF_SUBBANDS
++            && !crate::phase_panning_requested()
++        {
++            let reset = self.requires_state_reset(frame)
++                || self.analysis_states.len() != expected_channels;
++            let buffer_start = self.timing_start();
++            let mut analysis_states = if reset {
++                vec![QmfState::new(true); expected_channels]
++            } else {
++                std::mem::take(&mut self.analysis_states)
++            };
++            self.record_timing(|timing| &mut timing.buffer_initialization, buffer_start);
++            let analysis_start = self.timing_start();
++            let mut inputs32: Vec<Vec<[Complex32; QMF_SUBBANDS]>> =
++                Vec::with_capacity(expected_channels);
++            for (channel, analysis) in downmix_pcm.iter().zip(&mut analysis_states) {
++                let mut rows: Vec<[Complex32; QMF_SUBBANDS]> =
++                    Vec::with_capacity(MATRIX_TIMESLOTS);
++                for chunk in channel.chunks_exact(QMF_SUBBANDS) {
++                    let mut row = [Complex32::ZERO; QMF_SUBBANDS];
++                    analysis.analyze_f64_into(chunk, &mut row);
++                    rows.push(row);
++                }
++                inputs32.push(rows);
++            }
++            self.record_timing(|timing| &mut timing.qmf_analysis, analysis_start);
++            let decoded = self.decode_frame_inner_fast32(frame, &inputs32, expected_channels, MATRIX_TIMESLOTS);
++            match decoded {
++                Ok(decoded) => {
++                    self.analysis_states = analysis_states;
++                    Ok(decoded)
++                }
++                Err(error) => {
++                    self.analysis_states = analysis_states;
++                    Err(error)
++                }
++            }
++        } else {
+         let reset =
+             self.requires_state_reset(frame) || self.analysis_states.len() != expected_channels;
+         let buffer_start = self.timing_start();
+         let mut analysis_states = if reset {
+-            vec![ReferenceQmf64F64::new(); expected_channels]
++            vec![QmfState::new(crate::fast_dsp_enabled()); expected_channels]
+         } else {
+             self.analysis_states.clone()
+         };
+@@ -428,6 +558,7 @@ impl JocDecoderState {
+         let decoded = self.decode_frame_inner(frame, &inputs, None)?;
+         self.analysis_states = analysis_states;
+         Ok(decoded)
++        }
+     }
+ 
+     /// Decodes a retained JOC frame and commits state only after full success.
+@@ -469,6 +600,14 @@ impl JocDecoderState {
+             return Err(JocDecodeError::InputTimeslotMismatch);
+         }
+ 
++        if crate::fast_dsp_enabled()
++            && flat7.is_none()
++            && timeslots == MATRIX_TIMESLOTS
++            && !crate::phase_panning_requested()
++        {
++            return self.decode_frame_inner_fast(frame, inputs, expected_channels, timeslots);
++        }
++
+         let state_reset = self.requires_state_reset(frame)
+             || (self.previous_sequence.is_some()
+                 && self.flat7_reconstruction.is_some() != flat7.is_some());
+@@ -622,7 +761,7 @@ impl JocDecoderState {
+                 let buffer_start = self.timing_start();
+                 let mut synthesis_states =
+                     if state_reset || self.synthesis_states.len() != frame.objects.len() {
+-                        vec![ReferenceQmf64F64::new(); frame.objects.len()]
++                        vec![QmfState::new(crate::fast_dsp_enabled()); frame.objects.len()]
+                     } else {
+                         self.synthesis_states.clone()
+                     };
+@@ -646,7 +785,7 @@ impl JocDecoderState {
+                     quadrature_states = if state_reset
+                         || self.quadrature_synthesis_states.len() != frame.objects.len()
+                     {
+-                        vec![ReferenceQmf64F64::new(); frame.objects.len()]
++                        vec![QmfState::new(crate::fast_dsp_enabled()); frame.objects.len()]
+                     } else {
+                         std::mem::take(&mut self.quadrature_synthesis_states)
+                     };
+@@ -687,6 +826,7 @@ impl JocDecoderState {
+         self.reconstruction_tail_flushed = false;
+         Ok(DecodedJocFrame {
+             reconstruction_qmf,
++            reconstruction_qmf32: Vec::new(),
+             reconstruction_basis,
+             quadrature_basis,
+             stages,
+@@ -694,6 +834,318 @@ impl JocDecoderState {
+         })
+     }
+ 
++    #[allow(clippy::too_many_lines)]
++    fn decode_frame_inner_fast(
++        &mut self,
++        frame: &JocFrame,
++        inputs: &[Vec<[Complex64; QMF_SUBBANDS]>],
++        expected_channels: usize,
++        timeslots: usize,
++    ) -> Result<DecodedJocFrame, JocDecodeError> {
++        let inputs32: Vec<Vec<[Complex32; QMF_SUBBANDS]>> = inputs
++            .iter()
++            .map(|channel| {
++                channel
++                    .iter()
++                    .map(|slot| {
++                        std::array::from_fn(|band| {
++                            Complex32::new(slot[band].re as f32, slot[band].im as f32)
++                        })
++                    })
++                    .collect()
++            })
++            .collect();
++        self.decode_frame_inner_fast32(frame, &inputs32, expected_channels, timeslots)
++    }
++
++    #[allow(clippy::too_many_lines)]
++    fn decode_frame_inner_fast32(
++        &mut self,
++        frame: &JocFrame,
++        inputs32: &[Vec<[Complex32; QMF_SUBBANDS]>],
++        expected_channels: usize,
++        timeslots: usize,
++    ) -> Result<DecodedJocFrame, JocDecodeError> {
++        let state_reset = self.requires_state_reset(frame)
++            || (self.previous_sequence.is_some() && self.flat7_reconstruction.is_some());
++        let buffer_start = self.timing_start();
++        let history_available = !state_reset
++            && self.previous_matrices.len() == frame.objects.len()
++            && self
++                .previous_matrices
++                .iter()
++                .all(|object| object.len() == expected_channels);
++        let mut previous = if history_available {
++            std::mem::take(&mut self.previous_matrices)
++        } else {
++            vec![vec![[0.0; QMF_SUBBANDS]; expected_channels]; frame.objects.len()]
++        };
++        let mut previous_matrix_available = if history_available {
++            std::mem::take(&mut self.previous_matrix_available)
++        } else {
++            vec![false; frame.objects.len()]
++        };
++        let stereo_fold = crate::stereo_fold_enabled();
++        let mut synthesis_states = if stereo_fold {
++            Vec::new()
++        } else if state_reset || self.synthesis_states.len() != frame.objects.len() {
++            vec![QmfState::new(true); frame.objects.len()]
++        } else {
++            std::mem::take(&mut self.synthesis_states)
++        };
++        let clip_gain = joc_clip_gain(frame.clip_gain_x_bits, frame.clip_gain_y_bits) as f32;
++        self.record_timing(|timing| &mut timing.buffer_initialization, buffer_start);
++
++        let result: Result<(Vec<Vec<f64>>, Vec<Vec<[Complex32; QMF_SUBBANDS]>>), JocDecodeError> = (|| {
++            let mut rows = if stereo_fold {
++                vec![Vec::new(); frame.objects.len()]
++            } else {
++                Vec::with_capacity(frame.objects.len())
++            };
++            let mut qmf_rows = if stereo_fold {
++                Vec::with_capacity(frame.objects.len())
++            } else {
++                Vec::new()
++            };
++            for (object_index, object) in frame.objects.iter().enumerate() {
++                if !object.present {
++                    let matrix_start = self.timing_start();
++                    let mut out = vec![[Complex32::ZERO; QMF_SUBBANDS]; timeslots];
++                    for channel in 0..expected_channels {
++                        let input_channel = &inputs32[channel];
++                        let coefficients = &previous[object_index][channel];
++                        for (timeslot, input_slot) in input_channel.iter().enumerate() {
++                            let out_slot = &mut out[timeslot];
++                            for subband in 0..QMF_SUBBANDS {
++                                let coefficient = coefficients[subband] as f32;
++                                out_slot[subband].re += input_slot[subband].re * coefficient;
++                                out_slot[subband].im += input_slot[subband].im * coefficient;
++                            }
++                        }
++                    }
++                    self.record_timing(|timing| &mut timing.matrix_reconstruction, matrix_start);
++                    if clip_gain != 1.0 {
++                        scale_reconstruction_qmf32(&mut out, clip_gain);
++                    }
++                    if stereo_fold {
++                        qmf_rows.push(out);
++                    } else {
++                        let synthesis_start = self.timing_start();
++                        rows.push(synthesize_row32(&mut synthesis_states[object_index], &out));
++                        self.record_timing(|timing| &mut timing.qmf_synthesis, synthesis_start);
++                    }
++                    continue;
++                }
++                let mode = required(object.quant_mode, object_index, "quantization mode")?;
++                let band_count_value = required(object.band_count, object_index, "band count")?;
++                let band_count = JocBandCount::try_from(band_count_value)?;
++                let slope = required(object.slope, object_index, "slope")?;
++                let sparse = required(object.sparse, object_index, "sparse flag")?;
++                let mut dequantized = Vec::with_capacity(object.data_points.len());
++                for data_point in &object.data_points {
++                    let coefficient_start = self.timing_start();
++                    let matrix = match (&data_point.payload, sparse) {
++                        (
++                            JocPayloadData::Sparse {
++                                initial_channel,
++                                channel_deltas,
++                                vector_symbols,
++                            },
++                            true,
++                        ) => decode_sparse_coefficients(
++                            frame.header.channel_count,
++                            mode,
++                            *initial_channel,
++                            &channel_deltas
++                                .iter()
++                                .map(|code| code.symbol)
++                                .collect::<Vec<_>>(),
++                            &vector_symbols
++                                .iter()
++                                .map(|code| code.symbol)
++                                .collect::<Vec<_>>(),
++                        )?,
++                        (JocPayloadData::Full { matrix_symbols }, false) => decode_full_coefficients(
++                            mode,
++                            &matrix_symbols
++                                .iter()
++                                .map(|channel| {
++                                    channel.iter().map(|code| code.symbol).collect::<Vec<_>>()
++                                })
++                                .collect::<Vec<Vec<_>>>(),
++                        )?,
++                        _ => {
++                            return Err(JocDecodeError::PayloadModeMismatch {
++                                object: object_index,
++                            });
++                        }
++                    };
++                    self.record_timing(|timing| &mut timing.coefficient_decode, coefficient_start);
++                    let dequantization_start = self.timing_start();
++                    let point = matrix
++                        .iter()
++                        .map(|channel| {
++                            channel
++                                .iter()
++                                .map(|value| dequantize(*value, mode))
++                                .collect::<Result<Vec<_>, _>>()
++                        })
++                        .collect::<Result<Vec<_>, _>>()?;
++                    self.record_timing(|timing| &mut timing.dequantization, dequantization_start);
++                    dequantized.push(point);
++                }
++                let offsets = object
++                    .data_points
++                    .iter()
++                    .map(|point| point.offset_timeslot)
++                    .collect::<Vec<_>>();
++                let widths = fast_band_widths(band_count);
++                let band_count = widths.len();
++                let mut band_start = [0usize; 23];
++                let mut band_end = [0usize; 23];
++                let mut cursor = 0usize;
++                for (band, width) in widths.iter().copied().enumerate() {
++                    band_start[band] = cursor;
++                    cursor += usize::from(width);
++                    band_end[band] = cursor;
++                }
++                let band_map = fast_band_map(band_count_enum(band_count));
++                let interpolation_start = self.timing_start();
++                let mut out = vec![[Complex32::ZERO; QMF_SUBBANDS]; timeslots];
++                let previous_available = previous_matrix_available[object_index];
++                if timeslots == MATRIX_TIMESLOTS && matches!(expected_channels, 2 | 5 | 6) {
++                    match expected_channels {
++                        5 => interpolate_sparse_f32::<5>(
++                            &mut out,
++                            &inputs32,
++                            &previous[object_index],
++                            &dequantized,
++                            previous_available,
++                            band_count,
++                            &band_start,
++                            &band_end,
++                            slope,
++                            &offsets,
++                        ),
++                        6 => interpolate_sparse_f32::<6>(
++                            &mut out,
++                            &inputs32,
++                            &previous[object_index],
++                            &dequantized,
++                            previous_available,
++                            band_count,
++                            &band_start,
++                            &band_end,
++                            slope,
++                            &offsets,
++                        ),
++                        _ => interpolate_sparse_f32::<2>(
++                            &mut out,
++                            &inputs32,
++                            &previous[object_index],
++                            &dequantized,
++                            previous_available,
++                            band_count,
++                            &band_start,
++                            &band_end,
++                            slope,
++                            &offsets,
++                        ),
++                    }
++                } else {
++                    for channel in 0..expected_channels {
++                        let input_channel = &inputs32[channel];
++                        let previous_channel = &previous[object_index][channel];
++                        let first_channel = &dequantized[0][channel];
++                        let second_channel = dequantized.get(1).map(|point| &point[channel]);
++                        let mut coeff_band = [[0.0_f32; 23]; MATRIX_TIMESLOTS];
++                        for band in 0..band_count {
++                            let first = first_channel[band] as f32;
++                            let second = second_channel.map(|channel| channel[band] as f32);
++                            let previous_value = previous_available
++                                .then_some(previous_channel[band_start[band]] as f32);
++                            let mut coefficients = [0.0_f32; MATRIX_TIMESLOTS];
++                            fill_coefficients_f32(
++                                &mut coefficients,
++                                previous_value,
++                                first,
++                                second,
++                                slope,
++                                &offsets,
++                            );
++                            for (timeslot, coefficient) in coefficients.iter().enumerate() {
++                                coeff_band[timeslot][band] = *coefficient;
++                            }
++                        }
++                        for (timeslot, input_slot) in input_channel.iter().enumerate() {
++                            let out_slot = &mut out[timeslot];
++                            let coeffs = &coeff_band[timeslot];
++                            for band in 0..band_count {
++                                let coefficient = coeffs[band];
++                                for subband in band_start[band]..band_end[band] {
++                                    let input = input_slot[subband];
++                                    out_slot[subband].re += input.re * coefficient;
++                                    out_slot[subband].im += input.im * coefficient;
++                                }
++                            }
++                        }
++                    }
++                }
++                self.record_timing(|timing| &mut timing.interpolation, interpolation_start);
++                let last = dequantized
++                    .last()
++                    .ok_or(ReconstructionError::InvalidDataPointCount { count: 0 })?;
++                for channel in 0..expected_channels {
++                    let last_channel = &last[channel];
++                    let previous_channel = &mut previous[object_index][channel];
++                    for subband in 0..QMF_SUBBANDS {
++                        let band = usize::from(band_map[subband]);
++                        previous_channel[subband] = last_channel[band];
++                    }
++                }
++                previous_matrix_available[object_index] = true;
++                if clip_gain != 1.0 {
++                    scale_reconstruction_qmf32(&mut out, clip_gain);
++                }
++                if stereo_fold {
++                    qmf_rows.push(out);
++                } else {
++                    let synthesis_start = self.timing_start();
++                    rows.push(synthesize_row32(&mut synthesis_states[object_index], &out));
++                    self.record_timing(|timing| &mut timing.qmf_synthesis, synthesis_start);
++                }
++            }
++            Ok((rows, qmf_rows))
++        })();
++
++        match result {
++            Ok((rows, qmf_rows)) => {
++                self.previous_sequence = Some(frame.sequence_count);
++                self.channel_count = Some(frame.header.channel_count);
++                self.previous_matrices = previous;
++                self.previous_matrix_available = previous_matrix_available;
++                self.synthesis_states = synthesis_states;
++                self.quadrature_synthesis_states.clear();
++                self.flat7_reconstruction = None;
++                self.reconstruction_tail_flushed = false;
++                Ok(DecodedJocFrame {
++                    reconstruction_qmf: Vec::new(),
++                    reconstruction_qmf32: qmf_rows,
++                    reconstruction_basis: ReconstructionBasis { rows },
++                    quadrature_basis: ReconstructionBasis::default(),
++                    stages: Vec::new(),
++                    state_reset,
++                })
++            }
++            Err(error) => {
++                self.previous_matrices = previous;
++                self.previous_matrix_available = previous_matrix_available;
++                self.synthesis_states = synthesis_states;
++                Err(error)
++            }
++        }
++    }
++
+     fn requires_state_reset(&self, frame: &JocFrame) -> bool {
+         let sequence_reset = self.previous_sequence.is_some_and(|previous| {
+             let expected = if previous == 1023 { 1 } else { previous + 1 };
+@@ -706,6 +1158,207 @@ impl JocDecoderState {
+     }
+ }
+ 
++fn fast_band_widths(band_count: JocBandCount) -> &'static [u8] {
++    match band_count {
++        JocBandCount::One => &[64],
++        JocBandCount::Three => &[3, 11, 50],
++        JocBandCount::Five => &[1, 2, 6, 14, 41],
++        JocBandCount::Seven => &[1, 1, 2, 4, 6, 9, 41],
++        JocBandCount::Nine => &[1, 1, 1, 2, 2, 2, 5, 9, 41],
++        JocBandCount::Twelve => &[1, 1, 1, 1, 2, 2, 3, 3, 4, 5, 12, 29],
++        JocBandCount::Fifteen => &[1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 12, 29],
++        JocBandCount::TwentyThree => &[
++            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 6, 7, 16,
++        ],
++    }
++}
++
++fn band_count_enum(count: usize) -> JocBandCount {
++    match count {
++        1 => JocBandCount::One,
++        3 => JocBandCount::Three,
++        5 => JocBandCount::Five,
++        7 => JocBandCount::Seven,
++        9 => JocBandCount::Nine,
++        12 => JocBandCount::Twelve,
++        15 => JocBandCount::Fifteen,
++        _ => JocBandCount::TwentyThree,
++    }
++}
++
++fn fast_band_map(band_count: JocBandCount) -> [u8; QMF_SUBBANDS] {
++    let widths = fast_band_widths(band_count);
++    let mut map = [0u8; QMF_SUBBANDS];
++    let mut subband = 0usize;
++    let mut boundary = 0u8;
++    for (band, width) in widths.iter().copied().enumerate() {
++        boundary += width;
++        while subband < QMF_SUBBANDS && (subband as u8) < boundary {
++            map[subband] = band as u8;
++            subband += 1;
++        }
++    }
++    map
++}
++
++#[allow(clippy::too_many_arguments)]
++fn interpolate_sparse_f32<const N: usize>(
++    out: &mut [[Complex32; QMF_SUBBANDS]],
++    inputs32: &[Vec<[Complex32; QMF_SUBBANDS]>],
++    previous: &[[f64; QMF_SUBBANDS]],
++    dequantized: &[Vec<Vec<f64>>],
++    previous_available: bool,
++    band_count: usize,
++    band_start: &[usize; 23],
++    band_end: &[usize; 23],
++    slope: Slope,
++    offsets: &[Option<u8>],
++) {
++    let mut coeff_band = [[[0.0_f32; 23]; MATRIX_TIMESLOTS]; N];
++    let mut active = [(0_u8, 0_u8); 138];
++    let mut active_len = 0_usize;
++    for channel in 0..N {
++        let previous_channel = &previous[channel];
++        let first_channel = &dequantized[0][channel];
++        let second_channel = dequantized.get(1).map(|point| &point[channel]);
++        for band in 0..band_count {
++            let first = first_channel[band] as f32;
++            let second = second_channel.map(|channel| channel[band] as f32);
++            let previous_value = previous_available
++                .then_some(previous_channel[band_start[band]] as f32);
++            let any = first != 0.0
++                || second.is_some_and(|value| value != 0.0)
++                || previous_value.is_some_and(|value| value != 0.0);
++            if !any {
++                continue;
++            }
++            let mut coefficients = [0.0_f32; MATRIX_TIMESLOTS];
++            fill_coefficients_f32(
++                &mut coefficients,
++                previous_value,
++                first,
++                second,
++                slope,
++                offsets,
++            );
++            if coefficients.iter().all(|coefficient| *coefficient == 0.0) {
++                continue;
++            }
++            for (timeslot, coefficient) in coefficients.iter().enumerate() {
++                coeff_band[channel][timeslot][band] = *coefficient;
++            }
++            active[active_len] = (channel as u8, band as u8);
++            active_len += 1;
++        }
++    }
++    for timeslot in 0..MATRIX_TIMESLOTS {
++        let out_slot = &mut out[timeslot];
++        for &(channel, band) in &active[..active_len] {
++            let channel = usize::from(channel);
++            let band = usize::from(band);
++            let coefficient = coeff_band[channel][timeslot][band];
++            if coefficient == 0.0 {
++                continue;
++            }
++            let input_slot = &inputs32[channel][timeslot];
++            for subband in band_start[band]..band_end[band] {
++                let input = input_slot[subband];
++                out_slot[subband].re += input.re * coefficient;
++                out_slot[subband].im += input.im * coefficient;
++            }
++        }
++    }
++}
++
++#[inline]
++fn fill_coefficients_f32(
++    coefficients: &mut [f32; MATRIX_TIMESLOTS],
++    previous: Option<f32>,
++    first: f32,
++    second: Option<f32>,
++    slope: Slope,
++    offsets: &[Option<u8>],
++) {
++    match slope {
++        Slope::Steep => {
++            let offset0 = usize::from(offsets[0].unwrap_or(u8::MAX));
++            let offset1 = usize::from(offsets[1].unwrap_or(u8::MAX));
++            let start = previous.unwrap_or(first);
++            for (timeslot, coefficient) in coefficients.iter_mut().enumerate() {
++                *coefficient = if timeslot + 1 < offset0 {
++                    start
++                } else if second.is_some() && timeslot + 1 >= offset1 {
++                    second.unwrap_or(first)
++                } else {
++                    first
++                };
++            }
++        }
++        Slope::Smooth => {
++            let midpoint = MATRIX_TIMESLOTS / 2;
++            if let Some(second) = second {
++                if let Some(previous) = previous {
++                    let delta = (first - previous) * (1.0 / midpoint as f32);
++                    let mut value = previous + delta;
++                    for coefficient in &mut coefficients[..midpoint] {
++                        *coefficient = value;
++                        value += delta;
++                    }
++                } else {
++                    coefficients[..midpoint].fill(first);
++                }
++                coefficients[midpoint] = first;
++                let delta = (second - first) * (1.0 / midpoint as f32);
++                let mut value = first + delta;
++                for coefficient in &mut coefficients[midpoint + 1..] {
++                    *coefficient = value;
++                    value += delta;
++                }
++            } else if let Some(previous) = previous {
++                let delta = (first - previous) * (1.0 / MATRIX_TIMESLOTS as f32);
++                let mut value = previous + delta;
++                for coefficient in coefficients.iter_mut() {
++                    *coefficient = value;
++                    value += delta;
++                }
++            } else {
++                coefficients.fill(first);
++            }
++        }
++    }
++}
++
++fn scale_reconstruction_qmf32(qmf: &mut [[Complex32; QMF_SUBBANDS]], gain: f32) {
++    for timeslot in qmf {
++        for bin in timeslot {
++            bin.re *= gain;
++            bin.im *= gain;
++        }
++    }
++}
++
++fn synthesize_row32(
++    synthesis: &mut QmfState,
++    qmf: &[[Complex32; QMF_SUBBANDS]],
++) -> Vec<f64> {
++    let mut pcm = vec![0.0_f64; qmf.len() * QMF_SUBBANDS];
++    match synthesis {
++        QmfState::Single(qmf_state) => {
++            qmf_state.synthesize_slots(qmf, &mut pcm);
++        }
++        QmfState::Reference(_) => {
++            for (timeslot, slot) in qmf.iter().enumerate() {
++                let samples = synthesis.synthesize32(slot);
++                let base = timeslot * QMF_SUBBANDS;
++                for sample in 0..QMF_SUBBANDS {
++                    pcm[base + sample] = f64::from(samples[sample]);
++                }
++            }
++        }
++    }
++    pcm
++}
++
+ fn scale_reconstruction_qmf(qmf: &mut [Vec<[Complex64; QMF_SUBBANDS]>], gain: f64) {
+     if gain == 1.0 {
+         return;
+diff --git a/crates/openjoc-joc/src/lib.rs b/crates/openjoc-joc/src/lib.rs
+index c784840..f14f2f8 100644
+--- a/crates/openjoc-joc/src/lib.rs
++++ b/crates/openjoc-joc/src/lib.rs
+@@ -10,8 +10,37 @@ mod decoder;
+ mod flat7_reconstruction;
+ mod parsed_proof;
+ mod parser;
++pub(crate) fn fast_dsp_enabled() -> bool {
++    static FAST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *FAST.get_or_init(|| std::env::var_os("OPENJOC_FAST_DSP").is_some())
++}
++
++pub(crate) fn phase_panning_requested() -> bool {
++    static PHASE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *PHASE.get_or_init(|| {
++        std::env::var_os("OPENJOC_POINT_PANNING")
++            .and_then(|value| value.to_str().map(|text| text == "phase"))
++            .unwrap_or(false)
++    })
++}
++
++pub(crate) fn stereo_fold_enabled() -> bool {
++    static FOLD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *FOLD.get_or_init(|| {
++        fast_dsp_enabled()
++            && std::env::var_os("OPENJOC_STEREO_FOLD").is_some()
++            && !matches!(
++                std::env::var_os("OPENJOC_POINT_PANNING").as_deref().and_then(|value| value.to_str()),
++                Some("phase" | "objects")
++            )
++    })
++}
++
++pub use num_complex::Complex32;
+ pub use parsed_proof::ParsedJocProof;
++pub use stereo_qmf::StereoQmfRenderer;
+ mod reconstruction;
++mod stereo_qmf;
+ mod timeline;
+ pub use clip_gain::joc_clip_gain;
+ pub use parser::{
+diff --git a/crates/openjoc-joc/src/stereo_qmf.rs b/crates/openjoc-joc/src/stereo_qmf.rs
+new file mode 100644
+index 0000000..53ddfb7
+--- /dev/null
++++ b/crates/openjoc-joc/src/stereo_qmf.rs
+@@ -0,0 +1,113 @@
++//! QMF-domain stereo fold for the Flat7 point presentation.
++//!
++//! The 15 reconstruction rows are mixed into the device's two output channels
++//! before synthesis, so only two QMF synthesis passes run per access unit
++//! instead of fifteen. The caller supplies the per-timeslot stereo weights.
++
++use num_complex::Complex32;
++use openjoc_qmf::{QMF_BANDS, SinglePrecisionQmf64};
++
++const TIMESLOTS: usize = 24;
++const LANES: usize = 15;
++
++/// Stateful two-channel QMF synthesis for the folded Flat7 presentation.
++#[derive(Clone, Debug)]
++pub struct StereoQmfRenderer {
++    left: SinglePrecisionQmf64,
++    right: SinglePrecisionQmf64,
++    left_buf: Vec<[Complex32; QMF_BANDS]>,
++    right_buf: Vec<[Complex32; QMF_BANDS]>,
++}
++
++impl Default for StereoQmfRenderer {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl StereoQmfRenderer {
++    /// Creates a fresh stereo synthesis state.
++    #[must_use]
++    pub fn new() -> Self {
++        Self {
++            left: SinglePrecisionQmf64::new(),
++            right: SinglePrecisionQmf64::new(),
++            left_buf: vec![[Complex32::ZERO; QMF_BANDS]; TIMESLOTS],
++            right_buf: vec![[Complex32::ZERO; QMF_BANDS]; TIMESLOTS],
++        }
++    }
++
++    /// Mixes 15 reconstruction rows into two channels and synthesizes them.
++    ///
++    /// `weights[t][lane]` is `[left, right]` for QMF timeslot `t`.
++    pub fn render(
++        &mut self,
++        rows: &[Vec<[Complex32; QMF_BANDS]>],
++        weights: &[[[f32; 2]; LANES]; TIMESLOTS],
++        out_left: &mut [f32],
++        out_right: &mut [f32],
++    ) {
++        for timeslot in 0..TIMESLOTS {
++            let (left_buf, right_buf) = (&mut self.left_buf, &mut self.right_buf);
++            let left = &mut left_buf[timeslot];
++            let right = &mut right_buf[timeslot];
++            let mut initialized = false;
++            for lane in 0..LANES {
++                let wl = weights[timeslot][lane][0];
++                let wr = weights[timeslot][lane][1];
++                if wl == 0.0 && wr == 0.0 {
++                    continue;
++                }
++                let row = &rows[lane][timeslot];
++                if !initialized {
++                    if wl != 0.0 && wr != 0.0 {
++                        for band in 0..QMF_BANDS {
++                            let value = row[band];
++                            left[band] = Complex32::new(value.re * wl, value.im * wl);
++                            right[band] = Complex32::new(value.re * wr, value.im * wr);
++                        }
++                    } else if wl != 0.0 {
++                        for band in 0..QMF_BANDS {
++                            let value = row[band];
++                            left[band] = Complex32::new(value.re * wl, value.im * wl);
++                            right[band] = Complex32::ZERO;
++                        }
++                    } else {
++                        for band in 0..QMF_BANDS {
++                            let value = row[band];
++                            left[band] = Complex32::ZERO;
++                            right[band] = Complex32::new(value.re * wr, value.im * wr);
++                        }
++                    }
++                    initialized = true;
++                } else if wl != 0.0 && wr != 0.0 {
++                    for band in 0..QMF_BANDS {
++                        let value = row[band];
++                        left[band].re += value.re * wl;
++                        left[band].im += value.im * wl;
++                        right[band].re += value.re * wr;
++                        right[band].im += value.im * wr;
++                    }
++                } else if wl != 0.0 {
++                    for band in 0..QMF_BANDS {
++                        let value = row[band];
++                        left[band].re += value.re * wl;
++                        left[band].im += value.im * wl;
++                    }
++                } else {
++                    for band in 0..QMF_BANDS {
++                        let value = row[band];
++                        right[band].re += value.re * wr;
++                        right[band].im += value.im * wr;
++                    }
++                }
++            }
++            if !initialized {
++                left.fill(Complex32::ZERO);
++                right.fill(Complex32::ZERO);
++            }
++        }
++        self.left.synthesize_slots(&self.left_buf, out_left);
++        self.right.synthesize_slots(&self.right_buf, out_right);
++    }
++}
+diff --git a/crates/openjoc-qmf/src/radix_four.rs b/crates/openjoc-qmf/src/radix_four.rs
+index 9c81ced..e98352a 100644
+--- a/crates/openjoc-qmf/src/radix_four.rs
++++ b/crates/openjoc-qmf/src/radix_four.rs
+@@ -1,5 +1,4 @@
+ use num_complex::Complex32;
+-use std::{f64::consts::PI, sync::OnceLock};
+ 
+ use crate::{QMF_BANDS, QMF_LENGTH, generated::PROT64};
+ 
+@@ -9,10 +8,80 @@ const QUARTER: usize = QMF_BANDS / RADIX;
+ // The butterfly places its even-frequency outputs before its odd outputs.
+ const DIGIT_ORDER: [usize; RADIX] = [0, 2, 1, 3];
+ 
++const fn scale_prototype(scale: f32) -> [f32; 10 * QMF_BANDS] {
++    let mut out = [0.0_f32; 10 * QMF_BANDS];
++    let mut i = 0;
++    while i < out.len() {
++        out[i] = PROT64[i] * scale;
++        i += 1;
++    }
++    out
++}
++
++// Analysis scales by 1/64 and synthesis by 4; both are exact powers of two.
++// Keeping the factors in the tables removes a multiply per band and slot.
++const ANALYSIS_PROTOTYPE: [f32; 10 * QMF_BANDS] = scale_prototype(1.0 / 64.0);
++const SYNTHESIS_PROTOTYPE: [f32; 10 * QMF_BANDS] = scale_prototype(4.0);
++
++#[inline(never)]
++fn synthesis_window<T: Copy + From<f32>>(
++    buf: &[[Complex32; QMF_BANDS]; 8],
++    n: usize,
++    history: &mut [[f32; WINDOW_SLOTS - 1]; QMF_BANDS],
++    out: &mut [T],
++    start: usize,
++) {
++    let phase = modulation_phases();
++    let prot = &SYNTHESIS_PROTOTYPE;
++    for sample in 0..QMF_BANDS {
++        let h = &mut history[sample];
++        let mut h0 = h[0];
++        let mut h1 = h[1];
++        let mut h2 = h[2];
++        let mut h3 = h[3];
++        let mut h4 = h[4];
++        let mut h5 = h[5];
++        let mut h6 = h[6];
++        let mut h7 = h[7];
++        let mut h8 = h[8];
++        let Complex32 {
++            re: sine,
++            im: cosine,
++        } = phase[sample];
++        let p0 = prot[sample];
++        let p1 = prot[QMF_BANDS + sample];
++        let p2 = prot[2 * QMF_BANDS + sample];
++        let p3 = prot[3 * QMF_BANDS + sample];
++        let p4 = prot[4 * QMF_BANDS + sample];
++        let p5 = prot[5 * QMF_BANDS + sample];
++        let p6 = prot[6 * QMF_BANDS + sample];
++        let p7 = prot[7 * QMF_BANDS + sample];
++        let p8 = prot[8 * QMF_BANDS + sample];
++        let p9 = prot[9 * QMF_BANDS + sample];
++        for slot in 0..n {
++            let value = buf[slot][sample];
++            let even = value.re * cosine + value.im * sine;
++            let odd = value.im * cosine - value.re * sine;
++            out[(start + slot) * QMF_BANDS + sample] = T::from(even * p0 + h0);
++            h0 = odd * p1 + h1;
++            h1 = even * p2 + h2;
++            h2 = odd * p3 + h3;
++            h3 = even * p4 + h4;
++            h4 = odd * p5 + h5;
++            h5 = even * p6 + h6;
++            h6 = odd * p7 + h7;
++            h7 = even * p8 + h8;
++            h8 = odd * p9;
++        }
++        *h = [h0, h1, h2, h3, h4, h5, h6, h7, h8];
++    }
++}
++
+ /// Stateful 64-band radix-4 QMF with single-precision arithmetic.
+ #[derive(Clone, Debug)]
+ pub struct SinglePrecisionQmf64 {
+-    analysis_history: [[f32; QMF_BANDS]; WINDOW_SLOTS],
++    analysis_history: [[f32; QMF_BANDS]; 16],
++    analysis_head: usize,
+     synthesis_history: [[f32; WINDOW_SLOTS - 1]; QMF_BANDS],
+ }
+ 
+@@ -27,7 +96,8 @@ impl SinglePrecisionQmf64 {
+     #[must_use]
+     pub fn new() -> Self {
+         Self {
+-            analysis_history: [[0.0; QMF_BANDS]; WINDOW_SLOTS],
++            analysis_history: [[0.0; QMF_BANDS]; 16],
++            analysis_head: 15,
+             synthesis_history: [[0.0; WINDOW_SLOTS - 1]; QMF_BANDS],
+         }
+     }
+@@ -35,101 +105,316 @@ impl SinglePrecisionQmf64 {
+     /// Analyzes one slot of PCM whose samples have already been divided by 16.
+     #[must_use]
+     pub fn analyze_slot(&mut self, pcm: &[f32; QMF_BANDS]) -> [Complex32; QMF_BANDS] {
+-        self.analysis_history.copy_within(1.., 0);
+-        self.analysis_history[WINDOW_SLOTS - 1] = *pcm;
+-        let phase = modulation_phases();
+-        let input = std::array::from_fn(|index| {
++        let mut out = [Complex32::ZERO; QMF_BANDS];
++        self.analyze_slot_into(pcm, &mut out);
++        out
++    }
++
++    /// Analyzes one slot, writing the subband values directly into `out`.
++    pub fn analyze_slot_into(
++        &mut self,
++        pcm: &[f32; QMF_BANDS],
++        out: &mut [Complex32; QMF_BANDS],
++    ) {
++        let head = (self.analysis_head + 1) & 15;
++        self.analysis_head = head;
++        self.analysis_history[head] = *pcm;
++        self.analyze_active_into(out);
++    }
++
++    /// Analyzes one slot of f64 PCM, converting into the history row directly.
++    pub fn analyze_slot_f64_into(&mut self, pcm: &[f64], out: &mut [Complex32; QMF_BANDS]) {
++        debug_assert_eq!(pcm.len(), QMF_BANDS);
++        let head = (self.analysis_head + 1) & 15;
++        self.analysis_head = head;
++        let row = &mut self.analysis_history[head];
++        for (dst, &src) in row.iter_mut().zip(pcm.iter()) {
++            *dst = src as f32;
++        }
++        self.analyze_active_into(out);
++    }
++
++    fn analyze_active_into(&self, out: &mut [Complex32; QMF_BANDS]) {
++        let head = self.analysis_head;
++        // Logical slot 0 is the oldest of the ten active slots; slot 9 is the
++        // newest (just written). A 16-entry ring keeps the index mask cheap.
++        let hist = &self.analysis_history;
++        let h0 = &hist[(head + 7) & 15];
++        let h1 = &hist[(head + 8) & 15];
++        let h2 = &hist[(head + 9) & 15];
++        let h3 = &hist[(head + 10) & 15];
++        let h4 = &hist[(head + 11) & 15];
++        let h5 = &hist[(head + 12) & 15];
++        let h6 = &hist[(head + 13) & 15];
++        let h7 = &hist[(head + 14) & 15];
++        let h8 = &hist[(head + 15) & 15];
++        let h9 = &hist[head];
++        let phase = &MODULATION_PHASES;
++        let twiddles = &FFT_TWIDDLES;
++        let prot = &ANALYSIS_PROTOTYPE;
++        let p0 = &prot[0..QMF_BANDS];
++        let p1 = &prot[QMF_BANDS..2 * QMF_BANDS];
++        let p2 = &prot[2 * QMF_BANDS..3 * QMF_BANDS];
++        let p3 = &prot[3 * QMF_BANDS..4 * QMF_BANDS];
++        let p4 = &prot[4 * QMF_BANDS..5 * QMF_BANDS];
++        let p5 = &prot[5 * QMF_BANDS..6 * QMF_BANDS];
++        let p6 = &prot[6 * QMF_BANDS..7 * QMF_BANDS];
++        let p7 = &prot[7 * QMF_BANDS..8 * QMF_BANDS];
++        let p8 = &prot[8 * QMF_BANDS..9 * QMF_BANDS];
++        let p9 = &prot[9 * QMF_BANDS..10 * QMF_BANDS];
++        let mut buf = std::mem::MaybeUninit::<[Complex32; QMF_BANDS]>::uninit();
++        let buf_ptr = buf.as_mut_ptr() as *mut Complex32;
++        // Windowed folding and phase modulation, fused into the FFT input.
++        for index in 0..QMF_BANDS {
+             let sample = QMF_BANDS - 1 - index;
+-            let windowed = |slot: usize| {
+-                self.analysis_history[slot][sample]
+-                    * PROT64[(WINDOW_SLOTS - 1 - slot) * QMF_BANDS + index]
+-            };
+-            let mut odd = windowed(3) + windowed(1);
+-            let mut even = windowed(2) + windowed(0);
+-            for slot in [5, 7, 9] {
+-                odd += windowed(slot);
+-            }
+-            for slot in [4, 6, 8] {
+-                even += windowed(slot);
+-            }
++            let mut odd = h3[sample] * p6[index] + h1[sample] * p8[index];
++            let mut even = h2[sample] * p7[index] + h0[sample] * p9[index];
++            odd += h5[sample] * p4[index];
++            odd += h7[sample] * p2[index];
++            odd += h9[sample] * p0[index];
++            even += h4[sample] * p5[index];
++            even += h6[sample] * p3[index];
++            even += h8[sample] * p1[index];
+             let Complex32 {
+                 re: sine,
+                 im: cosine,
+             } = phase[index];
+             let real = even * sine - odd * cosine;
+             let imag = odd * sine + even * cosine;
+-            Complex32::new(real / QMF_BANDS as f32, imag / QMF_BANDS as f32)
+-        });
+-        let transformed = fft(&input);
+-        std::array::from_fn(|band| {
+-            if band % 2 == 0 {
+-                transformed[band / 2].conj()
++            unsafe {
++                buf_ptr.add(index).write(Complex32::new(real, imag));
++            }
++        }
++        let buf_ref = unsafe { &mut *buf.as_mut_ptr() };
++        fft_in_place(buf_ref, twiddles);
++        let buf_ref: &[Complex32; QMF_BANDS] = unsafe { &*buf.as_ptr() };
++        for band in 0..QMF_BANDS {
++            out[band] = if band % 2 == 0 {
++                buf_ref[band / 2].conj()
+             } else {
+-                transformed[QMF_BANDS - 1 - band / 2]
++                buf_ref[QMF_BANDS - 1 - band / 2]
++            };
++        }
++    }
++
++    /// Synthesizes a batch of slots, leaving output gain of 16 and clipping to
++    /// the caller. Keeping the 9-tap synthesis history in registers across a
++    /// batch removes most of the per-slot load/store traffic.
++    pub fn synthesize_slots<T: Copy + From<f32>>(&mut self, subbands: &[[Complex32; QMF_BANDS]], out: &mut [T]) {
++        const CHUNK: usize = 8;
++        let count = subbands.len();
++        assert!(out.len() >= count * QMF_BANDS);
++        let twiddles = fft_twiddles();
++        let phase = modulation_phases();
++        let prot = &PROT64;
++        let mut start = 0usize;
++        while start < count {
++            let n = (count - start).min(CHUNK);
++            let mut buf = std::mem::MaybeUninit::<[[Complex32; QMF_BANDS]; CHUNK]>::uninit();
++            let buf_ptr = buf.as_mut_ptr() as *mut [Complex32; QMF_BANDS];
++            for slot in 0..n {
++                let sub = &subbands[start + slot];
++                let dst = unsafe { &mut *buf_ptr.add(slot) };
++                for index in 0..QMF_BANDS / 2 {
++                    let value = sub[2 * index];
++                    dst[index] = Complex32::new(value.re, -value.im);
++                }
++                for index in QMF_BANDS / 2..QMF_BANDS {
++                    dst[index] = sub[2 * (QMF_BANDS - 1 - index) + 1];
++                }
++                fft_in_place(dst, twiddles);
+             }
+-        })
++            let buf_ref = unsafe { &*(buf_ptr as *const [[Complex32; QMF_BANDS]; CHUNK]) };
++            synthesis_window::<T>(buf_ref, n, &mut self.synthesis_history, out, start);
++            start += n;
++        }
+     }
+ 
+     /// Synthesizes one slot, leaving output gain of 16 and clipping to the caller.
+     #[must_use]
+     pub fn synthesize_slot(&mut self, subbands: &[Complex32; QMF_BANDS]) -> [f32; QMF_BANDS] {
+-        let input = std::array::from_fn(|index| {
+-            if index < QMF_BANDS / 2 {
+-                subbands[2 * index].conj()
+-            } else {
+-                subbands[2 * (QMF_BANDS - 1 - index) + 1]
+-            }
+-        });
+-        let transformed = fft(&input);
++        let twiddles = fft_twiddles();
+         let phase = modulation_phases();
+-        std::array::from_fn(|sample| {
+-            let value = transformed[sample];
++        let mut buf = [Complex32::ZERO; QMF_BANDS];
++        // Input reordering into the radix-4 transform.
++        for index in 0..QMF_BANDS / 2 {
++            let value = subbands[2 * index];
++            buf[index] = Complex32::new(value.re, -value.im);
++        }
++        for index in QMF_BANDS / 2..QMF_BANDS {
++            buf[index] = subbands[2 * (QMF_BANDS - 1 - index) + 1];
++        }
++        fft_in_place(&mut buf, twiddles);
++        let prot = &SYNTHESIS_PROTOTYPE;
++        let mut pcm = [0.0_f32; QMF_BANDS];
++        for sample in 0..QMF_BANDS {
++            let value = buf[sample];
+             let Complex32 {
+                 re: sine,
+                 im: cosine,
+             } = phase[sample];
+-            let even = 2.0 * (value.re * cosine + value.im * sine);
+-            let odd = 2.0 * (value.im * cosine - value.re * sine);
++            let even = value.re * cosine + value.im * sine;
++            let odd = value.im * cosine - value.re * sine;
+             let history = &mut self.synthesis_history[sample];
+-            let output = 2.0 * (even * PROT64[sample] + history[0]);
+-            for tap in 1..WINDOW_SLOTS - 1 {
+-                let sample_value = if tap % 2 == 0 { even } else { odd };
+-                history[tap - 1] = sample_value * PROT64[tap * QMF_BANDS + sample] + history[tap];
+-            }
+-            history[WINDOW_SLOTS - 2] = odd * PROT64[(WINDOW_SLOTS - 1) * QMF_BANDS + sample];
+-            output
+-        })
++            pcm[sample] = even * prot[sample] + history[0];
++            history[0] = odd * prot[QMF_BANDS + sample] + history[1];
++            history[1] = even * prot[2 * QMF_BANDS + sample] + history[2];
++            history[2] = odd * prot[3 * QMF_BANDS + sample] + history[3];
++            history[3] = even * prot[4 * QMF_BANDS + sample] + history[4];
++            history[4] = odd * prot[5 * QMF_BANDS + sample] + history[5];
++            history[5] = even * prot[6 * QMF_BANDS + sample] + history[6];
++            history[6] = odd * prot[7 * QMF_BANDS + sample] + history[7];
++            history[7] = even * prot[8 * QMF_BANDS + sample] + history[8];
++            history[8] = odd * prot[9 * QMF_BANDS + sample];
++        }
++        pcm
+     }
+ }
+ 
++const MODULATION_PHASES: [Complex32; QMF_BANDS] = [
++    Complex32::new(-0.0, 0.5),
++    Complex32::new(0.0122706145, 0.4998494),
++    Complex32::new(0.024533838, 0.49939772),
++    Complex32::new(0.036782283, 0.49864522),
++    Complex32::new(0.04900857, 0.49759236),
++    Complex32::new(0.06120534, 0.49623978),
++    Complex32::new(0.073365234, 0.49458826),
++    Complex32::new(0.08548094, 0.49263883),
++    Complex32::new(0.09754516, 0.49039263),
++    Complex32::new(0.10955062, 0.48785105),
++    Complex32::new(0.12149009, 0.48501563),
++    Complex32::new(0.13335638, 0.48188803),
++    Complex32::new(0.14514233, 0.47847018),
++    Complex32::new(0.15684088, 0.47476408),
++    Complex32::new(0.16844493, 0.47077203),
++    Complex32::new(0.17994753, 0.4664964),
++    Complex32::new(0.19134171, 0.46193975),
++    Complex32::new(0.20262066, 0.4571049),
++    Complex32::new(0.21377754, 0.45199466),
++    Complex32::new(0.22480567, 0.44661215),
++    Complex32::new(0.23569837, 0.44096065),
++    Complex32::new(0.2464491, 0.43504348),
++    Complex32::new(0.25705138, 0.4288643),
++    Complex32::new(0.26749882, 0.4224268),
++    Complex32::new(0.27778512, 0.4157348),
++    Complex32::new(0.28790408, 0.4087924),
++    Complex32::new(0.29784966, 0.40160376),
++    Complex32::new(0.3076158, 0.3941732),
++    Complex32::new(0.31719664, 0.38650522),
++    Complex32::new(0.32658643, 0.3786044),
++    Complex32::new(0.3357795, 0.37047556),
++    Complex32::new(0.34477028, 0.36212355),
++    Complex32::new(0.35355338, 0.35355338),
++    Complex32::new(0.36212355, 0.34477028),
++    Complex32::new(0.37047556, 0.3357795),
++    Complex32::new(0.3786044, 0.32658643),
++    Complex32::new(0.38650522, 0.31719664),
++    Complex32::new(0.3941732, 0.3076158),
++    Complex32::new(0.40160376, 0.29784966),
++    Complex32::new(0.4087924, 0.28790408),
++    Complex32::new(0.4157348, 0.27778512),
++    Complex32::new(0.4224268, 0.26749882),
++    Complex32::new(0.4288643, 0.25705138),
++    Complex32::new(0.43504348, 0.2464491),
++    Complex32::new(0.44096065, 0.23569837),
++    Complex32::new(0.44661215, 0.22480567),
++    Complex32::new(0.45199466, 0.21377754),
++    Complex32::new(0.4571049, 0.20262066),
++    Complex32::new(0.46193975, 0.19134171),
++    Complex32::new(0.4664964, 0.17994753),
++    Complex32::new(0.47077203, 0.16844493),
++    Complex32::new(0.47476408, 0.15684088),
++    Complex32::new(0.47847018, 0.14514233),
++    Complex32::new(0.48188803, 0.13335638),
++    Complex32::new(0.48501563, 0.12149009),
++    Complex32::new(0.48785105, 0.10955062),
++    Complex32::new(0.49039263, 0.09754516),
++    Complex32::new(0.49263883, 0.08548094),
++    Complex32::new(0.49458826, 0.073365234),
++    Complex32::new(0.49623978, 0.06120534),
++    Complex32::new(0.49759236, 0.04900857),
++    Complex32::new(0.49864522, 0.036782283),
++    Complex32::new(0.49939772, 0.024533838),
++    Complex32::new(0.4998494, 0.0122706145),
++];
++const FFT_TWIDDLES: [Complex32; QMF_BANDS] = [
++    Complex32::new(1.0, 0.0),
++    Complex32::new(0.9951847, -0.09801714),
++    Complex32::new(0.98078525, -0.19509032),
++    Complex32::new(0.95694035, -0.29028466),
++    Complex32::new(0.9238795, -0.38268343),
++    Complex32::new(0.8819213, -0.47139674),
++    Complex32::new(0.8314696, -0.55557024),
++    Complex32::new(0.77301043, -0.6343933),
++    Complex32::new(0.70710677, -0.70710677),
++    Complex32::new(0.6343933, -0.77301043),
++    Complex32::new(0.55557024, -0.8314696),
++    Complex32::new(0.47139674, -0.8819213),
++    Complex32::new(0.38268343, -0.9238795),
++    Complex32::new(0.29028466, -0.95694035),
++    Complex32::new(0.19509032, -0.98078525),
++    Complex32::new(0.09801714, -0.9951847),
++    Complex32::new(0.0, -1.0),
++    Complex32::new(-0.09801714, -0.9951847),
++    Complex32::new(-0.19509032, -0.98078525),
++    Complex32::new(-0.29028466, -0.95694035),
++    Complex32::new(-0.38268343, -0.9238795),
++    Complex32::new(-0.47139674, -0.8819213),
++    Complex32::new(-0.55557024, -0.8314696),
++    Complex32::new(-0.6343933, -0.77301043),
++    Complex32::new(-0.70710677, -0.70710677),
++    Complex32::new(-0.77301043, -0.6343933),
++    Complex32::new(-0.8314696, -0.55557024),
++    Complex32::new(-0.8819213, -0.47139674),
++    Complex32::new(-0.9238795, -0.38268343),
++    Complex32::new(-0.95694035, -0.29028466),
++    Complex32::new(-0.98078525, -0.19509032),
++    Complex32::new(-0.9951847, -0.09801714),
++    Complex32::new(-1.0, 0.0),
++    Complex32::new(-0.9951847, 0.09801714),
++    Complex32::new(-0.98078525, 0.19509032),
++    Complex32::new(-0.95694035, 0.29028466),
++    Complex32::new(-0.9238795, 0.38268343),
++    Complex32::new(-0.8819213, 0.47139674),
++    Complex32::new(-0.8314696, 0.55557024),
++    Complex32::new(-0.77301043, 0.6343933),
++    Complex32::new(-0.70710677, 0.70710677),
++    Complex32::new(-0.6343933, 0.77301043),
++    Complex32::new(-0.55557024, 0.8314696),
++    Complex32::new(-0.47139674, 0.8819213),
++    Complex32::new(-0.38268343, 0.9238795),
++    Complex32::new(-0.29028466, 0.95694035),
++    Complex32::new(-0.19509032, 0.98078525),
++    Complex32::new(-0.09801714, 0.9951847),
++    Complex32::new(0.0, 1.0),
++    Complex32::new(0.09801714, 0.9951847),
++    Complex32::new(0.19509032, 0.98078525),
++    Complex32::new(0.29028466, 0.95694035),
++    Complex32::new(0.38268343, 0.9238795),
++    Complex32::new(0.47139674, 0.8819213),
++    Complex32::new(0.55557024, 0.8314696),
++    Complex32::new(0.6343933, 0.77301043),
++    Complex32::new(0.70710677, 0.70710677),
++    Complex32::new(0.77301043, 0.6343933),
++    Complex32::new(0.8314696, 0.55557024),
++    Complex32::new(0.8819213, 0.47139674),
++    Complex32::new(0.9238795, 0.38268343),
++    Complex32::new(0.95694035, 0.29028466),
++    Complex32::new(0.98078525, 0.19509032),
++    Complex32::new(0.9951847, 0.09801714),
++];
++
++#[inline(always)]
+ fn modulation_phases() -> &'static [Complex32; QMF_BANDS] {
+-    static PHASES: OnceLock<[Complex32; QMF_BANDS]> = OnceLock::new();
+-    PHASES.get_or_init(|| {
+-        let mut phase = std::array::from_fn(|index| {
+-            let angle = PI * index as f64 / (2 * QMF_BANDS) as f64;
+-            Complex32::new((0.5 * angle.sin()) as f32, (0.5 * angle.cos()) as f32)
+-        });
+-        phase[0].re = -0.0;
+-        phase
+-    })
++    &MODULATION_PHASES
+ }
+ 
++#[inline(always)]
+ fn fft_twiddles() -> &'static [Complex32; QMF_BANDS] {
+-    static TWIDDLES: OnceLock<[Complex32; QMF_BANDS]> = OnceLock::new();
+-    TWIDDLES.get_or_init(|| {
+-        std::array::from_fn(|index| match index {
+-            0 => Complex32::new(1.0, 0.0),
+-            16 => Complex32::new(0.0, -1.0),
+-            32 => Complex32::new(-1.0, 0.0),
+-            48 => Complex32::new(0.0, 1.0),
+-            _ => {
+-                let angle = -2.0 * PI * index as f64 / QMF_BANDS as f64;
+-                Complex32::new(angle.cos() as f32, angle.sin() as f32)
+-            }
+-        })
+-    })
++    &FFT_TWIDDLES
+ }
+ 
++#[inline(always)]
+ fn rotate(value: Complex32, phase: Complex32) -> Complex32 {
+     Complex32::new(
+         phase.re * value.re - phase.im * value.im,
+@@ -137,62 +422,85 @@ fn rotate(value: Complex32, phase: Complex32) -> Complex32 {
+     )
+ }
+ 
+-fn butterfly([a, b, c, d]: [Complex32; RADIX]) -> [Complex32; RADIX] {
++#[inline(always)]
++fn butterfly4(
++    a: Complex32,
++    b: Complex32,
++    c: Complex32,
++    d: Complex32,
++) -> (Complex32, Complex32, Complex32, Complex32) {
+     let even_sum = a + c;
+     let odd_sum = b + d;
+     let even_diff = a - c;
+     let odd_diff = b - d;
+-    [
++    (
+         even_sum + odd_sum,
+         even_sum - odd_sum,
+         Complex32::new(even_diff.re + odd_diff.im, even_diff.im - odd_diff.re),
+         Complex32::new(even_diff.re - odd_diff.im, even_diff.im + odd_diff.re),
+-    ]
++    )
+ }
+ 
+-fn fft(input: &[Complex32; QMF_BANDS]) -> [Complex32; QMF_BANDS] {
+-    let twiddles = fft_twiddles();
+-    let mut first = [Complex32::ZERO; QMF_BANDS];
++#[inline(always)]
++fn fft_in_place(buf: &mut [Complex32; QMF_BANDS], twiddles: &[Complex32; QMF_BANDS]) {
++    // Stage 1: radix-4 butterflies across the four quarters, in place.
+     for column in 0..QUARTER {
+-        let terms = std::array::from_fn(|row| input[column + QUARTER * row]);
+-        for (row, value) in butterfly(terms).into_iter().enumerate() {
+-            first[column + QUARTER * row] = value;
+-        }
++        let a = buf[column];
++        let b = buf[column + QUARTER];
++        let c = buf[column + 2 * QUARTER];
++        let d = buf[column + 3 * QUARTER];
++        let (o0, o1, o2, o3) = butterfly4(a, b, c, d);
++        buf[column] = o0;
++        buf[column + QUARTER] = o1;
++        buf[column + 2 * QUARTER] = o2;
++        buf[column + 3 * QUARTER] = o3;
+     }
+-    let mut second = [Complex32::ZERO; QMF_BANDS];
++    // Stage 2: butterflies within each quarter, in place.
+     for (group, digit) in DIGIT_ORDER.into_iter().enumerate() {
+         for column in 0..RADIX {
+             let base = group * QUARTER + column;
+-            let terms = std::array::from_fn(|row| {
+-                let value = first[base + RADIX * row];
+-                if group == 0 || row == 0 {
+-                    value
+-                } else {
+-                    rotate(value, twiddles[digit * RADIX * row])
+-                }
+-            });
+-            for (row, value) in butterfly(terms).into_iter().enumerate() {
+-                second[base + RADIX * row] = value;
+-            }
++            let a = buf[base];
++            let b = if group == 0 {
++                buf[base + RADIX]
++            } else {
++                rotate(buf[base + RADIX], twiddles[digit * RADIX])
++            };
++            let c = if group == 0 {
++                buf[base + 2 * RADIX]
++            } else {
++                rotate(buf[base + 2 * RADIX], twiddles[digit * RADIX * 2])
++            };
++            let d = if group == 0 {
++                buf[base + 3 * RADIX]
++            } else {
++                rotate(buf[base + 3 * RADIX], twiddles[digit * RADIX * 3])
++            };
++            let (o0, o1, o2, o3) = butterfly4(a, b, c, d);
++            buf[base] = o0;
++            buf[base + RADIX] = o1;
++            buf[base + 2 * RADIX] = o2;
++            buf[base + 3 * RADIX] = o3;
+         }
+     }
+-    let mut output = [Complex32::ZERO; QMF_BANDS];
++    // Stage 3: final butterflies into a permutation of the output.
++    let mut out = std::mem::MaybeUninit::<[Complex32; QMF_BANDS]>::uninit();
++    let out_ptr = out.as_mut_ptr() as *mut Complex32;
+     for (group, low_digit) in DIGIT_ORDER.into_iter().enumerate() {
+         for (row, middle_digit) in DIGIT_ORDER.into_iter().enumerate() {
+             let bin = low_digit + RADIX * middle_digit;
+             let base = group * QUARTER + row * RADIX;
+-            let terms = std::array::from_fn(|index| {
+-                let value = second[base + index];
+-                if index == 0 {
+-                    value
+-                } else {
+-                    rotate(value, twiddles[(bin * index) % QMF_BANDS])
++            let a = buf[base];
++            let b = rotate(buf[base + 1], twiddles[bin % QMF_BANDS]);
++            let c = rotate(buf[base + 2], twiddles[(bin * 2) % QMF_BANDS]);
++            let d = rotate(buf[base + 3], twiddles[(bin * 3) % QMF_BANDS]);
++            let (o0, o1, o2, o3) = butterfly4(a, b, c, d);
++            let values = [o0, o1, o2, o3];
++            for (digit, value) in DIGIT_ORDER.into_iter().zip(values) {
++                unsafe {
++                    out_ptr.add(bin + QUARTER * digit).write(value);
+                 }
+-            });
+-            for (digit, value) in DIGIT_ORDER.into_iter().zip(butterfly(terms)) {
+-                output[bin + QUARTER * digit] = value;
+             }
+         }
+     }
+-    output
++    *buf = unsafe { out.assume_init() };
+ }
+diff --git a/crates/openjoc-render/src/final_linked_gain.rs b/crates/openjoc-render/src/final_linked_gain.rs
+index c3da216..b9846c2 100644
+--- a/crates/openjoc-render/src/final_linked_gain.rs
++++ b/crates/openjoc-render/src/final_linked_gain.rs
+@@ -380,6 +380,24 @@ impl FinalLinkedGain {
+         }
+     }
+ 
++    pub fn process_stereo_block(&mut self, block: &mut [[f32; 2]; 32]) {
++        debug_assert_eq!(self.block_length, 32);
++        debug_assert_eq!(self.active_channels, [true, true]);
++        let peak = block
++            .iter()
++            .flatten()
++            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
++        let (old_norm, new_norm) = self.update_block_gain(peak);
++        for (sample_index, frame) in block.iter_mut().enumerate() {
++            for (sample, history) in frame.iter_mut().zip(&mut self.previous_audio_history) {
++                let prior = std::mem::replace(&mut history[sample_index], *sample);
++                let old_term = f32_mul(f32_mul(prior, old_norm), self.window[31 - sample_index]);
++                let new_term = f32_mul(f32_mul(prior, new_norm), self.window[sample_index]);
++                *sample = f32_mul(f32_add(new_term, old_term), 256.0);
++            }
++        }
++    }
++
+     pub(crate) fn process_flat7_block(&mut self, block: &mut [[f32; 8]; 32]) {
+         debug_assert_eq!(self.block_length, 32);
+         debug_assert_eq!(self.active_channels, [true; 8]);
+@@ -463,22 +481,22 @@ fn generate_window(block_length: usize) -> [f32; MAX_WINDOW_SAMPLES] {
+     window
+ }
+ 
+-#[inline(never)]
++#[inline(always)]
+ fn f32_add(left: f32, right: f32) -> f32 {
+     left + right
+ }
+ 
+-#[inline(never)]
++#[inline(always)]
+ fn f32_sub(left: f32, right: f32) -> f32 {
+     left - right
+ }
+ 
+-#[inline(never)]
++#[inline(always)]
+ fn f32_mul(left: f32, right: f32) -> f32 {
+     left * right
+ }
+ 
+-#[inline(never)]
++#[inline(always)]
+ fn f64_to_f32(value: f64) -> f32 {
+     value as f32
+ }
+diff --git a/crates/openjoc-render/src/flat7_point_renderer.rs b/crates/openjoc-render/src/flat7_point_renderer.rs
+index f4fb5e1..8ce87e3 100644
+--- a/crates/openjoc-render/src/flat7_point_renderer.rs
++++ b/crates/openjoc-render/src/flat7_point_renderer.rs
+@@ -7,6 +7,8 @@ const OUTPUTS: usize = 8;
+ const BLOCK_SAMPLES: usize = FINAL_LINKED_GAIN_BLOCK_SAMPLES;
+ const RAMP_BLOCKS: usize = 48;
+ const ACCESS_UNIT_SAMPLES: usize = BLOCK_SAMPLES * RAMP_BLOCKS;
++/// Number of 64-sample QMF timeslots in one access unit.
++pub const FLAT7_QMF_TIMESLOTS: usize = ACCESS_UNIT_SAMPLES / 64;
+ const METADATA_OFFSET: usize = 1473;
+ const Q15_DENOMINATOR: f32 = 32_768.0;
+ const ROOM_MAX: f32 = 32_767.0 / Q15_DENOMINATOR;
+@@ -488,6 +490,132 @@ impl Flat7PointRenderer {
+     }
+ }
+ 
++impl Flat7PointRenderer {
++    /// Advances the point ramps for one access unit and returns the folded
++    /// stereo weights for every QMF timeslot and reconstruction lane.
++    ///
++    /// The weights are the same bed-plane equal-power placement the PCM
++    /// renderer uses, folded through the device's stereo downmix. Each 64-sample
++    /// QMF timeslot uses the average of its two 32-sample render blocks.
++    ///
++    /// # Errors
++    ///
++    /// Returns an error for an invalid event or sample-index overflow, leaving
++    /// pending events and ramps unchanged.
++    pub fn qmf_stereo_weights(
++        &mut self,
++        event: Option<&Flat7PointEvent>,
++    ) -> Result<[[[f32; 2]; LANES - 1]; FLAT7_QMF_TIMESLOTS], Flat7RenderError> {
++        if self.panning != Flat7PointPanning::BedPlane {
++            return Err(Flat7RenderError::InputLength { actual: 0 });
++        }
++        let next_sample = self
++            .next_sample
++            .checked_add(ACCESS_UNIT_SAMPLES)
++            .ok_or(Flat7RenderError::SampleIndexOverflow)?;
++        if let Some(event) = event {
++            if !(self.next_sample..next_sample).contains(&event.start_sample) {
++                return Err(Flat7RenderError::EventOutsideAccessUnit {
++                    sample: event.start_sample,
++                    start: self.next_sample,
++                });
++            }
++            let block = event
++                .start_sample
++                .checked_add(METADATA_OFFSET - BLOCK_SAMPLES / 2)
++                .ok_or(Flat7RenderError::SampleIndexOverflow)?
++                .div_ceil(BLOCK_SAMPLES);
++            if self
++                .pending
++                .back()
++                .is_some_and(|prior| prior.block == block)
++            {
++                return Err(Flat7RenderError::EventCollision { block });
++            }
++            let targets = point_targets(
++                event,
++                self.rows,
++                self.panning,
++                self.panning_scale_front,
++                self.panning_scale_surround,
++            )?;
++            self.pending.push_back(PendingEvent { block, targets });
++        }
++
++        let mut weights = [[[0.0_f32; 2]; LANES - 1]; FLAT7_QMF_TIMESLOTS];
++        let first_block = self.next_sample / BLOCK_SAMPLES;
++        let mut even_weights = [[0.0_f32; 2]; LANES - 1];
++        for block_index in 0..RAMP_BLOCKS {
++            let event = if self
++                .pending
++                .front()
++                .is_some_and(|event| event.block == first_block + block_index)
++            {
++                self.pending.pop_front()
++            } else {
++                None
++            };
++            if let Some(event) = &event {
++                for (ramps, targets) in self.ramps.iter_mut().zip(event.targets.iter()) {
++                    for (channel, ramp) in ramps.iter_mut().enumerate() {
++                        ramp.target = targets.direct[channel];
++                    }
++                }
++                for (lane, targets) in event.targets.iter().enumerate() {
++                    self.quadrature_weights[lane] = targets.quadrature;
++                }
++            }
++            let update = event.is_some();
++            let mut block_weights = [[0.0_f32; 2]; LANES - 1];
++            for lane in 1..LANES {
++                let ramps = &mut self.ramps[lane];
++                let mut direct = [0.0_f32; OUTPUTS];
++                for (channel, ramp) in ramps.iter_mut().enumerate() {
++                    if ramp.current.abs() < 1.0e-6 && ramp.target.abs() < 1.0e-6 {
++                        continue;
++                    }
++                    let difference = ramp.target - ramp.current;
++                    if difference.abs() < 1.0e-4 {
++                        ramp.current = ramp.target;
++                        ramp.remaining = 0;
++                    } else if update {
++                        ramp.delta = difference * (1.0 / RAMP_BLOCKS as f32);
++                        ramp.remaining = RAMP_BLOCKS;
++                    }
++                    if ramp.remaining == 0 {
++                        direct[channel] = ramp.target;
++                        ramp.current = ramp.target;
++                    } else {
++                        direct[channel] =
++                            ramp.current + (15.5 / BLOCK_SAMPLES as f32) * ramp.delta;
++                        ramp.current += ramp.delta;
++                        ramp.remaining -= 1;
++                    }
++                }
++                // Use the decoded program level directly; the shared
++                // common limiter in the speaker renderer catches any peaks.
++                let fold = 0.707_106_78_f32;
++                let wl = direct[0] + fold * direct[2] + fold * direct[4] + fold * direct[6];
++                let wr = direct[1] + fold * direct[2] + fold * direct[5] + fold * direct[7];
++                block_weights[lane - 1] = [wl, wr];
++            }
++            if block_index % 2 == 0 {
++                even_weights = block_weights;
++            } else {
++                let timeslot = block_index / 2;
++                for lane in 0..LANES - 1 {
++                    weights[timeslot][lane][0] =
++                        0.5 * (even_weights[lane][0] + block_weights[lane][0]);
++                    weights[timeslot][lane][1] =
++                        0.5 * (even_weights[lane][1] + block_weights[lane][1]);
++                }
++            }
++        }
++        self.next_sample = next_sample;
++        Ok(weights)
++    }
++}
++
+ fn render_lane(
+     input: &[[f32; LANES]],
+     quadrature: Option<&[[f32; LANES]]>,
+diff --git a/crates/openjoc-render/src/lib.rs b/crates/openjoc-render/src/lib.rs
+index fca0a22..f615e55 100644
+--- a/crates/openjoc-render/src/lib.rs
++++ b/crates/openjoc-render/src/lib.rs
+@@ -49,8 +49,8 @@ pub use final_linked_gain::{
+     FinalLinkedGainError, final_linked_gain_availability,
+ };
+ pub use flat7_point_renderer::{
+-    FLAT7_POINT_CHANNEL_IDENTITIES, FLAT7_POINT_SILENT_IDENTITIES, Flat7PointEvent,
+-    Flat7PointPanning, Flat7PointRenderer, Flat7PointRows, Flat7RenderError,
++    FLAT7_POINT_CHANNEL_IDENTITIES, FLAT7_POINT_SILENT_IDENTITIES, FLAT7_QMF_TIMESLOTS,
++    Flat7PointEvent, Flat7PointPanning, Flat7PointRenderer, Flat7PointRows, Flat7RenderError,
+     flat7_point_channel_index, flat7_point_leaves_silent,
+ };
+ pub use partitioned::{
+diff --git a/crates/openjoc-scene/src/assembly.rs b/crates/openjoc-scene/src/assembly.rs
+index ea2074e..5b63f6a 100644
+--- a/crates/openjoc-scene/src/assembly.rs
++++ b/crates/openjoc-scene/src/assembly.rs
+@@ -258,11 +258,13 @@ impl SceneBuilder {
+         }
+         layout.validate_reconstruction_basis(reconstruction_rows.len())?;
+         let frame_samples = reconstruction_rows
+-            .first()
+-            .map_or_else(|| base_lfe_pcm.map_or(0, <[f64]>::len), Vec::len);
++            .iter()
++            .find_map(|row| (!row.is_empty()).then_some(row.len()))
++            .or_else(|| base_lfe_pcm.map(<[f64]>::len))
++            .unwrap_or(0);
+         if reconstruction_rows
+             .iter()
+-            .any(|row| row.len() != frame_samples)
++            .any(|row| !row.is_empty() && row.len() != frame_samples)
+         {
+             return Err(SceneBuildError::FrameLengthMismatch);
+         }
+diff --git a/crates/openjoc-scene/src/bridge_control.rs b/crates/openjoc-scene/src/bridge_control.rs
+index 87e0abf..db567ba 100644
+--- a/crates/openjoc-scene/src/bridge_control.rs
++++ b/crates/openjoc-scene/src/bridge_control.rs
+@@ -1372,6 +1372,7 @@ mod tests {
+             },
+             decoded: DecodedJocFrame {
+                 reconstruction_qmf: Vec::new(),
++                reconstruction_qmf32: Vec::new(),
+                 reconstruction_basis: ReconstructionBasis {
+                     rows: vec![vec![0.0; 64]],
+                 },
+@@ -1840,6 +1841,7 @@ mod tests {
+             oamd,
+             decoded: DecodedJocFrame {
+                 reconstruction_qmf: Vec::new(),
++                reconstruction_qmf32: Vec::new(),
+                 reconstruction_basis: ReconstructionBasis {
+                     rows: vec![vec![0.0; 64]],
+                 },
+diff --git a/crates/openjoc-scene/src/payload_decoder.rs b/crates/openjoc-scene/src/payload_decoder.rs
+index 9fdf7da..4f2a4ec 100644
+--- a/crates/openjoc-scene/src/payload_decoder.rs
++++ b/crates/openjoc-scene/src/payload_decoder.rs
+@@ -322,6 +322,7 @@ impl PayloadDecoder {
+         );
+         next_joc.set_single_precision_matrix_timing(
+             flat7
++                || std::env::var_os("OPENJOC_FAST_DSP").is_some()
+                 || (self.oamd_profile == OamdParseProfile::ObservedVendorCompat
+                     && matches!(joc.header.downmix_index, 1 | 3)),
+         );

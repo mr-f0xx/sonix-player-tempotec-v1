@@ -3779,46 +3779,115 @@ subtitles, dynamic-title realignment, the shared row-duration formatter, cache
 cleanup at startup and card removal, and the new translation keys in every
 language file. It also adds the `lang.h` include `streamkeep.c` needs for `tr()`.
 
-## The screen coming back on, and the music over Bluetooth
+## Apple Music streaming through a wrapper daemon
 
-Issue #188: with music playing over Bluetooth — headphones fed from here or a
-phone streaming to here — pressing the power button to light the screen up is
-heard as a short interruption, a stutter or a crackle, every time. Nothing about
-the way the player *stops* the screen does it; only the way it *starts* it.
+FairPlay ships as Android libraries the MIPS player cannot run, and nothing
+Apple-signed belongs in this firmware — but the APK carries the set in every
+Android ABI, including 32-bit x86 with the complete decrypt path. The original
+split (this section) kept the libraries off the device anyway: a
+[wrapper-v2](https://github.com/…/wrapper-v2) daemon runs where they can
+(Docker on a PC or NAS) and the player does everything else. The next section
+moves the decrypt leg onto the device itself; the wrapper keeps serving the
+account, the catalog and the playback dispatch in both modes:
 
-### What is actually in that moment
+- **`ampwrapper.c`** - the daemon's two doors: the HTTP side (`/me`,
+  `/playback`, the sign-in pair, `DELETE /login` for sign-out) and the raw TCP
+  decrypt side, a 16-byte framed batch protocol (`WV2D`): adam id, one
+  FairPlay key URI, up to 128 aligned ciphertext runs in, one length table
+  plus concatenated plaintexts out.
+- **`amppage.c`** - the page, and the one place the account exists for the
+  user: wrapper settings (URL, decrypt port, storefront) with a connection
+  test, a catalog search whose results play as a queue, and the sign-in flow
+  driven entirely from the device — Apple ID and password on its keyboard,
+  the six-digit 2FA code on its keyboard when Apple asks (digits only, wiped
+  after the job), sign-out as one row. The password is never written
+  anywhere: it lives in the sign-in job and is wiped the moment the job
+  holds it. The account row reads a fresh `/me` with every job, so a session
+  that lapses (or is restored by the daemon) shows up the next time the page
+  is opened. The usual 90%-progress prefetch drives the next track's slot.
+- **`ampapi.c`** - the catalog: MusicKit search with the developer token in
+  `Authorization` and the account token in the `media-user-token` cookie, both
+  read fresh from `/me` on every use since they rotate.
+- **`amphls.c`** - the enhanced-HLS walk: master playlist → the AAC variant
+  (`audio-stereo-*`, HE-AAC as fallback), the variant's `EXT-X-MAP` init
+  segment, its `EXT-X-KEY` set and its segments.
+- **`ampfp4.c`** - the fMP4 slicing: the init segment's `esds`/`sinf`/
+  `tenc` chain (codec, channels, the AudioSpecificConfig the ADTS headers are
+  built from, the 1:9 cbcs pattern), each media segment's `moof`/`trun`/`senc`
+  into individual samples, subsample reassembly, and a small AES-128 (CBC,
+  cbcs-pattern, CTR) for the samples Apple guards with the public prefetch
+  key — description 0 — so the first frames need no daemon round trip.
+- **`ampstream.c`** - the producer, in the shape the Subsonic bridge
+  established: two 1 MiB slots, `amp://<generation>/<index>.aac` pseudo-paths,
+  a `device_state` prepare callback, 90%-progress prefetch, leases and the
+  one-error-to-the-GUI rule. The source ops behind the bridge fetch
+  `/playback`, walk the playlists, slice each segment, batch the samples to
+  the decrypt daemon — the remote wrapper, or the on-device guest daemon when
+  `translate=1` — (flushing on a key change, the sample ceiling, or the emit
+  bound) and re-emit plain ADTS AAC into the ring, where the existing ADTS
+  decoder plays it. A stream with a keyless segment is refused up front.
+- **`decode.c`** - `adtsb`, the ADTS decoder off the bridge: the same
+  libfdk-aac decoder the file path uses, fed from the ring, no index and no
+  seek, the duration arriving with the lease.
 
-Waking the panel is not a neutral act on this board. `power_screen_on()` writes
-`0` to the framebuffer's blank node, and the driver behind that node does not
-merely light a backlight: it resets the panel, brings its VCC and VCCIO back up
-at the PMIC, re-initialises the glass (the 120 ms of sleep-out delays that
-`WAKE_PANEL_SETTLE_MS` exists to wait out) and re-arms the scan-out. Everything
-on the board shares that moment. It is where the CS43198's stale volume register
-came from — the distortion of issue #167, patched for by rewriting the volume at
-the end of the wake — and it is where the Bluetooth module's link is disturbed:
-a stream being encoded for a pair of headphones (A2DP source) loses packets on
-the way out, a stream being decoded from a phone (A2DP sink) loses them on the
-way in, and both are heard as the same thing. The power-*down* is reported to do
-neither. A rail going away is quiet; a rail coming back up is not, and that
-asymmetry is exactly what the two reports say.
+Tests live in `tests/test_ampstream.c` (the whole pipeline against local fakes:
+a canned HTTP daemon for the dispatch and the playlists, a WV2D peer that
+flips bytes, a real fMP4 fixture in both plain and cbcs descriptions — with the
+queue's pseudo-path rules and metadata) and `tests/test_ampwrapper.c` (the
+framing against its own fakes, the sign-in pair and the sign-out included).
+Both pass under ASan/UBSan.
 
-Worth saying, because it was looked at first and is not it: the Wi-Fi radio.
-`wifi_wanted()` deliberately counts a connected pair of Bluetooth headphones, so
-the radio is never parked out from under a live link and `unpark_radios()` has
-nothing to bring up at a wake. Also not it: the volume. The wake's
-`set_volume_percent()` is deduplicated on the Bluetooth side before it reaches
-bluealsa, so no AVRCP write goes out on a level that has not moved.
+## Apple Music on the device: the FairPlay translation layer
 
-### The fix: the panel's power state follows the stream
+The wrapper daemon gets the playback going, but it keeps one leg off the
+device: the decrypt batches ride the network. This feature closes that leg —
+a decrypt-only daemon that runs **on the device itself**, inside a qemu-i386
+guest, translating the MIPS player to the Android FairPlay libraries. The
+wrinkles it had to solve, in the order they bite:
 
-While a Bluetooth stream is playing, the screen going dark no longer powers the
-panel down. The backlight is taken to a true zero — which is the whole of what
-the user sees — and the panel is left unblanked with its last frame still being
-scanned out to the glass. The wake is then the backlight coming back up over a
-frame that never left it: no reset, no panel power-up, no settle window, no
-`FBIOPUT_VSCREENINFO` on a display that is still running, and nothing at all
-happening to a rail or a radio at the moment the button is pressed.
+- **No MIPS host backend in modern qemu.** qemu 8.0 deleted `tcg/mips`, so
+  `tools/build_qemu.sh` pins 7.2 (the last series with it) and cross-builds a
+  static `qemu-i386` with the rockbox mipsel toolchain — guest i386 (the ABI
+  Apple ships FairPlay in for Android x86), host mipsel.
+- **The Android linker cannot run under qemu-user.** Every API level tried
+  (21/23/25) reads `/proc/self/maps`, sees the *host's* memory map through
+  qemu's fake, and dies. So `wrapper-arm/src/apple/guestelf.cpp` is a small
+  ELF32 loader of its own: it maps each Apple library into a fresh anonymous
+  region (staying RWX until the relocations are written — several of these
+  libraries relocate into read-only segments), applies `R_386_RELATIVE` /
+  `JMP_SLOT` / `GLOB_DAT` / `32` against a global symbol scope shared with
+  the daemon's static bionic, and runs the init arrays dependency-first. The
+  daemon itself is a statically-linked bionic binary (`-u` list in
+  `tools/force_symbols.txt`, generated by `tools/gen_forces.py` from the
+  Apple libs' imports) — it carries its own libc, so no second one is ever
+  mapped.
+- **`SVFootHillSessionCtrl` (6.5.3) is the whole surface.** The dex
+  (`FootHillDecryptionKey`) shows Apple's own player drives exactly four
+  entry points for online keys: `getExistingContextKey(adam, uri, offline)`
+  → cached key string, `getSPC(adam, uri, format, fpsCertB64)` → SPC payload,
+  the SPC POSTed to Apple (`/WebObjects/MZPlay.woa/wa/fpsRequest`; the base64
+  FairPlay certificate comes from
+  `/WebObjects/MZInit.woa/wa/fpsCertificate`), then
+  `saveContextKey(adam, uri, ckc, offline)` → the fresh context key. The
+  3.6.0-era `SVFootHillPExchange` constructor is no longer exported — the
+  session builds its contexts internally.
+- **`amplocal.c`** - the on-device listener: when `translate=1` it takes the
+  decrypt port over from the wrapper daemon, spawns
+  `qemu-i386 + guest + ampdaemon-static` from the card (`.ampguest/`), drives
+  the same `WV2I` stdio framing the wrapper uses, and does the SPC→CKC
+  exchange with the player's own TLS stack. `tools/wv2dtest.c` is the
+  host-side PoC rig for the whole chain.
 
+Status: the guest boots, links bionic, loads the complete 17-library Apple
+set, instantiates the FairPlay session and answers IPC in ~0.4 s under
+qemu-i386 (the relocation resolve is a hash table — the naive scan cost
+minutes on `libmedialibrarycore`). The remaining gate is Apple's device
+binding: the ADI layer refuses every entry point with `-45075` until its
+internal (obfuscated, rdtsc-guarded) initialisation — which the real app
+performs inside a live JVM plus the server-side machine provisioning — has
+run; `KDGenMovieId` then fails with `-42792`. The full probe trail, the
+recovered obfuscated entry points and the fake-JVM experiment are recorded
+in `wrapper-arm/docs/fairplay-activation.md`.
 Three details make it a state and not a hack:
 
 - **It follows the stream, not the backlight.** The state is re-read on every
@@ -5441,3 +5510,22 @@ download-path acceptance; LED telemetry checks the white DSD indication. The
 USB-DAC test also confirms DoP marker recognition and DSP bypass. Physical
 V1/HiFier and Navidrome testing is still needed to confirm behavior on the
 reported setup.
+
+## Apple Music native C port (no guest tree)
+
+The earlier Apple Music route — a wrapper daemon or an on-card qemu guest tree carrying Apple's Android FairPlay libraries — has been removed. The player now implements the complete path natively in C:
+
+- **`ampfairplay.c` / `ampfairplay.h`** — production SPC v2 construction (TLLV layout, extended device auth block, RSA-2048 OAEP-SHA256 to Apple's FPS leaf key, the client `D(R2)` derivation), CKC unwrap directly to the AES-128-CBC content key/IV, and sample decryption. No persistent-key blob and no ASK/DASk extraction path.
+- **`ampstore.c` / `ampstore.h` / `ampstore_tables.c` / `ampstore_tables.h`** — Android Apple Music (6.5.3) sign-in in C: bag fetch, SAP setup/handshake and `X-Apple-ActionSignature`, Store ADI/OTP/AMD headers and local Store profile provisioning (`amd-finish-provisioning`), Store login with 2FA attempt 2, cookie jar, and the signed `sf-api-token-service` developer token plus `createMusicToken` media-user token exchange. Device identity/profile persists under `.local/amp-account/device.txt`.
+- **`ampnative.c` / `ampnative.h`** — native Android Store sign-in/2FA via `ampstore`, session persistence (Store DSID/password token/Store-Front/cookies, GUID, user agent, media tokens), media-user/developer token retrieval, WebPlayback license fetch for `afs_...` keys, and `/music/fps` license fetch with Store cookies, AMD headers and SAP action signature.
+- **`ampkey.c` / `ampkey.h`** — SPC → license → CKC unwrap → key/IV helper with per-track caching in `ampstream.c`/`ampkeep.c`.
+- **`ampstream.c` / `ampkeep.c`** — native streaming and download producers: dispatch through `ampapi_playback`, enhanced-HLS walk, fMP4 slicing, native sample decryption, and output framing for AAC/ALAC/E-AC-3; the TCP decrypt door, guest daemon spawn and lease/report calls are gone.
+- **`ampapi.c`** — playback dispatch prefers the MusicKit `extendedAssetUrls.enhancedHls` master (where ALAC/Atmos renditions live) and keeps legacy `:cbcp` assets as a fallback.
+- **`amppage.c`** — native sign-in/2FA/sign-out and session state; the guest setup row and guest-only settings are removed; signed-in song rows queue full native playback and signed-out rows play token-free previews; Dolby Atmos remains a separate toggle.
+- **Removed** — `ampguest.c`, `amplocal.c`, `ampwrapper.c`, `fairplay_native.c`, `fp_rinha*`, the old tests and generator tools, and the bundled `ampdaemon-auth` asset. Guest-specific translation keys were removed from all eleven language files.
+- **Android-style UI (`amppage.c`)** — signed-out sign-in landing, the five bottom tabs Home / New / Radio / Library / Search, and the top-right profile button that opens Apple Music settings. Home is built from `/v1/me/recommendations`, New from `/v1/catalog/{storefront}/charts`, Radio from `/v1/me/recent/radio-stations` plus recommendation stations (each station opens its tracks via `POST /v1/me/stations/next-tracks/{id}`). Compact 240×320 layout keeps two cards visible per shelf row, horizontal scrolling, truncated labels and 44 px touch targets.
+- **Search/playback Android parity (`ampapi.c`)** — legacy storefront strings (e.g. `143462-1,31`) now resolve through `/v1/me/storefront` instead of producing HTTP 400; library rows read `playParams.catalogId` and playback/keep use that catalog Adam ID (with a library-ID lookup fallback) instead of sending `i.xxx` to webPlayback.
+- **Lyrics** come from Apple Music's catalog TTML endpoint; LRCLIB is not used for Apple Music.
+- **Tests** — `test_ampfairplay` covers D-function vectors, CKC unwrap parity and SPC shape; the updated amp suites cover native dispatch, HLS/ALAC/EC-3 selection, UI and download paths. The manual `hostplay.mk` harness runs the native pipeline against a real signed-in session.
+
+Lease and listening-history report calls are safely omitted: the player does not claim a store-side playback lease or post play activity to Apple.

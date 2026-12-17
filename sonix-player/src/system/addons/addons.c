@@ -25,6 +25,7 @@ static const addon_t ADDONS[] = {
 	{"podcastcatcher", "podcast_catcher", "addon_podcastcatcher_note", "plugins_section_services"},
 	{"radio", "radio", "addon_radio_note", "plugins_section_services"},
 	{"subsonic", "subsonic", "addon_subsonic_note", "plugins_section_services"},
+	{"applemusic", "applemusic", "addon_applemusic_note", "plugins_section_services"},
 	{"jellyfin", "jellyfin", "addon_jellyfin_note", "plugins_section_services"},
 	{"soundcloud", "soundcloud", "addon_soundcloud_note", "plugins_section_services"},
 	// What talks to a pair of earbuds over the Bluetooth link: the AirPods'
@@ -46,6 +47,7 @@ static const addon_t ADDONS[] = {
 	{"autoeq", "addon_autoeq_label", "addon_autoeq_note", "plugins_section_features"},
 	{"mono", "musicsettings_mono_audio", "addon_mono_note", "plugins_section_features"},
 	{"soundfield", "musicsettings_soundfield", "addon_soundfield_note", "plugins_section_features"},
+	{"spatial", "musicsettings_spatial", "addon_spatial_note", "plugins_section_features"},
 	{"crossfeed", "musicsettings_crossfeed", "addon_crossfeed_note", "plugins_section_features"},
 	{"channel_balance", "musicsettings_channel_balance", "addon_channel_balance_note", "plugins_section_features"},
 	{"volume_limit", "musicsettings_volume_limit", "addon_volume_limit_note", "plugins_section_features"},
@@ -114,6 +116,7 @@ static bool addon_is_default_on(const char *id) {
 	if (strcmp(id, "mseb") == 0) return true;
 	if (strcmp(id, "mono") == 0) return true;
 	if (strcmp(id, "soundfield") == 0) return true;
+	if (strcmp(id, "spatial") == 0) return true;
 	if (strcmp(id, "crossfeed") == 0) return true;
 	if (strcmp(id, "channel_balance") == 0) return true;
 	if (strcmp(id, "volume_limit") == 0) return true;

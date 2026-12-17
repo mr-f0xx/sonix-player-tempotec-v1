@@ -67,6 +67,7 @@
 #include "src/gui/streaming/podcastsaved.h"
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/subsonicstream.h"
+#include "src/system/streaming/ampstream.h"
 #include "src/system/streaming/qobuzsync.h"
 #include "src/gui/streaming/jellyfin_icon.h"
 #include "src/gui/streaming/jellyfinpage.h"
@@ -94,6 +95,7 @@ static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
 static hiresbadge_view_t hires_badge;
 static hiresbadge_style_t hires_style = HIRESBADGE_TWO_LINE;
+static hiresbadge_tier_t hires_badge_tier = HIRESBADGE_TIER_HIRES; // the words now shown
 static player_hires_position_t hires_header_pos; // Off unless enabled and qualified; lyrics can temporarily hide it
 static lv_obj_t *format_label; // "16/44.1 FLAC", right of the artist line
 static lv_obj_t *fav_btn_obj;  // the button it sits on, hidden on a book
@@ -1818,7 +1820,7 @@ static bool playing_local_file(const device_state_t *state) {
 		return false;
 	}
 	const char *f = state->current_file;
-	return !subsonicstream_owns(f) && !qobuzcache_owns(f) && !tidalcache_owns(f) && !jellyfincache_owns(f) &&
+	return !subsonicstream_owns(f) && !ampstream_owns(f) && !qobuzcache_owns(f) && !tidalcache_owns(f) && !jellyfincache_owns(f) &&
 		   !podcastcache_is_episode(f) && !dlna_owns_path(f) && !dlna_owns_playback();
 }
 
@@ -2194,6 +2196,10 @@ typedef struct {
 	unsigned generation;
 	char path[1024];
 	char title[256];
+	char artist[256];
+	char album[256];
+	int duration; // seconds, for the LRCLIB search of a local file
+	bool from_stream; // no file behind the path: Apple Music answers in memory only
 	lyrics_t lyrics;
 	int offset_ms;
 } lyrics_job_t;
@@ -2219,7 +2225,17 @@ static void lyrics_arrived(void *user) {
 
 static void *lyrics_worker(void *arg) {
 	lyrics_job_t *job = arg;
-	if (lyrics_load(job->path, job->title, &job->lyrics) && job->lyrics.synced) {
+	if (job->from_stream) {
+		// An Apple Music stream has no file to carry an .lrc beside and no
+		// tags to read: the catalog's own lyrics answer for the song, and the
+		// words live in memory for this play only.
+		char *ttml = NULL;
+		char error[192] = "";
+		if (ampstream_lyrics_ttml(job->path, &ttml, error, sizeof(error)) && ttml) {
+			lyrics_from_ttml(ttml, &job->lyrics);
+			free(ttml);
+		}
+	} else if (lyrics_load(job->path, job->title, &job->lyrics) && job->lyrics.synced) {
 		job->offset_ms = library_lyrics_offset(job->path);
 	}
 	if (!gui_post(lyrics_arrived, job)) {
@@ -2229,11 +2245,18 @@ static void *lyrics_worker(void *arg) {
 	return NULL;
 }
 
-// Only a file on the card has words to show.
+// Apple Music streams have words too: the catalog's lyrics answer for the
+// song, fetched as soon as it starts playing.
+static bool amp_lyrics_wanted(const device_state_t *state) {
+	return ampstream_owns(state->current_file);
+}
+
+// A file on the card has words to show -- and an Apple Music stream has the
+// catalog's own lyrics.
 static bool lyrics_available(void) {
 	device_state_t state;
 	device_state_get(&state);
-	return playing_local_file(&state);
+	return playing_local_file(&state) || amp_lyrics_wanted(&state);
 }
 
 // The page is up, or on its way in or out under a finger.
@@ -2248,7 +2271,8 @@ static bool lyrics_has_words(void) { return lyrics_loaded && lyrics_cur.count > 
 // starts: the tags of a FLAC are read whole, pictures included, and that is
 // not the interface's to wait for. Asked again only when the file changes.
 static void lyrics_request(const device_state_t *state) {
-	if (!state->current_file[0] || !playing_local_file(state)) {
+	bool from_stream = !playing_local_file(state) && amp_lyrics_wanted(state);
+	if (!from_stream && (!state->current_file[0] || !playing_local_file(state))) {
 		if (lyrics_offset_editing) popover_close();
 		return;
 	}
@@ -2270,8 +2294,14 @@ static void lyrics_request(const device_state_t *state) {
 		return;
 	}
 	job->generation = lyrics_generation;
+	job->from_stream = from_stream;
 	snprintf(job->path, sizeof(job->path), "%s", state->current_file);
 	snprintf(job->title, sizeof(job->title), "%s", state->metadata.title);
+	if (from_stream) {
+		snprintf(job->artist, sizeof(job->artist), "%s", state->metadata.artist);
+		snprintf(job->album, sizeof(job->album), "%s", state->metadata.album);
+		job->duration = (int)state->progress_total_secs;
+	}
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_worker, job) == 0) {
 		pthread_detach(thread);
@@ -2624,7 +2654,8 @@ static void lyrics_commit(bool on) {
 	lyrics_wanted = on;
 	device_state_t state;
 	device_state_get(&state);
-	lyrics_allowed = addons_enabled("lyrics") && on && playing_local_file(&state);
+	lyrics_allowed = addons_enabled("lyrics") && on &&
+					 (playing_local_file(&state) || amp_lyrics_wanted(&state));
 	lyrics_now = lyrics_allowed && lyrics_has_words();
 	if (lyrics_now) {
 		lyrics_slide_to(LYRICS_FULL);
@@ -2923,7 +2954,14 @@ static void lyrics_search_begin(bool ask_download) {
 // The button over the words: other words for the same file, in their place.
 static void lyrics_find_cb(lv_event_t *e) {
 	(void)e;
-	if (!player_sheet_drag_active()) {
+	if (player_sheet_drag_active()) {
+		return;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	if (ampstream_owns(state.current_file)) {
+		player_lyrics_reload(state.current_file); // ask Apple Music again
+	} else {
 		lyrics_search_begin(false);
 	}
 }
@@ -4943,7 +4981,7 @@ static void update_layout(const device_state_t *state) {
 	// is playing: a file, a cached Qobuz or Tidal track, a podcast, a book, a
 	// station.
 	bool local = playing_local_file(state);
-	bool lyrics = lyrics_wanted && local;
+	bool lyrics = lyrics_wanted && (local || amp_lyrics_wanted(state));
 	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
 	bool immersive = layout_choice == PLAYER_LAYOUT_IMMERSIVE;
 	bool poster = layout_choice == PLAYER_LAYOUT_POSTER;
@@ -6136,17 +6174,30 @@ static void update_hires_badge(const device_state_t *state) {
 	if (!hires_badge.box) return;
 	player_layout_t layout = hires_current_layout();
 	player_hires_position_t pos = player_hires_position_get(layout);
-	bool hi = false;
+	bool hi = false, lossless = false;
 	if (state->live) {
 		radio_now_t now;
 		radio_get_now(&now);
-		hi = hiresbadge_qualifies(now.playing && (strcmp(now.codec, "FLAC") == 0 || strcmp(now.codec, "Ogg FLAC") == 0),
-			false, now.bits, now.sample_rate, false);
+		bool flac = now.playing && (strcmp(now.codec, "FLAC") == 0 || strcmp(now.codec, "Ogg FLAC") == 0);
+		hi = hiresbadge_qualifies(flac, false, now.bits, now.sample_rate, false);
+		lossless = hi || hiresbadge_lossless(flac, false, now.bits, now.sample_rate);
 	} else if (state->current_file[0] && !podcastcache_is_episode(state->current_file)) {
 		airplay_state_t air;
 		airplay_get_state(&air);
-		hi = hiresbadge_qualifies(!air.playing && !btreceiver_is_active(), audio_stream_is_lossy(),
-			audio_get_stream_bits(), state->stream_sample_rate, audio_get_dsd_multiple() > 0);
+		bool playing = !air.playing && !btreceiver_is_active();
+		bool lossy = audio_stream_is_lossy();
+		int bits = audio_get_stream_bits();
+		hi = hiresbadge_qualifies(playing, lossy, bits, state->stream_sample_rate,
+								  audio_get_dsd_multiple() > 0);
+		// Apple Music's player marks every lossless stream, not only the
+		// hi-res one: 16-bit/44.1 kHz ALAC wears LOSSLESS, 24/96 wears HI-RES.
+		lossless = hi || hiresbadge_lossless(playing, lossy, bits, state->stream_sample_rate);
+	}
+	// The words change with the tier; the shape stays the user's choice.
+	hiresbadge_tier_t tier = hi ? HIRESBADGE_TIER_HIRES : HIRESBADGE_TIER_LOSSLESS;
+	if (lossless && tier != hires_badge_tier) {
+		hires_badge_tier = tier;
+		hiresbadge_apply_tier(&hires_badge, hires_style, tier);
 	}
 	bool source = state->live || current_qobuz_track() != 0 || current_tidal_track() != 0;
 	// The source mark can push a visible right-hand badge into the left corner.
@@ -7312,7 +7363,7 @@ void player_hires_style_set(hiresbadge_style_t style) {
 	config_set_int("screen", "player_hires_style", style);
 	config_save();
 	hires_style = style;
-	if (hires_badge.box) hiresbadge_apply(&hires_badge, style);
+	if (hires_badge.box) hiresbadge_apply_tier(&hires_badge, style, hires_badge_tier);
 	vinyl_hires_fit();
 	device_state_t state;
 	device_state_get(&state);
@@ -9442,7 +9493,7 @@ void player_init(gui_config_t *cfg) {
 	hiresbadge_build(&hires_badge, cover_art_group);
 	lv_obj_add_event_cb(hires_badge.box, hires_size_changed_cb, LV_EVENT_SIZE_CHANGED, NULL);
 	hires_style = player_hires_style_get();
-	hiresbadge_apply(&hires_badge, hires_style);
+	hiresbadge_apply_tier(&hires_badge, hires_style, hires_badge_tier);
 
 	lyrics_build();
 

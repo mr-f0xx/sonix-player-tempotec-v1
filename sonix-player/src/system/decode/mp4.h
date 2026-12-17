@@ -30,6 +30,8 @@ typedef enum {
 	MP4_CODEC_NONE = 0,
 	MP4_CODEC_AAC,	// sample entry `mp4a`, config in the esds
 	MP4_CODEC_ALAC, // sample entry `alac`, config in the `alac` box
+	MP4_CODEC_AC3,	// sample entry `ac-3`; config is in the bitstream
+	MP4_CODEC_EAC3, // sample entry `ec-3`; config is in the bitstream
 } mp4_codec_t;
 
 typedef struct {
@@ -38,7 +40,8 @@ typedef struct {
 } mp4_chapter_t;
 
 // Opens the file and reads its structure. NULL when it is not an MP4 at all,
-// when it has no audio track, or when that track is neither AAC nor ALAC.
+// when it has no audio track, or when that track is not one of the codecs the
+// player carries (AAC, ALAC, AC-3, E-AC-3).
 mp4_file_t *mp4_open(const char *path);
 void mp4_close(mp4_file_t *m);
 
@@ -61,7 +64,8 @@ bool mp4_file_has_video(const char *path);
 
 // The decoder config from the sample description: AudioSpecificConfig for AAC,
 // without which the first frame means nothing; ALACSpecificConfig for ALAC,
-// twenty-four big-endian bytes.
+// twenty-four big-endian bytes. AC-3/E-AC-3 are self-describing, so their
+// config is zero-length and the first syncframe is the authority.
 const unsigned char *mp4_audio_config(const mp4_file_t *m, int *len);
 
 int mp4_audio_channels(const mp4_file_t *m);

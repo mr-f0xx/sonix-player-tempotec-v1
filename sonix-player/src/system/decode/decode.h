@@ -43,6 +43,17 @@ typedef enum {
 	// boundaries itself. Duration and seeking have to be built here by walking
 	// the headers, because a raw stream carries no index.
 	DECODE_FORMAT_AAC_ADTS,
+	// AC-3 and E-AC-3: .ac3/.eac3/.ec3, a bare sequence of syncframes. The
+	// decoder is the vendored FFmpeg one in decode/ec3; an index built at open
+	// gives duration and seeking.
+	DECODE_FORMAT_EC3,
+	// The same codec inside MP4/M4A (sample entries `ac-3`/`ec-3`). The
+	// container supplies the sample index; each access unit is one syncframe.
+	DECODE_FORMAT_EC3_MP4,
+	// The streaming form: the Apple Music bridge emits [u32 0x80000000|len]
+	// records, each holding one EC-3 syncframe. The decoder probes the first
+	// record and carries on frame by frame.
+	DECODE_FORMAT_EC3_STREAM,
 	// Monkey's Audio: .ape files, 8 to 24 bit, every compression level. The
 	// codec is FFmpeg's, compiled in; see apedec.h.
 	DECODE_FORMAT_APE,
@@ -55,6 +66,16 @@ decode_format_t decode_detect_format(const char *filepath);
 
 // Opens a decoder for the given file/format. Returns NULL on failure.
 decoder_t *decoder_open(const char *filepath, decode_format_t format);
+
+// Actual container/stream format settled on by decoder_open(). This can differ
+// from decode_detect_format(): an .m4a may be ALAC or E-AC-3, and an Apple
+// Music stream may resolve to ALAC or E-AC-3 once its init segment arrives.
+decode_format_t decoder_format(const decoder_t *dec);
+
+// For background callers (e.g. waveform generation) that only need a rough
+// loudness envelope: keep EC-3 streams on the base FFmpeg decoder instead of
+// spinning up a second OpenJOC session. Call before the first read.
+void decoder_disable_joc(decoder_t *dec);
 
 int decoder_channels(const decoder_t *dec);
 int decoder_source_bits(const decoder_t *dec); // 16 for mp3/ogg, the real depth for flac

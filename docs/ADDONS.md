@@ -23,7 +23,7 @@ the section heading on the Plugins page.
 | Player | `coverflow` | The album carousel and its larger cover cache. |
 | Music features | `lyrics` | Synced lyrics on the player and the LRCLIB search. |
 | Music features | `eq`, `peq`, `mseb`, `autoeq` | The equaliser, parametric EQ, MSEB tuning and AutoEq pages and their quick-panel buttons. |
-| Music features | `mono`, `soundfield`, `crossfeed`, `channel_balance`, `volume_limit` | The filter in the audio chain and its row in Music settings. |
+| Music features | `mono`, `soundfield`, `spatial`, `crossfeed`, `channel_balance`, `volume_limit` | The filter in the audio chain and its row in Music settings. |
 | Music features | `lastfm`, `listenbrainz` | Scrobbling to that service. |
 | Tools | `calculator`, `notes`, `vault`, `tagmanager`, `tapedeck` | The tile on the More page. See the [Tape Deck guide](tape-deck.md) for input requirements and the [vault guide](vault.md) for its format and limits. |
 | Games | `gearboy`, `flappy`, `game2048`, `snake`, `dino`, `pet` | The tile on the More page. `gearboy` is only listed in builds with the Game Boy core. |
@@ -78,7 +78,8 @@ Seeding happens once, at start-up, in `addons_seed()`:
 
 - **Fresh install** (no language chosen yet): the lean set applies. The DSP
   modules the player has always run (`eq`, `peq`, `mseb`, `mono`, `soundfield`,
-  `crossfeed`, `channel_balance`, `volume_limit`) and `subsonic` start on.
+  `spatial`, `crossfeed`, `channel_balance`, `volume_limit`) and `subsonic`
+  start on.
   Everything else starts off. The first-run hint is shown once.
 - **Existing device** (updated firmware): every module stays on, so nothing
   disappears after an update. No hint is shown.

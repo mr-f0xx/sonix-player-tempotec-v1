@@ -89,6 +89,13 @@ static void exercise(int width, const lv_font_t *font, bool right) {
 			assert(strcmp(lv_label_get_text(view.label), hiresbadge_text(style)) == 0);
 			assert(lv_obj_get_style_text_line_space(view.label, 0) == (style == HIRESBADGE_TWO_LINE ? -4 : 0));
 		}
+		// The lossless tier rewords the same designs; the logo's gold mark
+		// cannot say LOSSLESS, so it falls back to the one-line label.
+		hiresbadge_apply_tier(&view, style, HIRESBADGE_TIER_LOSSLESS);
+		assert(!lv_obj_is_hidden(view.label));
+		assert(lv_obj_is_hidden(view.image));
+		assert(strcmp(lv_label_get_text(view.label),
+					  hiresbadge_tier_text(style, HIRESBADGE_TIER_LOSSLESS)) == 0);
 		lv_obj_set_hidden(view.box, true);
 	}
 	// The player moves one badge between the ordinary sleeve and Studio's.

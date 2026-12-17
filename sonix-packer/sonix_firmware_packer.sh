@@ -849,6 +849,14 @@ if [ \"\$boot_sel\" = \"logo:4\" ]; then boot_waited=0; while [ \$boot_waited -l
 	# Nothing this script writes belongs in the image.
 	find "$SQUASH_DIR" -name '*.packer.tmp' -type f -delete 2>/dev/null || true
 
+	# Keep the rootfs under the V1's 45 MiB rootfs partition. The ebook
+	# reader falls back to the interface font when Bookerly is absent;
+	# posix/ and right/ are duplicate timezone databases (the main
+	# zoneinfo/ stays).
+	rm -rf "$SQUASH_DIR/usr/share/zoneinfo/posix" \
+	       "$SQUASH_DIR/usr/share/zoneinfo/right" \
+	       "$SQUASH_DIR/usr/resource/sonix/fonts/ebook"
+
 	ROOTFS_NEW="$OTA_DIR/rootfs.squashfs"
 
 	step "[$MODEL_NAME] building the filesystem"

@@ -184,7 +184,7 @@ int alacdec_decode(alacdec_t *a, const unsigned char *au, int au_len, int32_t *o
 		// The decoder writes int16 in host byte order.
 		const int16_t *src = (const int16_t *)(const void *)a->raw;
 		for (int i = 0; i < samples; i++) {
-			out[i] = (int32_t)src[i] << 16;
+			out[i] = (int32_t)((uint32_t)(int32_t)src[i] << 16);
 		}
 	} else {
 		// 24 bit: three bytes per sample, little-endian, as alac.c writes them.

@@ -1,8 +1,8 @@
 {
-    "device-name": "TempoTec V1",
-    "dac-info": "Dual Cirrus Logic CS43131",
-    "OS_version": "stable",
-    "build_version": "",
-    "base_build_version": "",
-    "ota-repo": "mr-f0xx/sonix-player-tempotec-v1"
+  "device-name": "TempoTec V1",
+  "dac-info": "Dual Cirrus Logic CS43131",
+  "OS_version": "stable",
+  "build_version": "",
+  "base_build_version": "",
+  "ota-repo": "kosuke14/sonix-am-tempotec-v1"
 }

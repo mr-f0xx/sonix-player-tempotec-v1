@@ -396,6 +396,9 @@ static wave_build_t build(const char *path, uint8_t *bars) {
 	if (!dec) {
 		return WAVE_BUILD_UNAVAILABLE;
 	}
+	// A waveform only needs the loudness envelope; avoid spinning up a second
+	// multi-MB OpenJOC session when scanning a local Atmos/E-AC-3 JOC file.
+	decoder_disable_joc(dec);
 
 	// A DSD stream carries a bit pattern and not a waveform, so its magnitude
 	// means nothing. Nothing is drawn for one.

@@ -31,11 +31,14 @@
 #include "src/system/library/metadata.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/core/lang.h"
+#include "src/gui/streaming/amppage.h"
 #include "src/gui/streaming/podcastpage.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/remote/dlna_cast.h"
 #include "src/system/net/wifi.h"
+#include "src/system/streaming/ampkeep.h"
+#include "src/system/streaming/ampstream.h"
 #include "src/system/streaming/jellyfincache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/qobuzcache.h"
@@ -1395,6 +1398,22 @@ static void open_album_cb(void *user) {
 		return;
 	}
 
+	// The Apple Music streamed track, same pattern: its album is reopened on
+	// the catalog, by the album id the queue kept with the song.
+	ampapi_song_t amp_song;
+	if (ampstream_song_for(state.current_file, &amp_song) && amp_song.album_id[0]) {
+		char title[256];
+		if (!library_track_album(state.current_file, title, sizeof(title)) || !title[0]) {
+			snprintf(title, sizeof(title), "%s", amp_song.album[0] ? amp_song.album : "");
+		}
+		player_sheet_close(false);
+		if (!amppage_open_album(amp_song.album_id, title)) {
+			gui_notify_popup("amp_album_failed");
+			return;
+		}
+		return;
+	}
+
 	// Same for Tidal, for the same reason: a streamed track's album is reopened
 	// on the service it came from, not in the local database, where it is not.
 	char tidal_album[40];
@@ -1496,6 +1515,35 @@ static void keep_on_card_cb(void *user) {
 		char error[192] = "";
 		if (streamkeep_last_error(error, sizeof(error))) gui_notify_popup(error);
 		else gui_notify_popup(gui_card_available() ? "stream_keep_failed" : "sd_card_missing");
+	}
+}
+
+// The Apple Music twin: there is no cache file to copy, so the download
+// assembles the track from the encrypted stream (ampkeep.c) and files it
+// under Music/Apple Music.
+static void amp_keep_cb(void *user) {
+	(void)user;
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0]) {
+		return;
+	}
+	ampapi_song_t song;
+	if (!ampstream_song_for(state.current_file, &song)) {
+		return;
+	}
+	player_sheet_close(false);
+	if (ampkeep_busy()) {
+		gui_notify_popup("stream_keep_busy");
+		return;
+	}
+	if (!ampkeep_keep(&song, true)) {
+		char error[192] = "";
+		if (ampkeep_last_error(error, sizeof(error))) {
+			gui_notify_popup(error);
+		} else {
+			gui_notify_popup(gui_card_available() ? "amp_keep_failed" : "sd_card_missing");
+		}
 	}
 }
 
@@ -1698,11 +1746,24 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"details", open_details_cb, NULL},
 		{"settings", open_settings_cb, NULL},
 	};
+	// The Apple Music track's own table: its download assembles the file
+	// rather than copying one, so it gets its own action.
+	static const popover_item_t ITEMS_AMP[] = {
+		{"trackmenu_back", trackmenu_back_cb, NULL},
+		{"trackmenu_queue", open_queue_cb, NULL},
+		{"ab_loop", trackmenu_ab_loop_open, NULL},
+		{"smartmix_start", start_genius_cb, NULL},
+		{"show_album", open_album_cb, NULL},
+		{"trackmenu_keep_on_card", amp_keep_cb, NULL},
+		{"details", open_details_cb, NULL},
+		{"settings", open_settings_cb, NULL},
+	};
 
 	device_state_t state;
 	device_state_get(&state);
 	bool podcast = state.current_file[0] && podcastcache_is_episode(state.current_file);
 	bool tidal_track = tidalcache_owns(state.current_file);
+	bool amp_track = ampstream_owns(state.current_file);
 	// The Tidal Downloaded list is made of files already present on the card.
 	// Offering "Download" again is both misleading and useless offline.
 	bool keepable = !podcast && !tidal_track && streamkeep_is_stream_track(state.current_file);
@@ -1716,7 +1777,9 @@ void trackmenu_open(lv_obj_t *anchor) {
 	// Only the episode table omits it; the Tidal and keep-on-card tables add
 	// their own action to the upstream row set. A local track gets the delete
 	// row only when the existing safety setting is enabled.
-	if (keepable) {
+	if (amp_track) {
+		trackmenu_show_items(anchor, ITEMS_AMP, (int)(sizeof(ITEMS_AMP) / sizeof(ITEMS_AMP[0])));
+	} else if (keepable) {
 		trackmenu_show_items(anchor, ITEMS_KEEP, (int)(sizeof(ITEMS_KEEP) / sizeof(ITEMS_KEEP[0])));
 	} else if (tidal_track) {
 		trackmenu_show_items(anchor, ITEMS_TIDAL, (int)(sizeof(ITEMS_TIDAL) / sizeof(ITEMS_TIDAL[0])));

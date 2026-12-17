@@ -39,6 +39,7 @@
 #include "src/system/streaming/qobuzdl.h"
 #include "src/system/streaming/subsonicstream.h"
 #include "src/system/streaming/subsonicdl.h"
+#include "src/system/streaming/ampstream.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/podcastdl.h"
 #include "src/system/streaming/jellyfin.h"
@@ -865,7 +866,7 @@ static bool streaming_playback_active(void) {
 	if (!path[0]) {
 		return false;
 	}
-	return subsonicstream_owns(path) || qobuzcache_owns(path) || tidalcache_owns(path) ||
+	return subsonicstream_owns(path) || ampstream_owns(path) || qobuzcache_owns(path) || tidalcache_owns(path) ||
 		   soundcloudcache_is_soundcloud_path(path) || jellyfincache_owns(path) || podcastcache_owns(path);
 }
 
@@ -882,7 +883,7 @@ static bool wifi_in_use(void) {
 	// A scan or a connect in flight counts as use: parking the radio out from
 	// under wpa_supplicant mid-association leaves the driver to sort out a
 	// teardown it did not expect.
-	return networkmusic_busy() || subsonic_api_busy() || subsonicstream_network_wanted() || subsonicdl_busy() || soundcloud_api_busy() ||
+	return networkmusic_busy() || subsonic_api_busy() || subsonicstream_network_wanted() || ampstream_network_wanted() || subsonicdl_busy() || soundcloud_api_busy() ||
 		   soundcloudcache_downloading() || soundcloudpage_waiting_for_track() || jellyfin_api_busy() ||
 		   jellyfincache_downloading() || jellyfinpage_waiting_for_track() || jellyfinpage_download_busy() ||
 		   wifi_busy() || wifi_scan_running() ||

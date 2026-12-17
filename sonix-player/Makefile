@@ -149,8 +149,20 @@ TARGET_CXXFLAGS = $(TARGET_CFLAGS) $(GB_CFLAGS)
 GB_LDFLAGS = -static-libstdc++ -static-libgcc
 HOST_LDFLAGS = $(shell sdl2-config --libs) -lpthread -lm -ldl -lasound $(shell pkg-config --libs freetype2) \
 			   $(shell pkg-config --libs opusfile wavpack)
-TARGET_LDFLAGS = $(FREETYPE_PREFIX)/lib/libfreetype.a $(AUDIO_LIBS) -lpthread -lm -ldl -lasound \
-				 $(GB_LDFLAGS)
+# OpenJOC (E-AC-3 JOC / Dolby Atmos) is a prebuilt mipsel static library, like
+# the toolchain and the audio libraries. Its C ABI is called only by jocdec.c,
+# and --gc-sections keeps the unused parts of its archive out of the image.
+# Without the archive the same source builds with the stub and ordinary E-AC-3
+# keeps the FFmpeg front end.
+OPENJOC_LIB = $(CURDIR)/openjoc/libopenjoc_capi.a
+OPENJOC_LDFLAGS =
+ifneq ($(wildcard $(OPENJOC_LIB)),)
+TARGET_CFLAGS += -DSONIX_HAVE_OPENJOC=1
+OPENJOC_LDFLAGS = $(OPENJOC_LIB) -Wl,--gc-sections
+endif
+
+TARGET_LDFLAGS = $(OPENJOC_LDFLAGS) $(FREETYPE_PREFIX)/lib/libfreetype.a $(AUDIO_LIBS) \
+				 -lpthread -lm -ldl -lasound $(GB_LDFLAGS)
 
 # FreeType for the target, built static: the rootfs has no libfreetype.so. The
 # host uses the system one. The device's fonts are plain OTF/TTF, so zlib,
@@ -208,7 +220,31 @@ AUDIO_LIBS = $(OPUSFILE_LIB) $(OPUS_LIB) $(OGG_LIB) $(WAVPACK_LIB)
 
 # Source files. src/gb holds a .c as well (the miniz shell) alongside the C++
 # core, so both searches reach into it.
-APP_SRCS := $(shell find src -name '*.c')
+#
+# The vendored E-AC-3 decoder (src/system/decode/ec3/ffmpeg) is wired through
+# ec3dec.c and decode.c, but keeps its own include roots because the FFmpeg
+# compatibility headers shadow several generic names.
+APP_SRCS := $(shell find src -name '*.c' -not -path 'src/system/decode/ec3/*')
+# The vendored AC-3/E-AC-3 decoder has its own include roots (the FFmpeg
+# compatibility headers shadow several generic names), so it is built by a
+# dedicated rule and linked into the same binaries.
+EC3_DIR = src/system/decode/ec3
+EC3_SRCS := $(EC3_DIR)/ec3dec.c $(addprefix $(EC3_DIR)/ffmpeg/,\
+	ac3.c ac3_parser.c ac3dec.c ac3dec_data.c ac3dsp.c ac3tab.c \
+	bswapdsp.c compat_impl.c crc.c eac3_data.c fixed_dsp.c float_dsp.c \
+	fmtconvert.c kbdwin.c lfg.c mathtables.c md5.c parser_stub.c reverse.c tx.c \
+	tx_float.c tx_int32.c tx_stub.c vlc.c)
+EC3_HOST_OBJS = $(EC3_SRCS:src/%.c=build_host/%.o)
+EC3_WEB_OBJS = $(EC3_SRCS:src/%.c=build_web/%.o)
+EC3_TARGET_OBJS = $(EC3_SRCS:src/%.c=build_target/%.o)
+EC3_WASM_OBJS = $(EC3_SRCS:src/%.c=build_wasm/%.o)
+EC3_CFLAGS = -DHAVE_AV_CONFIG_H -DUSE_FIXED=1 -I$(EC3_DIR)/ffmpeg -I$(EC3_DIR)/ffmpeg/libavutil
+# The generic %.o rules match with a longer stem and so win; put the extra
+# flags on the EC3 objects themselves instead of on a competing pattern rule.
+$(EC3_HOST_OBJS): HOST_CFLAGS += $(EC3_CFLAGS)
+$(EC3_WEB_OBJS): WEB_EMU_CFLAGS += $(EC3_CFLAGS)
+$(EC3_TARGET_OBJS): TARGET_CFLAGS += $(EC3_CFLAGS)
+$(EC3_WASM_OBJS): WASM_CFLAGS += $(EC3_CFLAGS)
 LVGL_SRCS = $(shell find $(LVGL_DIR)/src -type f -name '*.c')
 
 # The C++ here is the Game Boy core under src/gb/core plus its facade. Separate
@@ -219,13 +255,13 @@ HOST_LD = $(CXX)
 TARGET_LD = $(CROSS_CXX)
 
 # Object files
-HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(APP_CXX_SRCS:src/%.cpp=build_host/%.opp) \
+HOST_OBJS = $(APP_SRCS:src/%.c=build_host/%.o) $(EC3_HOST_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_host/%.opp) \
 			$(LVGL_SRCS:$(LVGL_DIR)/%.c=build_host/lvgl/%.o)
 WEB_EMU_BRIDGE_SRCS = webemu/webemu.c webemu/webemu_alsa.c
-WEB_EMU_OBJS = $(APP_SRCS:src/%.c=build_web/%.o) $(APP_CXX_SRCS:src/%.cpp=build_web/%.opp) \
+WEB_EMU_OBJS = $(APP_SRCS:src/%.c=build_web/%.o) $(EC3_WEB_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_web/%.opp) \
 			   $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_web/lvgl/%.o) \
 			   $(WEB_EMU_BRIDGE_SRCS:webemu/%.c=build_web/webemu/%.o)
-TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
+TARGET_OBJS = $(APP_SRCS:src/%.c=build_target/%.o) $(EC3_TARGET_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_target/%.opp) \
 			  $(LVGL_SRCS:$(LVGL_DIR)/%.c=build_target/lvgl/%.o)
 
 # Browser-based TempoTec V1 emulator (headless LVGL framebuffer + virtual ALSA
@@ -275,7 +311,7 @@ EMCXX ?= em++
 EMAR ?= emar
 
 WASM_BRIDGE_SRCS = webemu/webemu_wasm.c webemu/webemu_alsa.c
-WASM_OBJS = $(APP_SRCS:src/%.c=build_wasm/%.o) $(APP_CXX_SRCS:src/%.cpp=build_wasm/%.opp) \
+WASM_OBJS = $(APP_SRCS:src/%.c=build_wasm/%.o) $(EC3_WASM_OBJS) $(APP_CXX_SRCS:src/%.cpp=build_wasm/%.opp) \
 			$(LVGL_SRCS:$(LVGL_DIR)/%.c=build_wasm/lvgl/%.o) \
 			$(WASM_BRIDGE_SRCS:webemu/%.c=build_wasm/webemu/%.o)
 
@@ -366,7 +402,7 @@ $(WASM_FT_LIB): $(WASM_FT_OBJS)
 
 web-wasm: $(WASM_JS)
 
-$(WASM_OBJS): | $(WASM_FT_STAMP)
+$(WASM_OBJS) $(EC3_WASM_OBJS): | $(WASM_FT_STAMP)
 
 $(WASM_JS): $(WASM_OBJS) $(WASM_FT_LIB)
 	$(EMCXX) -o $@ $(WASM_OBJS) $(WASM_LDFLAGS)
@@ -443,7 +479,7 @@ build_wasm/webemu/%.o: webemu/%.c
 
 target: $(TARGET_BIN) $(LAUNCH_BIN) compile_commands.json
 
-$(TARGET_BIN): $(TARGET_OBJS)
+$(TARGET_BIN): $(TARGET_OBJS) $(wildcard $(OPENJOC_LIB))
 	$(TARGET_LD) -o $@ $(TARGET_OBJS) $(TARGET_LDFLAGS)
 	@$(MAKE) --no-print-directory check-abi
 	@$(MAKE) --no-print-directory strip-target
@@ -572,7 +608,7 @@ libs-clean:
 
 # Make sure the cross compiler is built before trying to make any of the target
 # objects with it.
-$(TARGET_OBJS): $(CROSS_CC) $(FREETYPE_PREFIX)/lib/libfreetype.a $(AUDIO_LIBS)
+$(TARGET_OBJS) $(EC3_TARGET_OBJS): $(CROSS_CC) $(FREETYPE_PREFIX)/lib/libfreetype.a $(AUDIO_LIBS)
 $(TARGET_BIN): $(FREETYPE_PREFIX)/lib/libfreetype.a $(AUDIO_LIBS)
 
 $(CROSS_CC):
@@ -591,6 +627,11 @@ $(FREETYPE_PREFIX)/lib/libfreetype.a: $(CROSS_CC)
 	@echo "Building static FreeType $(FREETYPE_VER) for the target..."
 	@if [ ! -f $(FREETYPE_TARBALL) ]; then \
 		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL) || \
+		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL_MIRROR); \
+	fi
+	@# An error page poisons the archive; validate and fall back.
+	@if ! tar tf $(FREETYPE_TARBALL) >/dev/null 2>&1; then \
+		rm -f $(FREETYPE_TARBALL); \
 		wget -O $(FREETYPE_TARBALL) $(FREETYPE_URL_MIRROR); \
 	fi
 	rm -rf $(FREETYPE_SRC) && tar xf $(FREETYPE_TARBALL)
@@ -623,6 +664,11 @@ $(OGG_LIB): $(CROSS_CC)
 	@if [ ! -f $(OGG_TARBALL) ]; then \
 		wget -O $(OGG_TARBALL) $(OGG_URL) || wget -O $(OGG_TARBALL) $(OGG_URL_MIRROR); \
 	fi
+	@# An error page poisons the archive; validate and fall back.
+	@if ! tar tf $(OGG_TARBALL) >/dev/null 2>&1; then \
+		rm -f $(OGG_TARBALL); \
+		wget -O $(OGG_TARBALL) $(OGG_URL_MIRROR); \
+	fi
 	rm -rf $(OGG_SRC) && tar xf $(OGG_TARBALL)
 	cd $(OGG_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) $(CROSS_TOOLS)
 	$(CROSS_PATH) $(MAKE) -C $(OGG_SRC)
@@ -634,6 +680,11 @@ $(OPUS_LIB): $(CROSS_CC)
 	@echo "Building static libopus $(OPUS_VER) for the target..."
 	@if [ ! -f $(OPUS_TARBALL) ]; then \
 		wget -O $(OPUS_TARBALL) $(OPUS_URL) || wget -O $(OPUS_TARBALL) $(OPUS_URL_MIRROR); \
+	fi
+	@# An error page poisons the archive; validate and fall back.
+	@if ! tar tf $(OPUS_TARBALL) >/dev/null 2>&1; then \
+		rm -f $(OPUS_TARBALL); \
+		wget -O $(OPUS_TARBALL) $(OPUS_URL_MIRROR); \
 	fi
 	rm -rf $(OPUS_SRC) && tar xf $(OPUS_TARBALL)
 	cd $(OPUS_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
@@ -650,6 +701,11 @@ $(OPUSFILE_LIB): $(CROSS_CC) $(OGG_LIB) $(OPUS_LIB)
 	@echo "Building static opusfile $(OPUSFILE_VER) for the target..."
 	@if [ ! -f $(OPUSFILE_TARBALL) ]; then \
 		wget -O $(OPUSFILE_TARBALL) $(OPUSFILE_URL) || wget -O $(OPUSFILE_TARBALL) $(OPUSFILE_URL_MIRROR); \
+	fi
+	@# An error page poisons the archive; validate and fall back.
+	@if ! tar tf $(OPUSFILE_TARBALL) >/dev/null 2>&1; then \
+		rm -f $(OPUSFILE_TARBALL); \
+		wget -O $(OPUSFILE_TARBALL) $(OPUSFILE_URL_MIRROR); \
 	fi
 	rm -rf $(OPUSFILE_SRC) && tar xf $(OPUSFILE_TARBALL)
 	cd $(OPUSFILE_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
@@ -668,6 +724,11 @@ $(WAVPACK_LIB): $(CROSS_CC)
 	@echo "Building static libwavpack $(WAVPACK_VER) for the target..."
 	@if [ ! -f $(WAVPACK_TARBALL) ]; then \
 		wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL) || wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL_MIRROR); \
+	fi
+	@# An error page poisons the archive; validate and fall back.
+	@if ! tar tf $(WAVPACK_TARBALL) >/dev/null 2>&1; then \
+		rm -f $(WAVPACK_TARBALL); \
+		wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL_MIRROR); \
 	fi
 	rm -rf $(WAVPACK_SRC) && tar xf $(WAVPACK_TARBALL)
 	cd $(WAVPACK_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
