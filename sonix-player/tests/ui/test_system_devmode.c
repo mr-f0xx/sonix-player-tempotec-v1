@@ -11,7 +11,7 @@
  *     resets the tap counter cleanly;
  *   - starting with devoptions_unlocked=1 in config opens both the toggle and
  *     the Settings row enabled, and turning the toggle off hides the row;
- *   - all 11 shipped languages and 5 themes (plus large text) live-relabel and
+ *   - all 12 shipped languages and 5 themes (plus large text) live-relabel and
  *     fit the toggle row within the 240x320 V1 card bounds without overlap.
  */
 #include <assert.h>
@@ -268,7 +268,7 @@ static void check_all_languages_and_themes(const char *lang_dir, lv_obj_t *card,
 		languages++;
 	}
 	closedir(d);
-	assert(languages == 11);
+	assert(languages == 12);
 
 	// Also verify larger text size in English across all themes.
 	assert(lang_set("English"));
@@ -423,11 +423,11 @@ int main(int argc, char **argv) {
 		assert(!lv_obj_is_hidden(devoptions_row));
 		assert(lv_obj_has_state(devmode_switch, LV_STATE_CHECKED));
 
-		// Verify live translations and layout across all 11 languages, 5 themes and large text.
+		// Verify live translations and layout across all 12 languages, 5 themes and large text.
 		lv_screen_load(systempage_screen);
 		check_all_languages_and_themes(lang_dir, devmode_card, devmode_label, devmode_switch);
 
-		printf("PASS system developer mode: toggle on/off, Settings visibility, scroll clamp, 5-tap sync, 11 languages, 5 themes\n");
+		printf("PASS system developer mode: toggle on/off, Settings visibility, scroll clamp, 5-tap sync, 12 languages, 5 themes\n");
 	}
 
 	unlink(cfg_path);

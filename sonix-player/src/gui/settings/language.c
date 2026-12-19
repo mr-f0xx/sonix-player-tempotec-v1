@@ -181,7 +181,7 @@ static void build_panel(gui_config_t *cfg) {
 	lv_obj_set_scrollable(panel, false);
 	lv_obj_set_hidden(panel, true);
 	lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
-	// Down from the top rather than centred: with eleven languages the column is
+	// Down from the top rather than centred: with twelve languages the column is
 	// tall enough that centring would slide it up over the heading. The date
 	// panel can centre because two cards and a button leave room to; this one
 	// does not.
@@ -201,7 +201,7 @@ static void build_panel(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(panel_title, &font_ui_32, 0);
 
 	// The list takes whatever is left between the heading and the button, and
-	// scrolls inside it. Sized to its content instead, eleven languages already
+	// scrolls inside it. Sized to its content instead, twelve languages already
 	// push the button off the bottom of a 720 px panel -- and the point of
 	// reading the folder rather than a table in here is that there is no fixed
 	// number of them.
@@ -252,7 +252,7 @@ void language_show_first_boot(void) {
 	lv_obj_set_hidden(panel, false);
 	lv_obj_move_foreground(panel);
 
-	// Reading eleven languages takes as long as it takes, and blanking a panel
+	// Reading twelve languages takes as long as it takes, and blanking a panel
 	// on the top layer also kills the touchscreen.
 	power_hold_screen_on(true);
 }
