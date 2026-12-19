@@ -33,6 +33,9 @@
 #ifndef SSDP_PORT
 #define SSDP_PORT 1900
 #endif
+#ifndef DLNA_UUID_PATH
+#define DLNA_UUID_PATH "/data/dlna_uuid"
+#endif
 #define DESCRIPTION_MAX (96 * 1024)
 #define HTTP_REQUEST_MAX 8192
 #define FILE_CHUNK 32768
@@ -178,6 +181,31 @@ static void xml_unescape(char *text) {
 	*w = '\0';
 }
 
+static void trim_whitespace(char *text) {
+	char *start = text;
+	while (isspace((unsigned char)*start)) start++;
+	if (start != text) memmove(text, start, strlen(start) + 1);
+	size_t length = strlen(text);
+	while (length > 0 && isspace((unsigned char)text[length - 1])) text[--length] = '\0';
+}
+
+// dmrd persists its renderer identity in /data/dlna_uuid and advertises it as
+// <UDN>uuid:<value></UDN>. Now that the receiver works, its advertisements also
+// reach this control point. Compare that identity rather than friendlyName: a
+// different renderer is allowed to have the same display name as the V1.
+static bool is_own_renderer(const char *xml) {
+	char own[128], udn[160];
+	FILE *file = fopen(DLNA_UUID_PATH, "r");
+	if (!file) return false;
+	char *got = fgets(own, sizeof(own), file);
+	fclose(file);
+	if (!got || !xml_value(xml, "UDN", udn, sizeof(udn))) return false;
+	trim_whitespace(own);
+	xml_unescape(udn);
+	trim_whitespace(udn);
+	return own[0] && strncmp(udn, "uuid:", 5) == 0 && strcmp(own, udn + 5) == 0;
+}
+
 static bool parse_url_origin(const char *url, char *origin, size_t osz, char *base_path, size_t bsz) {
 	if (!url || strncasecmp(url, "http://", 7) != 0) return false;
 	const char *host = url + 7;
@@ -215,6 +243,10 @@ static bool get_renderer(const char *location, renderer_t *out) {
 	char device_type[192] = "";
 	if (xml_value(xml, "deviceType", device_type, sizeof(device_type)) &&
 		!strstr(device_type, "MediaRenderer")) {
+		free(xml);
+		return false;
+	}
+	if (is_own_renderer(xml)) {
 		free(xml);
 		return false;
 	}
