@@ -49,19 +49,8 @@
 #define SUFFIX_MAX 16
 #define MIME_MAX 64
 
-typedef struct {
-	char name[DLNA_CAST_NAME_MAX];
-	char location[URL_MAX];
-	char control_url[CONTROL_MAX];
-	char service_type[160];
-	// ConnectionManager is optional, and it is the only place a renderer says
-	// which mime types it accepts -- see choose_mime().
-	char manager_url[CONTROL_MAX];
-	char manager_type[160];
-} renderer_t;
-
 static pthread_mutex_t cast_lock = PTHREAD_MUTEX_INITIALIZER;
-static renderer_t renderers[DLNA_CAST_MAX_TARGETS];
+static dlna_cast_renderer_t renderers[DLNA_CAST_MAX_TARGETS];
 static int renderer_count;
 static int selected_renderer = -1;
 static bool scanning;
@@ -206,23 +195,99 @@ static bool resolve_url(const char *base, const char *ref, char *out, size_t siz
 	return snprintf(out, size, "%s%s%s", origin, path, ref) < (int)size;
 }
 
-static bool get_renderer(const char *location, renderer_t *out) {
-	char *xml = NULL;
-	size_t length = 0;
-	if (!http_get(location, &xml, &length, DESCRIPTION_MAX, 3) || !xml) return false;
-	(void)length;
-	char name[DLNA_CAST_NAME_MAX] = "DLNA renderer";
-	char device_type[192] = "";
-	if (xml_value(xml, "deviceType", device_type, sizeof(device_type)) &&
-		!strstr(device_type, "MediaRenderer")) {
-		free(xml);
-		return false;
+// True for a "<device" that opens a device element rather than naming one:
+// <deviceType> and <deviceList> share the prefix.
+static bool is_device_open(const char *p) {
+	return p[7] == '>' || p[7] == ' ' || p[7] == '\t' || p[7] == '\r' || p[7] == '\n';
+}
+
+// The extent of the device element whose open tag is at `open`, counting
+// nested devices: an embedded renderer's end is its own </device>, not the
+// root's. *end lands just past that tag. False when it is never closed.
+static bool device_extent(const char *open, const char **end) {
+	int depth = 0;
+	const char *q = open;
+	while (q && *q) {
+		const char *oc = strstr(q, "<device");
+		if (oc && !is_device_open(oc)) {
+			// A name, not an element. A close before it still belongs
+			// to this element, so look for that first.
+			const char *cc = strstr(q, "</device>");
+			if (cc && cc < oc) {
+				depth--;
+				q = cc + strlen("</device>");
+				if (depth == 0) {
+					*end = q;
+					return true;
+				}
+				continue;
+			}
+			q = oc + 7;
+			continue;
+		}
+		const char *cc = strstr(q, "</device>");
+		if (!oc || (cc && cc < oc)) {
+			if (!cc) return false;
+			depth--;
+			q = cc + strlen("</device>");
+			if (depth == 0) {
+				*end = q;
+				return true;
+			}
+		} else {
+			depth++;
+			q = oc + 7;
+		}
 	}
-	if (xml_value(xml, "friendlyName", name, sizeof(name))) xml_unescape(name);
-	const char *list = strstr(xml, "<serviceList");
-	if (!list) { free(xml); return false; }
-	const char *list_end = strstr(list, "</serviceList>");
-	if (!list_end) { free(xml); return false; }
+	return false;
+}
+
+// A copy of the <device> element whose deviceType names a MediaRenderer --
+// the root device itself, or one embedded in its deviceList. Issue #583: an
+// AVR (every HEOS product among them) answers the MediaRenderer search with a
+// vendor-rooted description, and reading only the first deviceType in the
+// file dropped it. Caller frees; NULL when no such element exists.
+static char *renderer_device(const char *xml) {
+	const char *p = xml;
+	while ((p = strstr(p, "<device")) != NULL) {
+		if (!is_device_open(p)) {
+			p += 7;
+			continue;
+		}
+		const char *end = NULL;
+		if (device_extent(p, &end)) {
+			size_t len = (size_t)(end - p);
+			char *dev = malloc(len + 1);
+			if (!dev) return NULL;
+			memcpy(dev, p, len);
+			dev[len] = '\0';
+			char device_type[192] = "";
+			if (xml_value(dev, "deviceType", device_type, sizeof(device_type)) &&
+			    strstr(device_type, "MediaRenderer")) {
+				return dev;
+			}
+			free(dev);
+		}
+		p += 7;
+	}
+	return NULL;
+}
+
+bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cast_renderer_t *out) {
+	if (!xml || !location || !out) return false;
+	char *dev = renderer_device(xml);
+	if (!dev) return false;
+	char name[DLNA_CAST_NAME_MAX] = "DLNA renderer";
+	if (xml_value(dev, "friendlyName", name, sizeof(name))) xml_unescape(name);
+	const char *list = strstr(dev, "<serviceList");
+	// The renderer's own serviceList is a direct child, so it comes before
+	// any embedded device. A first list that belongs to a nested device
+	// carries that device's services, not this renderer's AVTransport.
+	const char *nested = strstr(dev + 7, "<device");
+	while (nested && !is_device_open(nested)) nested = strstr(nested + 7, "<device");
+	if (list && nested && nested < list) list = NULL;
+	const char *list_end = list ? strstr(list, "</serviceList>") : NULL;
+	if (!list || !list_end) { free(dev); return false; }
 	char service_type[160] = "", control[CONTROL_MAX] = "";
 	char manager_type[160] = "", manager[CONTROL_MAX] = "";
 	const char *svc = list;
@@ -252,7 +317,7 @@ static bool get_renderer(const char *location, renderer_t *out) {
 		if (control[0] && manager[0]) break;
 		svc = svc_end + 10;
 	}
-	free(xml);
+	free(dev);
 	if (!control[0] || !resolve_url(location, control, out->control_url, sizeof(out->control_url))) return false;
 	// ConnectionManager is optional: a renderer without one is cast to all the
 	// same, on the format's preferred spelling.
@@ -265,6 +330,16 @@ static bool get_renderer(const char *location, renderer_t *out) {
 	snprintf(out->location, sizeof(out->location), "%s", location);
 	snprintf(out->service_type, sizeof(out->service_type), "%s", service_type);
 	return true;
+}
+
+static bool get_renderer(const char *location, dlna_cast_renderer_t *out) {
+	char *xml = NULL;
+	size_t length = 0;
+	if (!http_get(location, &xml, &length, DESCRIPTION_MAX, 3) || !xml) return false;
+	(void)length;
+	bool ok = dlna_cast_parse_description(xml, location, out);
+	free(xml);
+	return ok;
 }
 
 static bool already_seen(const char *location) {
@@ -320,7 +395,7 @@ static void *scan_worker(void *unused) {
 		bool duplicate = already_seen(location) || renderer_count >= DLNA_CAST_MAX_TARGETS;
 		pthread_mutex_unlock(&cast_lock);
 		if (duplicate) continue;
-		renderer_t item = {0};
+		dlna_cast_renderer_t item = {0};
 		if (!get_renderer(location, &item)) continue;
 		pthread_mutex_lock(&cast_lock);
 		if (!already_seen(location) && renderer_count < DLNA_CAST_MAX_TARGETS) renderers[renderer_count++] = item;
@@ -476,7 +551,7 @@ static bool soap_call(const char *url, const char *service_type, const char *act
 // True when the renderer's own sink list named a spelling of the format, so
 // what gets sent is what the renderer says it plays rather than a guess: a
 // renderer that lists nothing for FLAC gets a WAV instead (see cast_worker).
-static bool choose_mime(const renderer_t *renderer, const media_format_t *format, char *out, size_t size) {
+static bool choose_mime(const dlna_cast_renderer_t *renderer, const media_format_t *format, char *out, size_t size) {
 	snprintf(out, size, "%s", format->mimes[0]);
 	if (!renderer->manager_url[0] || !renderer->manager_type[0]) return false;
 	char *response = NULL;
@@ -847,7 +922,7 @@ static bool soap_call(const char *url, const char *service_type, const char *act
 	return true;
 }
 
-static bool soap(const renderer_t *renderer, const char *action, const char *arguments) {
+static bool soap(const dlna_cast_renderer_t *renderer, const char *action, const char *arguments) {
 	return soap_call(renderer->control_url, renderer->service_type, action, arguments, NULL, 16 * 1024);
 }
 
@@ -972,7 +1047,7 @@ static void *cast_worker(void *arg) {
 	if (!ensure_media_server()) { set_message("Could not start the DLNA media server"); goto done; }
 	char ip[40] = "";
 	if (!wifi_interface_address(ip, sizeof(ip)) || !ip[0]) { set_message("Wi-Fi is not connected"); goto done; }
-	renderer_t target;
+	dlna_cast_renderer_t target;
 	pthread_mutex_lock(&cast_lock);
 	int choice = selected_renderer;
 	if (choice < 0 || choice >= renderer_count) { pthread_mutex_unlock(&cast_lock); set_message("Choose a DLNA renderer first"); goto done; }
@@ -1066,7 +1141,7 @@ bool dlna_cast_play(const char *path) {
 }
 
 static void *stop_worker(void *arg) {
-	renderer_t *renderer = arg;
+	dlna_cast_renderer_t *renderer = arg;
 	bool stopped = soap(renderer, "Stop", "<InstanceID>0</InstanceID>");
 	free(renderer);
 	if (stopped) media_withdraw();
@@ -1081,10 +1156,10 @@ void dlna_cast_stop(void) {
 		pthread_mutex_unlock(&cast_lock); return;
 	}
 	casting = true;
-	renderer_t target = renderers[selected_renderer];
+	dlna_cast_renderer_t target = renderers[selected_renderer];
 	pthread_mutex_unlock(&cast_lock);
 	// Stop is best effort and must not block the caller (normally the UI).
-	renderer_t *copy = malloc(sizeof(*copy));
+	dlna_cast_renderer_t *copy = malloc(sizeof(*copy));
 	if (!copy) {
 		pthread_mutex_lock(&cast_lock); casting = false; pthread_mutex_unlock(&cast_lock);
 		set_message("Not enough memory");

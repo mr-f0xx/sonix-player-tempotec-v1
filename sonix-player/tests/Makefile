@@ -473,6 +473,22 @@ $(BUILD)/test_wifitransfer_server: $(WIFITRANSFER_SRC) $(ROOT)/src/system/net/we
 DLNACAST_SRC = test_dlna_cast.c $(ROOT)/src/system/remote/dlna_cast.c \
                $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/tls.c \
                $(ROOT)/src/system/core/config.c $(ROOT)/src/system/image/png_scaled.c
+# The description parser on its own: which <device> element of a device
+# description is the renderer (issue #583), without sockets or SSDP.
+.PHONY: dlnacastdesc
+dlnacastdesc: $(BUILD)/test_dlna_cast_description
+	$(BUILD)/test_dlna_cast_description
+
+$(BUILD)/test_dlna_cast_description: test_dlna_cast_description.c \
+                                     $(ROOT)/src/system/remote/dlna_cast.c $(ROOT)/src/system/remote/dlna_cast.h \
+                                     $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/http.h \
+                                     $(ROOT)/src/system/net/tls.c $(ROOT)/src/system/core/config.c \
+                                     $(ROOT)/src/system/image/png_scaled.c \
+                                     $(ROOT)/src/system/decode/decode.h \
+                                     $(ROOT)/src/system/net/wifi.h $(ROOT)/src/system/remote/dlna.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
+
 .PHONY: dlnacast
 dlnacast: $(BUILD)/test_dlna_cast
 	python3 run_dlna_cast_tests.py $(BUILD)/test_dlna_cast
@@ -481,6 +497,19 @@ $(BUILD)/test_dlna_cast: $(DLNACAST_SRC) $(ROOT)/src/system/remote/dlna_cast.h \
                          $(ROOT)/src/system/net/http.h $(ROOT)/src/system/net/wifi.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(DLNACAST_SRC) $(LDFLAGS) $(LDLIBS)
+
+# The renderer-restart policy: when the network address moves under a running
+# dmrd the renderer has to be started again, and after too many moves the
+# failure has to be reported instead. Pure decision logic, no sockets.
+.PHONY: dlnawatchdog
+dlnawatchdog: $(BUILD)/test_dlna_watchdog
+	$(BUILD)/test_dlna_watchdog
+
+$(BUILD)/test_dlna_watchdog: test_dlna_watchdog.c \
+                             $(ROOT)/src/system/remote/dlna_watchdog.c \
+                             $(ROOT)/src/system/remote/dlna_watchdog.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
 
 # Bluetooth's real A2DP-direction decision, startup wait policy and D-Bus
 # signal cache, with fake controller/process state. No radio or ALSA required.

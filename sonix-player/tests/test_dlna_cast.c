@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "src/system/decode/decode.h"
 #include "src/system/net/wifi.h"
+#include "src/system/remote/dlna.h"
 #include "src/system/remote/dlna_cast.h"
 
 bool wifi_interface_address(char *out, size_t size) {
@@ -23,6 +25,41 @@ void wifi_get_status(wifi_status_t *out) {
 	memset(out, 0, sizeof(*out));
 	out->state = WIFI_STATE_CONNECTED;
 	snprintf(out->ip, sizeof(out->ip), "127.0.0.1");
+}
+
+// The cache and the transcoder belong to the receiver half; nothing here
+// transcodes, so the decoders fail to open and the paths that would use them
+// stay out of the test's way. They only exist to satisfy the link: without
+// them this target has never built (decode.c would drag in every codec
+// backend and the libraries they need).
+bool dlna_cache_dir(char *out, size_t size) {
+	if (out && size) out[0] = '\0';
+	return false;
+}
+
+decoder_t *decoder_open(const char *filepath, decode_format_t format) {
+	(void)filepath;
+	(void)format;
+	return NULL;
+}
+
+void decoder_close(decoder_t *dec) { (void)dec; }
+
+int decoder_channels(const decoder_t *dec) {
+	(void)dec;
+	return 2;
+}
+
+int decoder_sample_rate(const decoder_t *dec) {
+	(void)dec;
+	return 44100;
+}
+
+uint64_t decoder_read_pcm_frames_s16(decoder_t *dec, uint64_t frame_count, short *pBuffer) {
+	(void)dec;
+	(void)frame_count;
+	(void)pBuffer;
+	return 0;
 }
 
 int main(void) {
