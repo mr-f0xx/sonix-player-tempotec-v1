@@ -1,8 +1,8 @@
 # Stock firmware input
 
-## Current build base: TempoTec V1 stock 1.5
+## Current build base: TempoTec V1 stock 1.4
 
-`v1_stock_1.5.upt.part1` and `v1_stock_1.5.upt.part2` are the raw official
+`v1_stock_1.4.upt.part1` and `v1_stock_1.4.upt.part2` are the raw official
 TempoTec V1 stock 1.5 update supplied for this build. They are byte-for-byte
 halves of `v1.upt`; neither part works alone. Keep both beside each other with
 the exact names. The build workflow joins them, validates the OTA structure,
@@ -10,14 +10,14 @@ and uses the original kernel and OTA metadata while replacing only the rootfs.
 
 | File | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `v1_stock_1.5.upt.part1` | 21,116,928 | `ac1835df0b6db153d304fd25d12ded4c3e3851ce93f49dca0974e13d4616e241` |
-| `v1_stock_1.5.upt.part2` | 21,116,928 | `e27e3b94f4d8914401caf95a078c074b2d625a80ca9907a8e43f369084055bdd` |
+| `v1_stock_1.4.upt.part1` | 21,116,928 | `ac1835df0b6db153d304fd25d12ded4c3e3851ce93f49dca0974e13d4616e241` |
+| `v1_stock_1.4.upt.part2` | 21,116,928 | `e27e3b94f4d8914401caf95a078c074b2d625a80ca9907a8e43f369084055bdd` |
 | Joined `v1.upt` | 42,233,856 | `0481531762ecb3b9ab0cf9a3354b79ea98afee05ef2aa96747564de63b535e6e` |
 
 Prepare and inspect the joined official image with:
 
 ```sh
-sonix-packer/prepare_v1_stock.sh sonix-packer/firmware-input/v1_stock_1.5.upt.part1
+sonix-packer/prepare_v1_stock.sh sonix-packer/firmware-input/v1_stock_1.4.upt.part1
 sonix-packer/verify_upt.sh sonix-packer/v1_original.upt
 ```
 
