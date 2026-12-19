@@ -124,6 +124,12 @@ void medialist_refresh_visible(void);
 // list came from, or NULL when it came from somewhere else -- it is what makes
 // the ellipsis offer to take a track out of the list rather than add it to
 // another one.
+// Opens a list of downloaded tracks (YouTube Music offline cache, etc.).
+// Same as medialist_open_paths but marks the list as downloads so it is not
+// mixed into the user's own music library.
+void medialist_open_downloads(const char *title, const char *const *paths, const char *const *names,
+						  const char *const *artists, int count);
+
 void medialist_open_paths(const char *title, const char *const *paths, const char *const *names,
 						  const char *const *artists, int count, const char *playlist);
 

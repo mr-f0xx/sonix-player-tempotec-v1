@@ -15,6 +15,9 @@ sonix-player/build_web
 sonix-player/build_wasm
 sonix-player/build_gen
 
+# YouTube Music InnerTube API key (never commit secrets).
+sonix-player/.ytmusic-key
+
 # A local copy (or link) of the resource tree, for running the host build.
 sonix-player/usr
 

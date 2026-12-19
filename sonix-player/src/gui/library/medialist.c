@@ -4540,6 +4540,11 @@ static void panel_open(const char *title, library_list_t kind, library_filter_t 
 // A track list built from paths handed in rather than queried: a playlist's
 // contents. It reuses the tracks panel wholesale -- covers and row playback --
 // by filling the model through the very callback library_for_each would have used.
+void medialist_open_downloads(const char *title, const char *const *paths, const char *const *names,
+			      const char *const *artists, int count) {
+	medialist_open_paths(title, paths, names, artists, count, NULL);
+}
+
 void medialist_open_paths(const char *title, const char *const *paths, const char *const *names,
 						  const char *const *artists, int count, const char *playlist) {
 	panel_t *p = &panel_tracks;

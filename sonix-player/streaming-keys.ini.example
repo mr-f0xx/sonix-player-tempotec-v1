@@ -34,6 +34,13 @@ api_secret =
 api_key = 
 api_secret = 
 
+# Optional: YouTube Music streams through Invidious/Piped instances or a local
+# relay (tools/ytmusic-relay.py). The InnerTube key is Google's public web
+# client key -- obtain it from music.youtube.com's network tab or see
+# YOUTUBE_MUSIC_SETUP.md. Without it, YouTube Music answers "api_key_missing".
+[ytmusic]
+# api_key = AIza...
+
 # Optional: SoundCloud works with no keys at all (client_id is discovered
 # automatically). You can configure your SoundCloud username and/or oauth_token
 # directly in Streaming -> SoundCloud -> Account settings, or place them here:
