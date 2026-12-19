@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Split firmware pieces are byte-exact halves of an OTA image, not text: a
+# checkout with autocrlf must not rewrite a byte of them, or the joined v1.upt
+# stops matching the stock checksum the build compares against.
+sonix-packer/firmware-input/*.part* -text
