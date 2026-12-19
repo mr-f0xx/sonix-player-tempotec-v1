@@ -139,6 +139,31 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     assert q["id"] == "album/0"
                     self.document({"album": {"id": q["id"], "song": [song("song/1?+"), song("song/2= &", number=2)]}})
+            elif endpoint == "search3.view":
+                # The whole library as songs: the quoted empty query, no
+                # artists or albums, and the server doing the paging.
+                assert q["query"] == '""' and q["artistCount"] == "0" and q["albumCount"] == "0", q
+                count, offset = int(q["songCount"]), int(q["songOffset"])
+                songs = [song(f"all/{i}", title=f"Song {i}") for i in range(203)][offset:offset + count]
+                # Gonic and Navidrome leave the key out of an empty result.
+                self.document({"searchResult3": {"song": songs} if songs else {}})
+            elif endpoint == "getAlbumList2.view":
+                assert q["type"] == "alphabeticalByName", q
+                count, offset = int(q["size"]), int(q["offset"])
+                assert count <= 500, q  # the protocol's ceiling
+                albums = [{"id": f"album/{i}", "name": f"Album {i}", "artist": f"Artist {i}"} for i in range(201)]
+                self.document({"albumList2": {"album": albums[offset:offset + count]}})
+            elif endpoint == "getPlaylists.view":
+                self.document({"playlists": {"playlist": [
+                    {"id": "pl/1", "name": "Road trip", "songCount": 2},
+                    {"id": 800, "name": "Numeric id", "songCount": 0}]}})
+            elif endpoint == "getPlaylist.view":
+                if q["id"] == "800":
+                    self.document({"playlist": {"id": q["id"], "name": "Numeric id"}})
+                else:
+                    assert q["id"] == "pl/1", q
+                    self.document({"playlist": {"id": q["id"], "name": "Road trip", "entry": [
+                        song("song/1?+"), song("song/9", title="Other", number=4)]}})
             elif endpoint == "stream.view":
                 assert q.get("format") in ("mp3", "opus", "raw")
                 if q["format"] == "raw":
