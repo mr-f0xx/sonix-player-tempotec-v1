@@ -1,39 +1,15 @@
 # Stock firmware input
 
-## Current build base: TempoTec V1 stock 1.4
+## Default build base: TempoTec V1 stock 1.3
 
-`v1_stock_1.4.upt.part1` and `v1_stock_1.4.upt.part2` are the raw official
-TempoTec V1 stock 1.5 update supplied for this build. They are byte-for-byte
-halves of `v1.upt`; neither part works alone. Keep both beside each other with
-the exact names. The build workflow joins them, validates the OTA structure,
-and uses the original kernel and OTA metadata while replacing only the rootfs.
+`v1.zip.part1` and `v1.zip.part2` are the bundled official TempoTec Variations
+V1 **1.3** OTA update: one zip, split into two byte-for-byte pieces so each
+fits under GitHub's upload limit. The firmware workflow uses these as its
+default stock base when no `stock_firmware_url` is provided. The archive is
+also used by the player-side stock-key downloader. Neither piece opens alone;
+keep both beside each other with the exact names. The zip holds `v1.upt`.
 
-| File | Size (bytes) | SHA-256 |
-| --- | ---: | --- |
-| `v1_stock_1.4.upt.part1` | 21,116,928 | `ac1835df0b6db153d304fd25d12ded4c3e3851ce93f49dca0974e13d4616e241` |
-| `v1_stock_1.4.upt.part2` | 21,116,928 | `e27e3b94f4d8914401caf95a078c074b2d625a80ca9907a8e43f369084055bdd` |
-| Joined `v1.upt` | 42,233,856 | `0481531762ecb3b9ab0cf9a3354b79ea98afee05ef2aa96747564de63b535e6e` |
-
-Prepare and inspect the joined official image with:
-
-```sh
-sonix-packer/prepare_v1_stock.sh sonix-packer/firmware-input/v1_stock_1.4.upt.part1
-sonix-packer/verify_upt.sh sonix-packer/v1_original.upt
-```
-
-The verifier reports the product version from the stock rootfs, the kernel
-SHA-256, and OTA compatibility marker. Retain this matching official firmware
-and checksum for recovery. The split parts are committed as the build input;
-the extracted `.upt` remains ignored by Git.
-
-## Legacy 1.3 archive (used by the player-side stock-key downloader)
-
-`v1.zip.part1` and `v1.zip.part2` in this directory are the official TempoTec
-Variations V1 **1.3** OTA update: one zip, split into two byte-for-byte pieces
-so each fits under GitHub's upload limit. Neither piece opens on its own. Keep
-them together, with the same names. The zip holds a single file, `v1.upt`.
-
-To prepare the legacy archive locally (requires 7-Zip; `prepare_v1_stock.sh`
+To prepare the bundled archive locally (requires 7-Zip; `prepare_v1_stock.sh`
 joins the pieces itself):
 
 ```sh
@@ -78,13 +54,11 @@ before (`v1_upload.7z.001`/`.002`, labelled 1.3 but carrying product version
   scripts. The new script paths target AIC8800 radios and the HiBy R1, so they
   stay inactive on the Broadcom-based V1.
 
-The build workflow now uses the bundled 1.5 parts by default; its optional
-stock firmware URL overrides them. The older 1.3 zip remains in this directory
-for the player-side stock-key downloader. Other official updates can also be
-supplied to the prepare script as a raw `v1.upt`, an archive, a directory, or
-the first piece of a split archive (`NAME.part1` or `NAME.001`, other pieces
-beside it). Extracted UPTs are ignored by Git. Retain the matching official
-firmware and checksum for recovery.
+The optional `stock_firmware_url` overrides the bundled 1.3 build base. Other
+official updates can also be supplied to the prepare script as a raw `v1.upt`,
+an archive, a directory, or the first piece of a split archive (`NAME.part1`
+or `NAME.001`, other pieces beside it). Extracted UPTs are ignored by Git.
+Retain the matching official firmware and checksum for recovery.
 
 Packaging checks verify the expected stock launcher and init paths and ensure
 the output preserves the stock package outside the rootfs. They do not replace

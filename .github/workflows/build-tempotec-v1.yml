@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       stock_firmware_url:
-        description: Optional stock firmware URL (empty uses bundled TempoTec V1 stock 1.5 in sonix-packer/firmware-input)
+        description: Optional stock firmware URL (empty uses the bundled TempoTec V1 stock 1.3 archive in sonix-packer/firmware-input/v1.zip.part1 + part2)
         required: false
         type: string
       acknowledge_community_build:
@@ -144,10 +144,10 @@ jobs:
           esac
           find "$RUNNER_TEMP/v1-stock-download" -type f -printf '%P  %s bytes\n'
 
-      # The bundled stock update is TempoTec's V1 stock 1.5 UPT, committed as
-      # two byte-split pieces because of GitHub's per-file upload limit.
-      # prepare_v1_stock.sh joins the parts and validates the OTA image; its
-      # product version, compatibility marker and hashes go into the report.
+      # The bundled stock update is TempoTec's V1 stock 1.3 ZIP, committed as
+      # two byte-split pieces because of GitHub's per-file upload limit. It
+      # contains the official v1.upt; prepare_v1_stock.sh joins and extracts it,
+      # then the product version, compatibility marker and hashes go in report.
       - name: Prepare and validate stock image
         id: stock
         run: |
@@ -156,7 +156,7 @@ jobs:
           if [ -n "$STOCK_FIRMWARE_URL" ]; then
             stock_input="$RUNNER_TEMP/v1-stock-download"
           else
-            stock_input="sonix-packer/firmware-input/v1_stock_1.5.upt.part1"
+            stock_input="sonix-packer/firmware-input/v1.zip.part1"
           fi
           {
             sonix-packer/prepare_v1_stock.sh "$stock_input" sonix-packer
@@ -260,7 +260,7 @@ jobs:
           Commit: ${BUILT_SHA}
           Built from: ${BUILT_REF}
           Actions run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          Stock firmware source: ${STOCK_FIRMWARE_URL:-bundled TempoTec V1 stock 1.5 UPT (sonix-packer/firmware-input/v1_stock_1.5.upt.part1 + v1_stock_1.5.upt.part2)}
+          Stock firmware source: ${STOCK_FIRMWARE_URL:-bundled TempoTec V1 stock 1.3 ZIP (sonix-packer/firmware-input/v1.zip.part1 + v1.zip.part2)}
           Stock firmware version: TempoTec V1 ${BASE_VERSION}
           Stock v1.upt SHA-256: ${STOCK_SHA256}
           Stock compatibility marker: ${COMPATIBILITY}
