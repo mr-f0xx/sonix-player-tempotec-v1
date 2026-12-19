@@ -706,28 +706,6 @@ static int apple_trending(podcast_feed_t *out, int max) {
 	return n;
 }
 
-// The address of a show's own feed, which is the one source with every episode
-// it has. Every Apple response that describes a show carries it.
-static bool apple_feed_url(long long feed_id, char *out, size_t size) {
-	char url[PODCAST_URL_MAX + 256];
-	snprintf(url, sizeof(url), "%s/lookup?id=%lld&entity=podcast", apple_base(), feed_id);
-	char *body = apple_get(url);
-	if (!body) {
-		return false;
-	}
-	json_doc_t doc;
-	if (!json_parse(body, &doc)) {
-		set_error(tr("podcast_directory_unparsable"));
-		free(body);
-		return false;
-	}
-	out[0] = '\0';
-	json_obj_str(&doc, json_path(&doc, json_root(&doc), "results.0"), "feedUrl", out, size);
-	json_free(&doc);
-	free(body);
-	return out[0] != '\0';
-}
-
 // The show's own feed, fetched. NULL when it could not be read, which is not an
 // error worth showing: the directory's list is still there to fall back on.
 static char *feed_fetch(const char *feed_url) {
@@ -741,6 +719,462 @@ static char *feed_fetch(const char *feed_url) {
 		return NULL;
 	}
 	return body;
+}
+
+// ---------------------------------------------------------------------------
+// Radio France: the feed Apple is asked not to publish
+// ---------------------------------------------------------------------------
+//
+// Some publishers switch the feed address off in Apple's catalogue API, and
+// Radio France is the one a listener actually meets: Apple lists the show, a
+// search finds it and it can be followed, the show row even says how many
+// episodes it has -- and an episode lookup answers with that row alone. No
+// feedUrl, no episode rows. From the player's side of the glass that is
+// "the podcasts feed is there but no episode is displayed", and it is not a
+// directory failure to report: the directory answered exactly what the
+// publisher asked it to withhold.
+//
+// The feed itself is not secret, only unlisted. Radio France publishes it as
+// ordinary public RSS, and the show's own page on radiofrance.fr declares it
+// in a <link rel="alternate" type="application/rss+xml"> -- the tag every
+// feed reader looks for. And the page's address is built from the two fields
+// Apple does return: the station (artistName) and the show name
+// (collectionName), slugged the way radiofrance.fr slugs them. So a show the
+// directory cannot list can still be read from its own feed, with no key and
+// no second catalogue, at the price of fetching one web page -- about 450
+// kilobytes, and only for these shows, and only when the directory gave no
+// playable episode to begin with.
+//
+// The address is not always derivable, and that is expected rather than a
+// failure mode to paper over: some Radio France shows exist only inside
+// Apple (compilations, short segments) and have no such page, and some pages
+// declare no feed. Those stay empty, as every show in this position did
+// before. What must not happen is spending the page fetches on a publisher
+// Apple does list normally, which is why the station match is exact and
+// why this is consulted only on an empty directory list. The answer --
+// found or not -- is remembered per show, because a miss re-read on every
+// opening would fetch up to three large, unchanged pages to learn nothing.
+
+// Most spellings tried for one show's page. Each try is a whole page fetch,
+// and measured against radiofrance.fr the right spelling is the first for
+// most shows and never beyond the third.
+#define RF_TRIES_MAX 3
+#define RF_SLUG_MAX 192
+#define RF_CANDIDATES_MAX 8
+
+// The next Unicode codepoint in a UTF-8 string. An invalid byte is its own
+// codepoint and costs one byte, so a stray byte degrades to a separator in
+// the slug rather than ending the title.
+static unsigned long rf_next_cp(const char **cursor) {
+	const unsigned char *p = (const unsigned char *)*cursor;
+	unsigned long cp = p[0];
+	int extra = (cp >= 0xC2 && cp <= 0xDF)   ? 1
+				: (cp >= 0xE0 && cp <= 0xEF) ? 2
+				: (cp >= 0xF0 && cp <= 0xF4) ? 3
+											 : 0;
+	if (extra == 0) {
+		(*cursor)++;
+		return cp;
+	}
+	for (int i = 1; i <= extra; i++) {
+		if ((p[i] & 0xC0) != 0x80) {
+			(*cursor)++;
+			return p[0];
+		}
+	}
+	cp &= extra == 1 ? 0x1F : extra == 2 ? 0x0F : 0x07;
+	for (int i = 1; i <= extra; i++) {
+		cp = (cp << 6) | (unsigned long)(p[i] & 0x3F);
+	}
+	*cursor += extra + 1;
+	return cp;
+}
+
+// A title or station name the way radiofrance.fr spells it in an address:
+// lower case ASCII letters and digits, everything else one hyphen. Accented
+// letters fold to the letter they decorate ("Géopolitique" ->
+// "geopolitique", "Les Odyssées" -> "les-odyssees"), because that is what
+// those addresses contain. A combining mark is skipped rather than treated
+// as a separator: the accent has already folded onto its base letter, and
+// leaving a hyphen for it would split the word it belongs to.
+static void rf_slug(const char *text, char *out, size_t size) {
+	if (!out || size == 0) {
+		return;
+	}
+	out[0] = '\0';
+	if (!text) {
+		return;
+	}
+	size_t len = 0;
+	const char *p = text;
+	while (*p) {
+		unsigned long cp = rf_next_cp(&p);
+		if (cp >= 0x0300 && cp <= 0x036F) {
+			continue; // a combining accent, already folded onto its letter
+		}
+		char folded[2] = {'\0', '\0'};
+		int count = 0;
+		if (cp >= 'A' && cp <= 'Z') {
+			folded[count++] = (char)(cp - 'A' + 'a');
+		} else if ((cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9')) {
+			folded[count++] = (char)cp;
+		} else if (cp == 0x0152 || cp == 0x0153) { // the OE ligature
+			folded[count++] = 'o';
+			folded[count++] = 'e';
+		} else if (cp == 0x00C6 || cp == 0x00E6) { // AE ligature
+			folded[count++] = 'a';
+			folded[count++] = 'e';
+		} else if (cp == 0x0178 || cp == 0x00DD || cp == 0x00FD || cp == 0x00FF) {
+			folded[count++] = 'y';
+		} else if ((cp >= 0x00C0 && cp <= 0x00C5) || (cp >= 0x00E0 && cp <= 0x00E5)) {
+			folded[count++] = 'a';
+		} else if (cp == 0x00C7 || cp == 0x00E7) {
+			folded[count++] = 'c';
+		} else if ((cp >= 0x00C8 && cp <= 0x00CB) || (cp >= 0x00E8 && cp <= 0x00EB)) {
+			folded[count++] = 'e';
+		} else if ((cp >= 0x00CC && cp <= 0x00CF) || (cp >= 0x00EC && cp <= 0x00EF)) {
+			folded[count++] = 'i';
+		} else if (cp == 0x00D1 || cp == 0x00F1) {
+			folded[count++] = 'n';
+		} else if ((cp >= 0x00D2 && cp <= 0x00D6) || cp == 0x00D8 || (cp >= 0x00F2 && cp <= 0x00F6) ||
+				   cp == 0x00F8) {
+			folded[count++] = 'o';
+		} else if ((cp >= 0x00D9 && cp <= 0x00DC) || (cp >= 0x00F9 && cp <= 0x00FC)) {
+			folded[count++] = 'u';
+		}
+		if (count == 0) {
+			if (len > 0 && out[len - 1] != '-' && len + 1 < size) {
+				out[len++] = '-';
+			}
+			continue;
+		}
+		for (int i = 0; i < count && len + 1 < size; i++) {
+			out[len++] = folded[i];
+		}
+	}
+	while (len > 0 && out[len - 1] == '-') {
+		len--;
+	}
+	out[len] = '\0';
+}
+
+// A Radio France station: the name Apple publishes it under, and its path on
+// radiofrance.fr. ICI (formerly France Bleu) is not here on purpose: its
+// podcasts live on ici.fr under a different shape, and no page of theirs is
+// on radiofrance.fr to be found.
+typedef struct {
+	const char *name;
+	const char *path;
+} rf_station_t;
+
+static const rf_station_t RF_STATIONS[] = {
+	{"France Inter", "franceinter"},   {"France Culture", "franceculture"}, {"franceinfo", "franceinfo"},
+	{"France Musique", "francemusique"}, {"FIP", "fip"},                     {"Mouv'", "mouv"},
+};
+
+// The station an artistName is, or NULL. Matched on the slugged form as a
+// whole -- never on a prefix -- so "Mouv" and "Mouv'" are the same station
+// while "Radio FIP" is a different publisher that merely contains a station
+// name and has its own feed in Apple anyway.
+static const rf_station_t *rf_station_named(const char *artist) {
+	char wanted[RF_SLUG_MAX] = "";
+	rf_slug(artist, wanted, sizeof(wanted));
+	if (!wanted[0]) {
+		return NULL;
+	}
+	for (size_t i = 0; i < sizeof(RF_STATIONS) / sizeof(RF_STATIONS[0]); i++) {
+		char name[RF_SLUG_MAX] = "";
+		rf_slug(RF_STATIONS[i].name, name, sizeof(name));
+		if (strcmp(name, wanted) == 0) {
+			return &RF_STATIONS[i];
+		}
+	}
+	return NULL;
+}
+
+static void rf_add_candidate(char candidates[][RF_SLUG_MAX], int *count, int max, const char *slug) {
+	if (!slug || !slug[0]) {
+		return;
+	}
+	for (int i = 0; i < *count; i++) {
+		if (strcmp(candidates[i], slug) == 0) {
+			return;
+		}
+	}
+	if (*count >= max) {
+		return;
+	}
+	snprintf(candidates[*count], RF_SLUG_MAX, "%s", slug);
+	(*count)++;
+}
+
+// The page slugs to try for a show, most likely first, at most
+// RF_CANDIDATES_MAX of them -- the caller tries only the first
+// RF_TRIES_MAX. The full title goes first, because sometimes the decoration
+// is the name. Then the honest variants, each of which is a way Apple and
+// radiofrance.fr have been seen to disagree:
+//   * a trailing "(2007-2025)": archived franceinfo shows carry their years
+//     in the Apple title and never in the page address;
+//   * the station's own name at the end: "Les Matins de France Culture" is
+//     "les-matins" on the site;
+//   * a leading article: "Les Grandes Traversées" is "grandes-traversees".
+static int rf_page_candidates(const char *title, const rf_station_t *station, char candidates[][RF_SLUG_MAX],
+							  int max) {
+	int count = 0;
+	char base[RF_SLUG_MAX] = "";
+	rf_slug(title, base, sizeof(base));
+	rf_add_candidate(candidates, &count, max, base);
+
+	const char *end = title + strlen(title);
+	while (end > title && isspace((unsigned char)end[-1])) {
+		end--;
+	}
+	if (end > title && end[-1] == ')') {
+		const char *open = NULL;
+		for (const char *p = title; p < end; p++) {
+			if (*p == '(') {
+				open = p;
+			}
+		}
+		if (open && open > title) {
+			char head[RF_SLUG_MAX] = "";
+			size_t n = (size_t)(open - title);
+			if (n >= sizeof(head)) {
+				n = sizeof(head) - 1;
+			}
+			memcpy(head, title, n);
+			head[n] = '\0';
+			char bare[RF_SLUG_MAX] = "";
+			rf_slug(head, bare, sizeof(bare));
+			rf_add_candidate(candidates, &count, max, bare);
+		}
+	}
+	int bases = count;
+
+	char station_slug[RF_SLUG_MAX] = "";
+	rf_slug(station->name, station_slug, sizeof(station_slug));
+	static const char *const suffix_patterns[] = {"-de-%s", "-sur-%s", "-par-%s", "-%s"};
+	for (int i = 0; i < bases; i++) {
+		for (size_t s = 0; s < sizeof(suffix_patterns) / sizeof(suffix_patterns[0]); s++) {
+			char suffix[RF_SLUG_MAX + 8] = "";
+			snprintf(suffix, sizeof(suffix), suffix_patterns[s], station_slug);
+			size_t blen = strlen(candidates[i]);
+			size_t slen = strlen(suffix);
+			if (blen > slen && strcmp(candidates[i] + blen - slen, suffix) == 0) {
+				char stripped[RF_SLUG_MAX] = "";
+				snprintf(stripped, sizeof(stripped), "%.*s", (int)(blen - slen), candidates[i]);
+				rf_add_candidate(candidates, &count, max, stripped);
+			}
+		}
+	}
+
+	static const char *const articles[] = {"le-", "la-", "les-", "l-", "un-", "une-", "des-", "du-"};
+	int before_articles = count;
+	for (int i = 0; i < before_articles; i++) {
+		for (size_t a = 0; a < sizeof(articles) / sizeof(articles[0]); a++) {
+			size_t alen = strlen(articles[a]);
+			if (strncmp(candidates[i], articles[a], alen) == 0) {
+				rf_add_candidate(candidates, &count, max, candidates[i] + alen);
+				break;
+			}
+		}
+	}
+	return count;
+}
+
+// Whether a bounded run of a page contains a needle. The page is a whole
+// document in one buffer, but a tag is not NUL-terminated where it ends, so
+// contains has to respect the bound.
+static bool rf_tag_has(const char *tag, size_t len, const char *needle) {
+	size_t nlen = strlen(needle);
+	if (nlen == 0 || nlen > len) {
+		return false;
+	}
+	for (size_t i = 0; i + nlen <= len; i++) {
+		if (memcmp(tag + i, needle, nlen) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The feed a show page declares: the one <link> that announces an RSS feed.
+// A page declares other alternate links -- other languages, other formats --
+// and a stylesheet whose address happens to contain "feed" is not one of
+// them, so both attributes have to be on the same tag. The attribute order
+// on radiofrance.fr puts type last today; nothing here assumes it.
+static bool rf_feed_from_page(const char *page, char *out, size_t size) {
+	if (!page || !out || size == 0) {
+		return false;
+	}
+	out[0] = '\0';
+	const char *p = page;
+	while ((p = strstr(p, "<link")) != NULL) {
+		if (isalnum((unsigned char)p[5])) {
+			p++;
+			continue; // a longer tag name that merely starts with "link"
+		}
+		const char *end = strchr(p, '>');
+		if (!end) {
+			break;
+		}
+		size_t len = (size_t)(end - p);
+		if (rf_tag_has(p, len, "rel=\"alternate\"") && rf_tag_has(p, len, "type=\"application/rss+xml\"")) {
+			const char *href = NULL;
+			for (size_t i = 0; i + 4 <= len; i++) {
+				if (memcmp(p + i, "href", 4) == 0) {
+					href = p + i;
+					break;
+				}
+			}
+			if (href) {
+				const char *q = href + 4;
+				while (q < end && (*q == ' ' || *q == '\t')) {
+					q++;
+				}
+				if (q < end && *q == '=') {
+					q++;
+				}
+				while (q < end && (*q == ' ' || *q == '\t')) {
+					q++;
+				}
+				if (q < end && (*q == '"' || *q == '\'')) {
+					char quote = *q++;
+					const char *from = q;
+					while (q < end && *q != quote) {
+						q++;
+					}
+					size_t n = (size_t)(q - from);
+					while (n > 0 && isspace((unsigned char)*from)) {
+						from++;
+						n--;
+					}
+					while (n > 0 && isspace((unsigned char)from[n - 1])) {
+						n--;
+					}
+					if (n >= size) {
+						n = size - 1;
+					}
+					memcpy(out, from, n);
+					out[n] = '\0';
+					if (out[0]) {
+						return true;
+					}
+				}
+			}
+		}
+		p = end + 1;
+	}
+	return false;
+}
+
+// What a show's feed was resolved to, remembered because the page it takes
+// up to three fetches to read does not change between openings -- and
+// neither does its absence. Bounded like apple_feed_map, for the same
+// reason: a few shows' worth of addresses beside the lists themselves.
+#define RF_FEED_CACHE_MAX 16
+
+static struct {
+	long long feed_id;
+	char url[PODCAST_URL_MAX];
+} rf_feed_cache[RF_FEED_CACHE_MAX];
+static int rf_feed_cache_next;
+static pthread_mutex_t rf_feed_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// The feed address of the show named `title` by `artist`, read from the
+// show's page on radiofrance.fr. False when the artist is not a Radio France
+// station (their feeds are in Apple and no page needs reading), when no
+// spelling of the page answers, or when the page that answers declares no
+// feed. A page that does not answer -- including a 404 for a wrong spelling
+// -- moves on to the next spelling; it is an absence, not a failure, and
+// the caller keeps whatever list it already has.
+static bool rf_discover_feed(long long feed_id, const char *title, const char *artist, char *out, size_t size) {
+	if (out && size) {
+		out[0] = '\0';
+	}
+	if (feed_id <= 0 || !title || !title[0] || !artist || !artist[0]) {
+		return false;
+	}
+
+	pthread_mutex_lock(&rf_feed_cache_lock);
+	for (int i = 0; i < RF_FEED_CACHE_MAX; i++) {
+		if (rf_feed_cache[i].feed_id == feed_id) {
+			bool found = rf_feed_cache[i].url[0] != '\0';
+			if (found && out && size) {
+				snprintf(out, size, "%s", rf_feed_cache[i].url);
+			}
+			pthread_mutex_unlock(&rf_feed_cache_lock);
+			return found;
+		}
+	}
+	pthread_mutex_unlock(&rf_feed_cache_lock);
+
+	char found_url[PODCAST_URL_MAX] = "";
+	const rf_station_t *station = rf_station_named(artist);
+	if (station) {
+		char candidates[RF_CANDIDATES_MAX][RF_SLUG_MAX];
+		int count = rf_page_candidates(title, station, candidates, RF_CANDIDATES_MAX);
+		for (int i = 0; i < count && i < RF_TRIES_MAX && !found_url[0]; i++) {
+			char page_url[PODCAST_URL_MAX + 256];
+			snprintf(page_url, sizeof(page_url), "https://www.radiofrance.fr/%.32s/podcasts/%.*s", station->path,
+					 RF_SLUG_MAX - 1, candidates[i]);
+			char *page = feed_fetch(page_url);
+			if (!page) {
+				continue;
+			}
+			rf_feed_from_page(page, found_url, sizeof(found_url));
+			free(page);
+		}
+	}
+
+	pthread_mutex_lock(&rf_feed_cache_lock);
+	rf_feed_cache[rf_feed_cache_next].feed_id = feed_id;
+	snprintf(rf_feed_cache[rf_feed_cache_next].url, PODCAST_URL_MAX, "%s", found_url);
+	rf_feed_cache_next = (rf_feed_cache_next + 1) % RF_FEED_CACHE_MAX;
+	pthread_mutex_unlock(&rf_feed_cache_lock);
+
+	if (found_url[0] && out && size) {
+		snprintf(out, size, "%s", found_url);
+	}
+	return found_url[0] != '\0';
+}
+
+// The address of a show's own feed, which is the one source with every episode
+// it has. Apple's listing carries it for most shows; for one whose publisher
+// switched it off there, the show's own page is where it is published
+// instead -- see the Radio France note above.
+static bool apple_feed_url(long long feed_id, char *out, size_t size) {
+	char url[PODCAST_URL_MAX + 256];
+	snprintf(url, sizeof(url), "%s/lookup?id=%lld&entity=podcast", apple_base(), feed_id);
+	char *body = apple_get(url);
+	if (!body) {
+		return false;
+	}
+	json_doc_t doc;
+	if (!json_parse(body, &doc)) {
+		set_error(tr("podcast_directory_unparsable"));
+		free(body);
+		return false;
+	}
+	if (out && size) {
+		out[0] = '\0';
+	}
+	int item = json_path(&doc, json_root(&doc), "results.0");
+	bool found = false;
+	if (item >= 0 && json_obj_str(&doc, item, "feedUrl", out, size) && out[0]) {
+		found = true;
+	} else if (item >= 0) {
+		char title[PODCAST_TITLE_MAX] = "";
+		char artist[PODCAST_AUTHOR_MAX] = "";
+		json_obj_str(&doc, item, "collectionName", title, sizeof(title));
+		json_obj_str(&doc, item, "artistName", artist, sizeof(artist));
+		json_free(&doc);
+		free(body);
+		return rf_discover_feed(feed_id, title, artist, out, size);
+	}
+	json_free(&doc);
+	free(body);
+	return found;
 }
 
 // The rows of a lookup response that are episodes, newest first, into `out`.
@@ -808,7 +1242,9 @@ static int apple_episodes(long long feed_id, podcast_episode_t *out, int max) {
 	long long track_count = 0;
 	char feed_url[PODCAST_URL_MAX] = "";
 	char feed_title[PODCAST_TITLE_MAX] = "";
+	char artist_name[PODCAST_AUTHOR_MAX] = "";
 	int seen = 0;
+	int usable = 0; // rows that could actually be played, as opposed to counted
 
 	// The episodes the directory numbered, so that an item the feed also lists
 	// keeps the id its downloaded file and its heard mark are already keyed on.
@@ -828,12 +1264,18 @@ static int apple_episodes(long long feed_id, podcast_episode_t *out, int max) {
 			track_count = json_obj_llong(&doc, item, "trackCount", 0);
 			json_obj_str(&doc, item, "feedUrl", feed_url, sizeof(feed_url));
 			json_obj_str(&doc, item, "collectionName", feed_title, sizeof(feed_title));
+			json_obj_str(&doc, item, "artistName", artist_name, sizeof(artist_name));
 			continue;
 		}
 		seen++;
 		char guid[PODCASTRSS_GUID_MAX] = "";
 		json_obj_str(&doc, item, "episodeGuid", guid, sizeof(guid));
 		long long id = json_obj_llong(&doc, item, "trackId", 0);
+		char episode_url[PODCAST_URL_MAX] = "";
+		json_obj_str(&doc, item, "episodeUrl", episode_url, sizeof(episode_url));
+		if (id != 0 && episode_url[0]) {
+			usable++;
+		}
 		if (guid[0] && id != 0 && known && known_count < APPLE_EPISODES_MAX) {
 			snprintf(known[known_count].guid, sizeof(known[known_count].guid), "%s", guid);
 			known[known_count].id = id;
@@ -858,25 +1300,47 @@ static int apple_episodes(long long feed_id, podcast_episode_t *out, int max) {
 	// so taking the feed there loses nearly all of them. That is checked twice
 	// -- on the count the show reports, here, and on what the feed actually
 	// parses to, below.
+	//
+	// The other way a list comes up short is empty, and it is a different
+	// publisher behaviour: the lookup answered with the show and not one
+	// playable episode, because the feed address -- and with it every
+	// episode row -- was switched off in Apple's catalogue. Radio France
+	// does this, and its shows were findable and followable with nothing to
+	// put under the follow. There the feed is not the fuller of two lists,
+	// it is the only one, so it is read on any page size; and when Apple
+	// carries no address for it, the show's own page on radiofrance.fr is
+	// where the address is published. A directory list with playable rows
+	// is never replaced this way, so the trailers case above is untouched.
 	bool truncated = limit >= APPLE_EPISODES_MAX && seen >= APPLE_EPISODES_MAX;
-	if (truncated && track_count > seen && feed_url[0]) {
-		char *feed_body = feed_fetch(feed_url);
-		if (feed_body) {
-			int items = 0;
-			int from_feed = podcastrss_episodes(feed_body, feed_id, feed_title, known, known_count, out, max, &items);
-			free(feed_body);
-			// Strictly more, and the list keeps growing. A feed with as many
-			// episodes as the directory or fewer is not the fuller source, and
-			// taking it would drop rows the reader has already scrolled past.
-			if (from_feed > seen) {
-				for (int i = 0; i < from_feed; i++) {
-					apple_remember(out[i].id, out[i].feed_id);
+	bool directory_empty = usable == 0 && (feed_url[0] || feed_title[0]);
+	if (directory_empty || (truncated && track_count > seen)) {
+		char discovered[PODCAST_URL_MAX] = "";
+		const char *feed_to_read = feed_url[0] ? feed_url : NULL;
+		if (!feed_to_read &&
+			rf_discover_feed(feed_id, feed_title, artist_name, discovered, sizeof(discovered))) {
+			feed_to_read = discovered;
+		}
+		if (feed_to_read) {
+			char *feed_body = feed_fetch(feed_to_read);
+			if (feed_body) {
+				int items = 0;
+				int from_feed =
+					podcastrss_episodes(feed_body, feed_id, feed_title, known, known_count, out, max, &items);
+				free(feed_body);
+				// Strictly more playable episodes than the directory gave,
+				// and the list keeps growing: a feed with no more than that
+				// is not the fuller source, and taking it would drop rows
+				// the reader has already scrolled past.
+				if (from_feed > usable) {
+					for (int i = 0; i < from_feed; i++) {
+						apple_remember(out[i].id, out[i].feed_id);
+					}
+					last_raw_count = items;
+					json_free(&doc);
+					free(body);
+					free(known);
+					return from_feed;
 				}
-				last_raw_count = items;
-				json_free(&doc);
-				free(body);
-				free(known);
-				return from_feed;
 			}
 		}
 	}
