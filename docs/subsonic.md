@@ -3,11 +3,23 @@
 ## Setup
 
 1. Connect the V1 to Wi-Fi.
-2. Open **Streaming → Subsonic**. The home page is four tiles — **Server settings**, **Test connection**, **Music folders** and **Artists** — two by two, with the picture above its caption in every theme, the same cards the SoundCloud home page draws. There is nothing below them to scroll to. The Streaming section lists Subsonic in both its regular grid and its compact Tokyo Night list.
-3. Open **Server settings**.
+2. Open **Streaming → Subsonic**. The home page is five tiles — **All songs**, **Albums**, **Artists**, **Playlists** and **Music folders**, in that order — two by three with Music folders across the last row, the picture above its caption in every theme, the same cards the SoundCloud home page draws. There is nothing below them to scroll to. The gear in the top corner opens **Server settings**; the arrow beside it opens the downloads. The Streaming section lists Subsonic in both its regular grid and its compact Tokyo Night list.
+3. Open **Server settings** (the gear). Tapping a tile before a server is saved opens it too.
 4. Enter the server base URL, username and password. For example, `https://music.example.com` or `http://192.168.1.20:4747`. A reverse-proxy prefix such as `/gonic` is supported; a pasted trailing `/rest/` is normalized. Use an IPv4 address or DNS name, not a literal IPv6 URL.
-5. Choose **Connect / save**. Saving an account stops existing Subsonic playback and invalidates its old browser/queue IDs; select a track again after reconnecting. A worker checks `ping.view`; the UI never waits in a socket call. No Qobuz/Tidal/Podcast application key is required.
-6. Browse **Music folders** or **Artists**, then select a track. Tracks from the **current page** become the queue (up to 200); use Previous/Next page for larger directories or albums.
+5. Choose **Connect / save**. Saving an account stops existing Subsonic playback and invalidates its old browser/queue IDs; select a track again after reconnecting. A worker checks `ping.view`; the UI never waits in a socket call. **Test connection**, under it, pings the saved account again later. No Qobuz/Tidal/Podcast application key is required.
+6. Pick a way in, then select a track. Tracks from the **current page** become the queue (up to 200); use Previous/Next page for anything longer.
+
+### Browsing
+
+| Tile | Request | Lists |
+| --- | --- | --- |
+| All songs | `search3` with `query=""`, `artistCount=0`, `albumCount=0`, paged by `songCount`/`songOffset` | Every song on the server, in the server's order |
+| Albums | `getAlbumList2`, `type=alphabeticalByName`, paged by `size`/`offset` | Every album A–Z; an album opens its songs (`getAlbum`) |
+| Artists | `getArtists` | Artists; an artist opens its albums (`getArtist`) |
+| Playlists | `getPlaylists` | The account's playlists; a playlist opens its songs (`getPlaylist`) |
+| Music folders | `getMusicFolders` → `getIndexes` → `getMusicDirectory` | The server's folder tree |
+
+All songs and Albums are paged by the server, 200 at a time. The other lists come whole from the server and are paged on the player. In All songs, Albums and a playlist, each row shows its artist after the title (`Title · Artist`), because those lists mix artists. All songs depends on the empty-query `search3` that OpenSubsonic requires. Navidrome, Gonic and Ampache support it; an older server that does not (Airsonic, for example) shows an empty list or an error there, and the other tiles still work. Search is not offered.
 
 ### Quality
 

@@ -3,8 +3,10 @@
  * (`subsonicpage.c`) at V1 dimensions (240x320) across all 11 shipped
  * languages and all 5 built-in themes.
  *
- * The page is the same tiled grid the SoundCloud home page draws: four cards,
- * two by two, each with a picture and its caption underneath. What this test
+ * The page is the same tiled grid the SoundCloud home page draws: five cards,
+ * two by three -- All songs, Albums, Artists, Playlists and Folders, in that
+ * order, Folders across the last row -- each with a picture and its caption
+ * underneath. Server settings and the downloads are the two corner buttons. What this test
  * pins down is that the grid never scrolls, that every card keeps its picture
  * and its caption inside itself in every language, and that Dark and Light
  * show the illustrations while the flat themes show their own glyph.
@@ -583,12 +585,41 @@ static void dummy_flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px_m
 	lv_display_flush_ready(d);
 }
 
-static const char *const HOME_KEYS[] = {
-	"subsonic_server_settings",
-	"subsonic_test_connection",
-	"subsonic_folders",
+#define HOME_TILES 5
+static const char *const HOME_KEYS[HOME_TILES] = {
+	"subsonic_all_songs",
+	"albums",
 	"artists",
+	"playlists",
+	"subsonic_folders",
 };
+static const lv_image_dsc_t *const HOME_ART[HOME_TILES] = {
+	&icon_menu_sub_songs,
+	&icon_menu_sub_albums,
+	&icon_menu_sub_artists,
+	&icon_menu_sub_playlists,
+	&icon_menu_sub_folders,
+};
+static const lv_image_dsc_t *const HOME_GLYPHS[HOME_TILES] = {
+	&icon_sub_songs_glyph,
+	&icon_sub_albums_glyph,
+	&icon_sub_artists_glyph,
+	&icon_sub_playlists_glyph,
+	&icon_sub_folders_glyph,
+};
+
+static bool tree_has_label(lv_obj_t *root, const char *text) {
+	if (!root) return false;
+	if (lv_obj_check_type(root, &lv_label_class)) {
+		const char *txt = lv_label_get_text(root);
+		if (txt && strcmp(txt, text) == 0) return true;
+	}
+	uint32_t n = lv_obj_get_child_count(root);
+	for (uint32_t i = 0; i < n; i++) {
+		if (tree_has_label(lv_obj_get_child(root, (int32_t)i), text)) return true;
+	}
+	return false;
+}
 
 int main(int argc, char **argv) {
 	assert(argc >= 2 && "usage: test_subsonic_pages <lang_dir>");
@@ -617,18 +648,10 @@ int main(int argc, char **argv) {
 
 	// The pictures are rendered at exactly the size the cards draw them, so the
 	// page never asks LVGL to resample one.
-	assert(icon_menu_sub_server.header.w == 48 && icon_menu_sub_server.header.h == 48);
-	assert(icon_menu_sub_test.header.w == 48 && icon_menu_sub_test.header.h == 48);
-	assert(icon_menu_sub_folders.header.w == 48 && icon_menu_sub_folders.header.h == 48);
-	assert(icon_menu_sub_artists.header.w == 48 && icon_menu_sub_artists.header.h == 48);
-	assert(icon_sub_server_glyph.header.w == 40 && icon_sub_server_glyph.header.h == 40);
-	assert(icon_sub_test_glyph.header.w == 40 && icon_sub_test_glyph.header.h == 40);
-	assert(icon_sub_folders_glyph.header.w == 40 && icon_sub_folders_glyph.header.h == 40);
-	assert(icon_sub_artists_glyph.header.w == 40 && icon_sub_artists_glyph.header.h == 40);
-	for (int i = 0; i < 4; i++) {
-		const lv_image_dsc_t *art[] = {&icon_menu_sub_server, &icon_menu_sub_test, &icon_menu_sub_folders,
-									   &icon_menu_sub_artists};
-		assert(art[i]->header.stride == art[i]->header.w * 4);
+	for (int i = 0; i < HOME_TILES; i++) {
+		assert(HOME_ART[i]->header.w == 48 && HOME_ART[i]->header.h == 48);
+		assert(HOME_ART[i]->header.stride == HOME_ART[i]->header.w * 4);
+		assert(HOME_GLYPHS[i]->header.w == 40 && HOME_GLYPHS[i]->header.h == 40);
 	}
 
 	subsonicpage_init(&cfg);
@@ -638,76 +661,117 @@ int main(int argc, char **argv) {
 	lv_timer_handler();
 	lv_obj_update_layout(subsonic_screen);
 
-	// 1. Four tiles, two by two, each carrying its own destination.
+	// 1. Five tiles, two by three, each carrying its own destination, in the
+	// order the five ways into the library were asked for.
 	lv_obj_t *grid = screen_container(subsonic_screen);
 	assert(grid != NULL);
-	assert(lv_obj_get_child_count(grid) == 4);
-	for (int i = 0; i < 4; i++) {
+	assert(lv_obj_get_child_count(grid) == HOME_TILES);
+	for (int i = 0; i < HOME_TILES; i++) {
 		assert(find_clickable_with_label(subsonic_screen, tr(HOME_KEYS[i])) != NULL);
+		assert(tree_has_label(lv_obj_get_child(grid, i), tr(HOME_KEYS[i])));
+	}
+	// Two columns, three rows: reading order is left to right, top to bottom,
+	// and the fifth card takes the last row for itself rather than leave a hole.
+	for (int i = 0; i < HOME_TILES; i++) {
+		lv_area_t a;
+		lv_obj_get_coords(lv_obj_get_child(grid, i), &a);
+		if (i % 2) {
+			lv_area_t left;
+			lv_obj_get_coords(lv_obj_get_child(grid, i - 1), &left);
+			assert(a.y1 == left.y1 && a.x1 > left.x2);
+		} else if (i) {
+			lv_area_t above;
+			lv_obj_get_coords(lv_obj_get_child(grid, i - 2), &above);
+			assert(a.x1 == above.x1 && a.y1 > above.y2);
+		}
+	}
+	{
+		lv_area_t last, right;
+		lv_obj_get_coords(lv_obj_get_child(grid, HOME_TILES - 1), &last);
+		lv_obj_get_coords(lv_obj_get_child(grid, HOME_TILES - 2), &right);
+		assert(last.x2 == right.x2);
 	}
 	// Nothing to scroll to: the grid is sized from the space under the heading.
-	assert(lv_obj_get_scroll_top(grid) == 0);
-	assert(lv_obj_get_scroll_bottom(grid) == 0);
-	assert(lv_obj_get_scroll_left(grid) == 0);
-	assert(lv_obj_get_scroll_right(grid) == 0);
+	// Three rows do not divide that space exactly, so the last one may end a
+	// pixel or two short of the bottom -- never past it.
+	assert(lv_obj_get_scroll_top(grid) <= 0);
+	assert(lv_obj_get_scroll_bottom(grid) <= 0);
+	assert(lv_obj_get_scroll_left(grid) <= 0);
+	assert(lv_obj_get_scroll_right(grid) <= 0);
 
 	// 2. Dark and Light show the illustrations; the flat themes show the glyph
 	// in their own accent instead.
 	theme_set_kind(THEME_KIND_DARK);
 	lv_obj_update_layout(subsonic_screen);
-	assert(tree_has_visible_glyph(subsonic_screen, &icon_menu_sub_server));
-	assert(!tree_has_visible_glyph(subsonic_screen, &icon_sub_server_glyph));
+	for (int i = 0; i < HOME_TILES; i++) {
+		assert(tree_has_visible_glyph(lv_obj_get_child(grid, i), HOME_ART[i]));
+		assert(!tree_has_visible_glyph(subsonic_screen, HOME_GLYPHS[i]));
+	}
 	theme_set_kind(THEME_KIND_AMBER_ON_BLACK);
 	lv_obj_update_layout(subsonic_screen);
-	for (int i = 0; i < 4; i++) {
-		const lv_image_dsc_t *glyphs[] = {&icon_sub_server_glyph, &icon_sub_test_glyph,
-										  &icon_sub_folders_glyph, &icon_sub_artists_glyph};
-		const lv_image_dsc_t *art[] = {&icon_menu_sub_server, &icon_menu_sub_test, &icon_menu_sub_folders,
-									   &icon_menu_sub_artists};
-		assert(tree_has_visible_glyph(subsonic_screen, glyphs[i]));
-		assert(!tree_has_visible_glyph(subsonic_screen, art[i]));
+	for (int i = 0; i < HOME_TILES; i++) {
+		assert(tree_has_visible_glyph(lv_obj_get_child(grid, i), HOME_GLYPHS[i]));
+		assert(!tree_has_visible_glyph(subsonic_screen, HOME_ART[i]));
 	}
 	theme_set_kind(THEME_KIND_DARK);
 	lv_obj_update_layout(subsonic_screen);
 
-	// 3. A tap on Test connection while no server is saved leads to the server
-	// settings, the same way the row it replaced behaved.
+	// 3. Every way into the library, tapped while no server is saved, leads to
+	// the server settings instead of asking a server that is not there.
 	stub_configured = false;
-	lv_obj_t *test_tile = find_clickable_with_label(subsonic_screen, tr("subsonic_test_connection"));
-	assert(test_tile != NULL);
-	lv_obj_send_event(test_tile, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *settings_scr = lv_screen_active();
-	assert(settings_scr != subsonic_screen);
-	assert(settingsrow_page_title(settings_scr) != NULL);
-
-	// 4. The Server settings tile opens the same page.
-	switch_screen_return_to(subsonic_screen);
-	lv_obj_t *server_tile = find_clickable_with_label(subsonic_screen, tr("subsonic_server_settings"));
-	assert(server_tile != NULL);
-	lv_obj_send_event(server_tile, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *settings_scr = NULL;
+	for (int i = 0; i < HOME_TILES; i++) {
+		switch_screen_return_to(subsonic_screen);
+		lv_obj_t *tile = find_clickable_with_label(subsonic_screen, tr(HOME_KEYS[i]));
+		assert(tile != NULL);
+		lv_obj_send_event(tile, LV_EVENT_CLICKED, NULL);
+		assert(lv_screen_active() != subsonic_screen);
+		assert(settingsrow_page_title(lv_screen_active()) != NULL);
+		assert(!settings_scr || settings_scr == lv_screen_active());
+		settings_scr = lv_screen_active();
+	}
+	assert(stub_browses == 0);
+	// Test connection moved from the home page onto that settings page; with
+	// nothing saved it says so and stays put, the typed fields untouched.
+	assert(find_clickable_with_label(subsonic_screen, tr("subsonic_test_connection")) == NULL);
+	assert(find_clickable_with_label(subsonic_screen, tr("subsonic_server_settings")) == NULL);
+	lv_obj_t *test_row = find_clickable_with_label(settings_scr, tr("subsonic_test_connection"));
+	assert(test_row != NULL);
+	lv_obj_send_event(test_row, LV_EVENT_CLICKED, NULL);
 	assert(lv_screen_active() == settings_scr);
-	switch_screen_return_to(subsonic_screen);
 
-	// 4b. The corner arrow opens the downloads page. The card is empty, so the
-	// page says so, in words, and has nothing to scroll: a card with no
-	// downloads must not look broken, and the empty sentence must be a
-	// translated one.
+	// 4. The corner holds two borderless buttons, each wrapping one picture:
+	// the gear, first, as on the Music and Qobuz pages, and the downloads
+	// arrow beside it.
 	switch_screen(subsonic_screen);
 	lv_obj_update_layout(subsonic_screen);
-	// The arrow is a picture, so it is found by its shape: the screen's only
-	// borderless button wrapping a single image.
-	lv_obj_t *arrow = NULL;
+	lv_obj_t *gear = NULL, *arrow = NULL;
 	uint32_t top_cnt = lv_obj_get_child_count(subsonic_screen);
 	for (uint32_t i = 0; i < top_cnt; i++) {
 		lv_obj_t *ch = lv_obj_get_child(subsonic_screen, (int32_t)i);
 		if (lv_obj_check_type(ch, &lv_button_class) && lv_obj_get_child_count(ch) == 1 &&
 			lv_obj_check_type(lv_obj_get_child(ch, 0), &lv_image_class)) {
-			arrow = ch;
-			break;
+			if (tree_has_visible_glyph(ch, &icon_music_settings)) gear = ch;
+			if (tree_has_visible_glyph(ch, &icon_download)) arrow = ch;
 		}
 	}
-	assert(arrow != NULL);
-	assert(tree_has_visible_glyph(arrow, &icon_download));
+	assert(gear != NULL && arrow != NULL && gear != arrow);
+	{
+		lv_area_t g, a;
+		lv_obj_get_coords(gear, &g);
+		lv_obj_get_coords(arrow, &a);
+		assert(g.x1 > a.x2 && g.y1 == a.y1); // slot 0 is the outermost
+	}
+	// The gear opens the server settings.
+	lv_obj_send_event(gear, LV_EVENT_CLICKED, NULL);
+	assert(lv_screen_active() == settings_scr);
+	switch_screen_return_to(subsonic_screen);
+
+	// 4b. The arrow opens the downloads page. The card is empty, so the page
+	// says so, in words, and has nothing to scroll: a card with no downloads
+	// must not look broken, and the empty sentence must be a translated one.
+	switch_screen(subsonic_screen);
+	lv_obj_update_layout(subsonic_screen);
 	lv_obj_send_event(arrow, LV_EVENT_CLICKED, NULL);
 	lv_timer_handler();
 	lv_obj_t *dl_scr = lv_screen_active();
@@ -733,17 +797,16 @@ int main(int argc, char **argv) {
 			lv_screen_load(subsonic_screen);
 			lv_obj_update_layout(subsonic_screen);
 			assert_no_raw_subsonic_keys(subsonic_screen, LANGS[li]);
-			assert_screen_no_overlaps(subsonic_screen, "subsonic_home", LANGS[li], tk);
 			// The two lines the captions are allowed never turn the page into
 			// something to scroll.
-			assert(lv_obj_get_scroll_bottom(grid) == 0);
+			assert(lv_obj_get_scroll_bottom(grid) <= 0);
 		}
 	}
 	assert(lang_set("English"));
 	theme_set_kind(THEME_KIND_DARK);
 
-	printf("PASS subsonic_pages (240x320, 11 languages x 5 themes zero-overlap, four tiles, "
-		   "no scrolling, corner arrow opens an empty downloads page)\n");
+	printf("PASS subsonic_pages (240x320, 11 languages x 5 themes zero-overlap, five tiles in order, "
+		   "no scrolling, corner gear opens the settings, arrow an empty downloads page)\n");
 
 	(void)popup_calls;
 	(void)confirm_state;

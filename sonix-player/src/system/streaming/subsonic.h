@@ -36,6 +36,7 @@ typedef enum {
 	SUBSONIC_ARTIST,
 	SUBSONIC_ALBUM,
 	SUBSONIC_TRACK,
+	SUBSONIC_PLAYLIST,
 } subsonic_entry_kind_t;
 
 typedef struct {
@@ -57,6 +58,17 @@ typedef enum {
 	SUBSONIC_BROWSE_ARTISTS,
 	SUBSONIC_BROWSE_ARTIST,
 	SUBSONIC_BROWSE_ALBUM,
+	// The whole library as one list of songs: search3 with an empty query,
+	// which OpenSubsonic requires and Navidrome, Gonic and Ampache answer with
+	// every song. Paged by the server.
+	SUBSONIC_BROWSE_SONGS,
+	// Every album, A-Z by name (getAlbumList2, type=alphabeticalByName). Paged
+	// by the server.
+	SUBSONIC_BROWSE_ALBUMS,
+	// The account's playlists (getPlaylists) and one playlist's songs
+	// (getPlaylist). Neither is paged by the protocol.
+	SUBSONIC_BROWSE_PLAYLISTS,
+	SUBSONIC_BROWSE_PLAYLIST,
 } subsonic_browse_t;
 
 // Called once after config_init. The optional credential file lives alongside
@@ -77,8 +89,10 @@ bool subsonic_ping(char *error, size_t error_size);
 bool subsonic_api_busy(void);
 
 // Pages of at most SUBSONIC_PAGE_SIZE entries, bounded JSON response memory.
-// getArtists/getIndexes have no server-side pagination in the protocol: offset
-// is applied while walking the JSON tokens. `more` is explicit, never a silent
+// getArtists/getIndexes/getPlaylists/getPlaylist have no server-side
+// pagination in the protocol: offset is applied while walking the JSON tokens.
+// Songs and Albums are paged by the server, asked for one entry more than
+// `limit` so that `more` is known without a second request. `more` is explicit, never a silent
 // truncation. Empty successful directories return 0, errors return -1.
 int subsonic_browse(subsonic_browse_t browse, const char *id, int offset,
 					subsonic_entry_t *entries, int limit, bool *more,

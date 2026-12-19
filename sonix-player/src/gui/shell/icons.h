@@ -333,6 +333,13 @@ extern lv_image_dsc_t icon_layout_list;
 
 extern lv_image_dsc_t icon_menu_vault;
 
+extern lv_image_dsc_t icon_sub_songs_glyph;
+extern lv_image_dsc_t icon_sub_albums_glyph;
+extern lv_image_dsc_t icon_sub_playlists_glyph;
+extern lv_image_dsc_t icon_menu_sub_songs;
+extern lv_image_dsc_t icon_menu_sub_albums;
+extern lv_image_dsc_t icon_menu_sub_playlists;
+
 /* ICONSET-REGISTRY-START
  * An SD icon set swaps the pixels behind a built-in descriptor in place;
  * the id is the set file's name (<id>.png in Icons/<set>/).

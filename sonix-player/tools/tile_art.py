@@ -108,6 +108,12 @@ if __name__ == '__main__':
         ('sub-test.png', (46, 163, 104), 'wifi-high.svg'),
         ('sub-folders.png', (34, 164, 190), 'folder.svg'),
         ('sub-artists.png', (113, 77, 217), 'artist.svg'),
+        # The three ways into the library the page gained beside Artists and
+        # Folders. Amber, rose and green: with the blue server card the six
+        # tiles are six hues, and none of them repeats the card beside it.
+        ('sub-songs.png', (206, 140, 44), 'music-note.svg'),
+        ('sub-albums.png', (205, 68, 103), 'album.svg'),
+        ('sub-playlists.png', (46, 163, 104), 'list-music.svg'),
         ('radio-language.png', (56, 119, 213), 'globe.svg'),
         ('radio-country.png', (46, 163, 104), 'flag.svg'),
         ('radio-genre.png', (206, 140, 44), 'music-note.svg'),

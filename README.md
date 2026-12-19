@@ -647,7 +647,7 @@ See [full setup, tier details, and validation notes](docs/soundcloud.md).
 
 ## Subsonic / Gonic
 
-**Streaming → Subsonic → Server settings** connects to your own Subsonic-compatible server, including Gonic. Enter its base URL and your account, then select **Connect / save**. Browse Music folders or Artists and select a track to play the current page.
+**Streaming → Subsonic → Server settings** connects to your own Subsonic-compatible server, including Gonic. The gear in the page's corner opens **Server settings**. Enter the server's base URL and your account there, then select **Connect / save**. Browse **All songs**, **Albums**, **Artists**, **Playlists** or **Music folders**, and select a track to play the current page.
 
 MP3 at **256 kbps** is the default; **320 kbps**, **Opus**, and **Raw** (original FLAC/MP3/Opus) are available. Transcoding must be enabled on the server. Network workers feed two fixed **1 MiB RAM rings**, refill at about 50%, and pre-cache the next track's first **512 KiB** near 90% progress. There is no disk audio cache, localhost proxy, or socket read in the decoder.
 

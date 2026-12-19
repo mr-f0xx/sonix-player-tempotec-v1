@@ -39,9 +39,11 @@ static subsonic_credentials_t draft;
 static bool draft_remember, busy;
 static int editing;
 
-// Server settings, Test connection, Folders and Artists: a 2x2 grid that fills
-// the panel under the heading, the same cards the SoundCloud home page uses.
-#define SUBSONIC_HOME_TILES 4
+// All songs, Albums, Artists, Playlists and Folders: a 2x3 grid that fills the
+// panel under the heading, the same cards the SoundCloud home page uses, with
+// Folders across the foot. Server settings is the gear in the corner, and Test
+// connection a row on that page.
+#define SUBSONIC_HOME_TILES 5
 // The size each card's picture is drawn at, matching what tools/svg_to_lvgl.py
 // emits for it: HOME_TILE_SIZE and HOME_TILE_GLYPH_SIZE there.
 #define SUBSONIC_TILE_ART_PX 48
@@ -181,7 +183,8 @@ static bool submit(job_t *job) {
 	pthread_cond_signal(&job_ready);
 	pthread_mutex_unlock(&job_lock);
 	busy = true;
-	job_owner = job->kind == JOB_BROWSE ? list_screen : job->kind == JOB_CONNECT ? settings_screen : subsonic_screen;
+	// Connect / save and Test connection are both rows of the settings page.
+	job_owner = job->kind == JOB_BROWSE ? list_screen : settings_screen;
 	toast_busy("loading");
 	return true;
 }
@@ -355,7 +358,9 @@ static void ping_cb(lv_event_t *e) {
 		return;
 	}
 	if (!subsonic_configured()) {
-		open_settings_cb(NULL);
+		// Already on the settings page: say why, rather than reload the
+		// fields from the saved account over what was just typed.
+		toast_error("subsonic_not_configured");
 		return;
 	}
 	job_t job = {.kind = JOB_PING};
@@ -432,7 +437,11 @@ static void browse(subsonic_browse_t which) {
 		return;
 	}
 	job_t job = {.kind = JOB_BROWSE, .browse = which};
-	snprintf(job.title, sizeof(job.title), "%s", tr(which == SUBSONIC_BROWSE_FOLDERS ? "subsonic_folders" : "artists"));
+	const char *key = which == SUBSONIC_BROWSE_FOLDERS ? "subsonic_folders" :
+		which == SUBSONIC_BROWSE_SONGS ? "subsonic_all_songs" :
+		which == SUBSONIC_BROWSE_ALBUMS ? "albums" :
+		which == SUBSONIC_BROWSE_PLAYLISTS ? "playlists" : "artists";
+	snprintf(job.title, sizeof(job.title), "%s", tr(key));
 	run_list(job, false);
 }
 
@@ -532,6 +541,7 @@ static void row_cb(lv_event_t *e) {
 	case SUBSONIC_DIRECTORY: job.browse = SUBSONIC_BROWSE_DIRECTORY; break;
 	case SUBSONIC_ARTIST: job.browse = SUBSONIC_BROWSE_ARTIST; break;
 	case SUBSONIC_ALBUM: job.browse = SUBSONIC_BROWSE_ALBUM; break;
+	case SUBSONIC_PLAYLIST: job.browse = SUBSONIC_BROWSE_PLAYLIST; break;
 	default: return;
 	}
 	snprintf(job.id, sizeof(job.id), "%s", item->id);
@@ -545,6 +555,8 @@ static void rebuild_list(void) {
 	if (current_list.offset > 0) {
 		settingsrow_action(list_container, "subsonic_previous_page", page_cb, (void *)(intptr_t)-1);
 	}
+	bool mixed_artists = current_list.browse == SUBSONIC_BROWSE_SONGS || current_list.browse == SUBSONIC_BROWSE_ALBUMS ||
+						 current_list.browse == SUBSONIC_BROWSE_PLAYLIST;
 	if (!shown_count) {
 		lv_obj_t *empty = lv_label_create(list_container);
 		lv_obj_add_style(empty, &theme_style_text_dim, 0);
@@ -555,10 +567,21 @@ static void rebuild_list(void) {
 	for (int i = 0; i < shown_count; i++) {
 		const subsonic_entry_t *item = &shown[i];
 		lv_obj_t *row = settingsrow_add(list_container, "", NULL, row_cb, (void *)(intptr_t)i);
-		lv_label_set_text(settingsrow_name_label(row), item->title); // data, not a translation key
+		// Data, not a translation key. A list drawn from the whole library
+		// (every song, every album, a playlist) mixes artists, so it says whose
+		// each entry is; inside an artist or an album that would only repeat it.
+		if (mixed_artists && item->artist[0] && (item->kind == SUBSONIC_TRACK || item->kind == SUBSONIC_ALBUM)) {
+			char text[sizeof(item->title) + sizeof(item->artist) + 4];
+			snprintf(text, sizeof(text), "%s \xC2\xB7 %s", item->title, item->artist);
+			lv_label_set_text(settingsrow_name_label(row), text);
+		} else {
+			lv_label_set_text(settingsrow_name_label(row), item->title);
+		}
 		settingsrow_name_lines(row, 2);
 		const lv_image_dsc_t *icon = item->kind == SUBSONIC_TRACK ? &icon_music_note :
-			item->kind == SUBSONIC_ARTIST ? &icon_artist : &icon_folder;
+			item->kind == SUBSONIC_ARTIST ? &icon_artist :
+			item->kind == SUBSONIC_ALBUM ? &icon_album :
+			item->kind == SUBSONIC_PLAYLIST ? &icon_list_music : &icon_folder;
 		settingsrow_add_icon(row, icon, THEME_SEMANTIC_CYAN);
 		if (item->kind == SUBSONIC_TRACK) {
 			// A track already saved to the card says so, and the long press is
@@ -671,6 +694,10 @@ static void build_settings(void) {
 	add_note(container, "subsonic_allow_self_signed_note");
 	row = settingsrow_action(container, "subsonic_connect_save", connect_cb, NULL);
 	settingsrow_add_icon(row, &icon_check, THEME_SEMANTIC_GREEN);
+	// Checks the saved account, not the fields above: Connect / save is what
+	// tries those.
+	row = settingsrow_action(container, "subsonic_test_connection", ping_cb, NULL);
+	settingsrow_add_icon(row, &icon_wifi_high, THEME_SEMANTIC_GREEN);
 	lv_obj_t *pills;
 	settingsrow_pills(container, "subsonic_format", &pills);
 	format_pills[0] = settingsrow_pill_text(pills, "MP3", SUBSONIC_FORMAT_MP3, format_cb);
@@ -706,10 +733,18 @@ static void build_settings(void) {
 
 // Tiles call a plain action: the grid already drops a tap that was really a
 // swipe, and nothing here needs the event.
-static void home_settings_action(void) { open_settings_cb(NULL); }
-static void home_test_action(void) { ping_cb(NULL); }
-static void home_folders_action(void) { browse(SUBSONIC_BROWSE_FOLDERS); }
+static void home_songs_action(void) { browse(SUBSONIC_BROWSE_SONGS); }
+static void home_albums_action(void) { browse(SUBSONIC_BROWSE_ALBUMS); }
 static void home_artists_action(void) { browse(SUBSONIC_BROWSE_ARTISTS); }
+static void home_playlists_action(void) { browse(SUBSONIC_BROWSE_PLAYLISTS); }
+static void home_folders_action(void) { browse(SUBSONIC_BROWSE_FOLDERS); }
+static void menu_settings_btn_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	open_settings_cb(NULL);
+}
 static void menu_downloads_btn_cb(lv_event_t *e) {
 	(void)e;
 	if (switcher_back_drag_active()) {
@@ -728,22 +763,25 @@ static void home_style_tiles(void) {
 		return;
 	}
 	static const lv_image_dsc_t *const art[SUBSONIC_HOME_TILES] = {
-		&icon_menu_sub_server,
-		&icon_menu_sub_test,
-		&icon_menu_sub_folders,
+		&icon_menu_sub_songs,
+		&icon_menu_sub_albums,
 		&icon_menu_sub_artists,
+		&icon_menu_sub_playlists,
+		&icon_menu_sub_folders,
 	};
 	static const lv_image_dsc_t *const glyphs[SUBSONIC_HOME_TILES] = {
-		&icon_sub_server_glyph,
-		&icon_sub_test_glyph,
-		&icon_sub_folders_glyph,
+		&icon_sub_songs_glyph,
+		&icon_sub_albums_glyph,
 		&icon_sub_artists_glyph,
+		&icon_sub_playlists_glyph,
+		&icon_sub_folders_glyph,
 	};
 	static const theme_semantic_t tones[SUBSONIC_HOME_TILES] = {
-		THEME_SEMANTIC_BLUE,
+		THEME_SEMANTIC_AMBER,
+		THEME_SEMANTIC_RED,
+		THEME_SEMANTIC_PURPLE,
 		THEME_SEMANTIC_GREEN,
 		THEME_SEMANTIC_CYAN,
-		THEME_SEMANTIC_PURPLE,
 	};
 	bool glyph = theme_uses_function_glyphs();
 	for (int i = 0; i < SUBSONIC_HOME_TILES; i++) {
@@ -765,43 +803,43 @@ void subsonicpage_init(gui_config_t *cfg) {
 	streamturn_register_abandon(subsonicstream_cancel);
 	subsonic_screen = screen();
 	settingsrow_title(subsonic_screen, cfg, "subsonic");
-	// Four destinations, so two square tiles fill the panel under the heading
-	// exactly: the grid is sized from the space that is left, and there is
-	// never a fifth row to scroll to.
+	// The five ways into the library, in the order a listener reaches for
+	// them. Two by three, sized from the space under the heading so there is
+	// never a row to scroll to; the odd one out, Folders, spans the last row.
+	// Captions stay on one line, as on the Music page's 2x3 grid: a second line
+	// does not fit under the picture in a card a third of the panel tall.
 	const grid_entry_t home_entries[] = {
-		{"subsonic_server_settings", &icon_menu_sub_server, NULL, home_settings_action},
-		{"subsonic_test_connection", &icon_menu_sub_test, NULL, home_test_action},
-		{"subsonic_folders", &icon_menu_sub_folders, NULL, home_folders_action},
+		{"subsonic_all_songs", &icon_menu_sub_songs, NULL, home_songs_action},
+		{"albums", &icon_menu_sub_albums, NULL, home_albums_action},
 		{"artists", &icon_menu_sub_artists, NULL, home_artists_action},
+		{"playlists", &icon_menu_sub_playlists, NULL, home_playlists_action},
+		{"subsonic_folders", &icon_menu_sub_folders, NULL, home_folders_action},
 	};
-	home_grid = gridpage_build(subsonic_screen, cfg, home_entries, SUBSONIC_HOME_TILES, 2, 2, true);
-	// The captions are longer than one line in most languages ("Paramètres du
-	// serveur", "Test de la connexion"), so let them use two lines instead of
-	// an ellipsis.
-	for (int i = 0; i < SUBSONIC_HOME_TILES; i++) {
-		gridpage_set_tile_label_lines(home_grid, i, 2);
-	}
+	home_grid = gridpage_build(subsonic_screen, cfg, home_entries, SUBSONIC_HOME_TILES, 2, 3, true);
 	home_style_tiles();
 	theme_register_refresh(home_style_tiles);
 	player_sheet_attach_drag(subsonic_screen, true);
-	// The downloads page is one tap from the tiles, in the corner the Music and
-	// Qobuz pages keep their own corner controls: a fourth tile would make the
-	// 2x2 grid three rows tall, and this page has exactly four destinations.
-	lv_obj_t *downloads_btn = lv_btn_create(subsonic_screen);
-	settingsrow_place_corner_button(downloads_btn, cfg, 0);
-	lv_obj_set_style_bg_opa(downloads_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(downloads_btn, 0, 0);
-	lv_obj_set_style_shadow_width(downloads_btn, 0, 0);
-	lv_obj_set_style_pad_all(downloads_btn, 0, 0);
-	lv_obj_t *downloads_icon = lv_image_create(downloads_btn);
-	lv_image_set_src(downloads_icon, &icon_download);
-	lv_obj_add_style(downloads_icon, &theme_style_icon, 0);
-	settingsrow_scale_corner_icon(downloads_icon, cfg);
-	lv_obj_center(downloads_icon);
-	lv_obj_add_event_cb(downloads_btn, menu_downloads_btn_cb, LV_EVENT_CLICKED, NULL);
-	// The heading reserves the corner, exactly as a page with one corner button
-	// does, or a long translation of "Subsonic" would run under the arrow.
-	settingsrow_title_corner_slots(settingsrow_page_title(subsonic_screen), cfg, 1);
+	// The account and the downloads are one tap from the tiles, in the corner
+	// where the Music and Qobuz pages keep theirs: the gear first, as there.
+	static const lv_image_dsc_t *const corner_icons[] = {&icon_music_settings, &icon_download};
+	static const lv_event_cb_t corner_cbs[] = {menu_settings_btn_cb, menu_downloads_btn_cb};
+	for (int slot = 0; slot < 2; slot++) {
+		lv_obj_t *btn = lv_btn_create(subsonic_screen);
+		settingsrow_place_corner_button(btn, cfg, slot);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_width(btn, 0, 0);
+		lv_obj_set_style_shadow_width(btn, 0, 0);
+		lv_obj_set_style_pad_all(btn, 0, 0);
+		lv_obj_t *icon = lv_image_create(btn);
+		lv_image_set_src(icon, corner_icons[slot]);
+		lv_obj_add_style(icon, &theme_style_icon, 0);
+		settingsrow_scale_corner_icon(icon, cfg);
+		lv_obj_center(icon);
+		lv_obj_add_event_cb(btn, corner_cbs[slot], LV_EVENT_CLICKED, NULL);
+	}
+	// The heading reserves both corner places, or a long translation of
+	// "Subsonic" would run under the buttons.
+	settingsrow_title_corner_slots(settingsrow_page_title(subsonic_screen), cfg, 2);
 
 	subsonicdlpage_init(cfg);
 

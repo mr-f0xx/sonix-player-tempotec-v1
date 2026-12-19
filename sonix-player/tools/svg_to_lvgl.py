@@ -505,12 +505,15 @@ COLOR_ICONS = [
     ("repeat.svg", "sc_reposts_glyph", HOME_TILE_GLYPH_SIZE),
     ("files-playlist.svg", "sc_playlists_glyph", HOME_TILE_GLYPH_SIZE),
     ("music-settings.svg", "sc_account_glyph", HOME_TILE_GLYPH_SIZE),
-    # The same four Subsonic tiles in the flat themes, whose cards put the
+    # The Subsonic home tiles in the flat themes, whose cards put the
     # glyph on its own rather than inside an illustration.
     ("music-settings.svg", "sub_server_glyph", HOME_TILE_GLYPH_SIZE),
     ("wifi-high.svg", "sub_test_glyph", HOME_TILE_GLYPH_SIZE),
     ("folder.svg", "sub_folders_glyph", HOME_TILE_GLYPH_SIZE),
     ("artist.svg", "sub_artists_glyph", HOME_TILE_GLYPH_SIZE),
+    ("music-note.svg", "sub_songs_glyph", HOME_TILE_GLYPH_SIZE),
+    ("album.svg", "sub_albums_glyph", HOME_TILE_GLYPH_SIZE),
+    ("list-music.svg", "sub_playlists_glyph", HOME_TILE_GLYPH_SIZE),
     # The Radio home page's four tiles, same treatment: the flat themes draw the
     # glyph itself, at the size the card gives it.
     ("globe.svg", "radio_language_glyph", HOME_TILE_GLYPH_SIZE),
@@ -529,12 +532,15 @@ COLOR_ICONS = [
     ("sc-reposts.png", "menu_sc_reposts", HOME_TILE_SIZE),
     ("sc-playlists.png", "menu_sc_playlists", HOME_TILE_SIZE),
     ("sc-account.png", "menu_sc_account", HOME_TILE_SIZE),
-    # The four tiles on the Subsonic home page, drawn by the same card recipe
+    # The tiles on the Subsonic home page, drawn by the same card recipe
     # and rendered at the size those cards draw them.
     ("sub-server.png", "menu_sub_server", HOME_TILE_SIZE),
     ("sub-test.png", "menu_sub_test", HOME_TILE_SIZE),
     ("sub-folders.png", "menu_sub_folders", HOME_TILE_SIZE),
     ("sub-artists.png", "menu_sub_artists", HOME_TILE_SIZE),
+    ("sub-songs.png", "menu_sub_songs", HOME_TILE_SIZE),
+    ("sub-albums.png", "menu_sub_albums", HOME_TILE_SIZE),
+    ("sub-playlists.png", "menu_sub_playlists", HOME_TILE_SIZE),
     # The four tiles on the Radio home page: Language, Country, Genre and
     # Flylo's favs, drawn by the same card recipe.
     ("radio-language.png", "menu_radio_language", HOME_TILE_SIZE),

@@ -168,13 +168,13 @@ role(
     "folder", "folder_corner", "folder_root", "folder_new",
     "battery", "battery_small", "battery_charging_body",
     "files_game", "wifi_transfer_quick", "quality_cd",
-    "artist", "sc_reposts_glyph", "sub_artists_glyph",
+    "artist", "sc_reposts_glyph", "sub_artists_glyph", "sub_playlists_glyph",
     tone="green",
 )
 # Red: stopping, failing, removing, favourite-love marks in service rows.
 role(
     "trash", "circle_alert", "list_x", "star_x", "playlist_overwrite_alert",
-    "quality_dsd", "sc_likes_glyph", "qobuz_favourites_glyph",
+    "quality_dsd", "sc_likes_glyph", "qobuz_favourites_glyph", "sub_albums_glyph",
     tone="red",
 )
 # Amber: charging, reading, work in progress.
@@ -186,7 +186,7 @@ role(
     "ebook_chapter", "ebook_font", "ebook_theme", "ebook_turn_fast",
     "ebook_turn_slide", "ebook_turn_vertical", "ebook_cover",
     "ebook_cover_small",
-    "sonixlink_quick", "quality_hifi", "qobuz_genres_glyph",
+    "sonixlink_quick", "quality_hifi", "qobuz_genres_glyph", "sub_songs_glyph",
     tone="amber",
 )
 # Blue: radios in the air -- Wi-Fi, Bluetooth, a second screen, a DNLA room.

@@ -287,7 +287,10 @@ void subsonic_set_quality(subsonic_quality_t q) {
 	config_save();
 }
 
-static bool request_url(const char *endpoint, const char *key, const char *value,
+// `extra` is a fixed, already-encoded tail of further parameters ("&a=1&b=2")
+// built by this file from constants and integers, never from user or server
+// text; NULL for none.
+static bool request_url(const char *endpoint, const char *key, const char *value, const char *extra,
 						char *out, size_t size, char *error, size_t error_size) {
 	subsonic_credentials_t c;
 	subsonic_credentials(&c, NULL);
@@ -345,6 +348,13 @@ static bool request_url(const char *endpoint, const char *key, const char *value
 			memcpy(out + used, encoded, strlen(encoded) + 1);
 		}
 	}
+	if (ok && extra) {
+		size_t used = strlen(out);
+		ok = strlen(extra) < size - used;
+		if (ok) {
+			memcpy(out + used, extra, strlen(extra) + 1);
+		}
+	}
 	memset(&c, 0, sizeof(c));
 	if (!ok) {
 		reason(error, error_size, "subsonic_invalid_url");
@@ -355,7 +365,7 @@ static bool request_url(const char *endpoint, const char *key, const char *value
 bool subsonic_stream_url(const char *id, subsonic_quality_t q, char *out, size_t size, char *error, size_t error_size) {
 	reason(error, error_size, "");
 	if (!out || !size || !id || !id[0] || q.format < SUBSONIC_FORMAT_MP3 || q.format > SUBSONIC_FORMAT_RAW ||
-		!request_url("stream", "id", id, out, size, error, error_size)) {
+		!request_url("stream", "id", id, NULL, out, size, error, error_size)) {
 		return false;
 	}
 	size_t used = strlen(out);
@@ -375,17 +385,17 @@ bool subsonic_cover_url(const char *id, char *out, size_t size, char *error, siz
 	// so the request is exactly the one the API uses and the caller ignores the
 	// f=json parameter the server only consults for errors.
 	if (!out || !size || !id || !id[0] ||
-		!request_url("getCoverArt", "id", id, out, size, error, error_size)) {
+		!request_url("getCoverArt", "id", id, NULL, out, size, error, error_size)) {
 		return false;
 	}
 	return true;
 }
 
-static bool api(const char *endpoint, const char *key, const char *value, char **body,
+static bool api(const char *endpoint, const char *key, const char *value, const char *extra, char **body,
 				json_doc_t *doc, int *response, char *error, size_t size) {
 	reason(error, size, "");
 	char url[SUBSONIC_URL_MAX];
-	if (!request_url(endpoint, key, value, url, sizeof(url), error, size)) {
+	if (!request_url(endpoint, key, value, extra, url, sizeof(url), error, size)) {
 		return false;
 	}
 	int status = 0;
@@ -440,7 +450,7 @@ bool subsonic_ping(char *error, size_t size) {
 	char *body = NULL;
 	json_doc_t doc;
 	int response;
-	if (!api("ping", NULL, NULL, &body, &doc, &response, error, size)) {
+	if (!api("ping", NULL, NULL, NULL, &body, &doc, &response, error, size)) {
 		return false;
 	}
 	json_free(&doc);
@@ -543,6 +553,10 @@ int subsonic_browse(subsonic_browse_t browse, const char *id, int offset, subson
 		return -1;
 	}
 	const char *endpoint, *key = NULL;
+	// The two lists the server pages itself: ask for one entry past the page,
+	// which is how `more` is known, and walk the answer from its start.
+	char extra[160] = "";
+	bool server_paged = browse == SUBSONIC_BROWSE_SONGS || browse == SUBSONIC_BROWSE_ALBUMS;
 	switch (browse) {
 	case SUBSONIC_BROWSE_FOLDERS: endpoint = "getMusicFolders"; break;
 	case SUBSONIC_BROWSE_INDEXES: endpoint = "getIndexes"; key = "musicFolderId"; break;
@@ -550,15 +564,29 @@ int subsonic_browse(subsonic_browse_t browse, const char *id, int offset, subson
 	case SUBSONIC_BROWSE_ARTISTS: endpoint = "getArtists"; break;
 	case SUBSONIC_BROWSE_ARTIST: endpoint = "getArtist"; key = "id"; break;
 	case SUBSONIC_BROWSE_ALBUM: endpoint = "getAlbum"; key = "id"; break;
+	case SUBSONIC_BROWSE_SONGS:
+		// query="" (two quote characters) rather than an empty value: Gonic
+		// treats only the quoted form as "everything" without a full-text scan,
+		// Navidrome and Ampache accept both, and OpenSubsonic documents it.
+		endpoint = "search3";
+		snprintf(extra, sizeof(extra), "&query=%%22%%22&artistCount=0&albumCount=0&songCount=%d&songOffset=%d",
+				 limit + 1, offset);
+		break;
+	case SUBSONIC_BROWSE_ALBUMS:
+		endpoint = "getAlbumList2";
+		snprintf(extra, sizeof(extra), "&type=alphabeticalByName&size=%d&offset=%d", limit + 1, offset);
+		break;
+	case SUBSONIC_BROWSE_PLAYLISTS: endpoint = "getPlaylists"; break;
+	case SUBSONIC_BROWSE_PLAYLIST: endpoint = "getPlaylist"; key = "id"; break;
 	default: return -1;
 	}
 	char *body = NULL;
 	json_doc_t doc;
 	int response;
-	if (!api(endpoint, key, id, &body, &doc, &response, error, size)) {
+	if (!api(endpoint, key, id, extra[0] ? extra : NULL, &body, &doc, &response, error, size)) {
 		return -1;
 	}
-	page_t page = {entries, offset, limit, 0, 0, false};
+	page_t page = {entries, server_paged ? 0 : offset, limit, 0, 0, false};
 	if (browse == SUBSONIC_BROWSE_ARTISTS || browse == SUBSONIC_BROWSE_INDEXES) {
 		int root = json_get(&doc, response, browse == SUBSONIC_BROWSE_ARTISTS ? "artists" : "indexes");
 		int indexes = json_get(&doc, root, "index");
@@ -576,6 +604,15 @@ int subsonic_browse(subsonic_browse_t browse, const char *id, int offset, subson
 		array(&doc, json_path(&doc, response, "directory.child"), SUBSONIC_TRACK, true, &page);
 	} else if (browse == SUBSONIC_BROWSE_ARTIST) {
 		array(&doc, json_path(&doc, response, "artist.album"), SUBSONIC_ALBUM, false, &page);
+	} else if (browse == SUBSONIC_BROWSE_SONGS) {
+		// An empty result leaves the "song" key out altogether: zero, not an error.
+		array(&doc, json_path(&doc, response, "searchResult3.song"), SUBSONIC_TRACK, false, &page);
+	} else if (browse == SUBSONIC_BROWSE_ALBUMS) {
+		array(&doc, json_path(&doc, response, "albumList2.album"), SUBSONIC_ALBUM, false, &page);
+	} else if (browse == SUBSONIC_BROWSE_PLAYLISTS) {
+		array(&doc, json_path(&doc, response, "playlists.playlist"), SUBSONIC_PLAYLIST, false, &page);
+	} else if (browse == SUBSONIC_BROWSE_PLAYLIST) {
+		array(&doc, json_path(&doc, response, "playlist.entry"), SUBSONIC_TRACK, false, &page);
 	} else {
 		array(&doc, json_path(&doc, response, "album.song"), SUBSONIC_TRACK, false, &page);
 	}
