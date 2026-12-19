@@ -977,13 +977,19 @@ static bool get_once(const url_t *u, const http_req_t *req, char **out, size_t *
 	// A body needs two more headers. Content-Length always, even at zero:
 	// without it a server expecting a body waits until its own timeout, and
 	// this is HTTP/1.0 where there is no other way to say where the body ends.
+	// Body-less mutation requests still need an explicit zero length: in
+	// particular, Kestrel rejects an HTTP/1.0 POST with no Content-Length.
 	char body_headers[128];
 	body_headers[0] = '\0';
+	bool mutation_method = strcasecmp(method, "POST") == 0 || strcasecmp(method, "PUT") == 0 ||
+					   strcasecmp(method, "PATCH") == 0 || strcasecmp(method, "DELETE") == 0;
 	if (req->body) {
 		snprintf(body_headers, sizeof(body_headers), "Content-Type: %s\r\nContent-Length: %zu\r\n",
 				 req->content_type && req->content_type[0] ? req->content_type
 														   : "application/x-www-form-urlencoded",
 				 body_len);
+	} else if (mutation_method) {
+		snprintf(body_headers, sizeof(body_headers), "Content-Length: 0\r\n");
 	}
 
 	const char *ua = req->user_agent && req->user_agent[0] ? req->user_agent : HTTP_USER_AGENT;

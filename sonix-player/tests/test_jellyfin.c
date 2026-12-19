@@ -179,6 +179,8 @@ typedef struct {
 
 	char last_auth_header[512];
 	char last_path[512];
+	bool last_content_length_present;
+	size_t last_content_length;
 	char last_playlists_path[512];
 	char last_albums_path[512];
 	char last_play_body[1024];
@@ -247,6 +249,7 @@ static void handle_client(mock_server_t *srv, int cfd) {
 	size_t total = 0;
 	size_t header_end = 0;
 	size_t content_len = 0;
+	bool content_length_present = false;
 
 	struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
 	setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -264,6 +267,7 @@ static void handle_client(mock_server_t *srv, int cfd) {
 				header_end = (size_t)(sep - req) + 4;
 				char *cl = strcasestr(req, "\r\nContent-Length:");
 				if (cl && cl < sep) {
+					content_length_present = true;
 					content_len = (size_t)strtoul(cl + 17, NULL, 10);
 				}
 			}
@@ -299,6 +303,8 @@ static void handle_client(mock_server_t *srv, int cfd) {
 	pthread_mutex_lock(&srv->mu);
 	snprintf(srv->last_auth_header, sizeof(srv->last_auth_header), "%s", auth);
 	snprintf(srv->last_path, sizeof(srv->last_path), "%s", path);
+	srv->last_content_length_present = content_length_present;
+	srv->last_content_length = content_len;
 	bool qc_enabled = srv->qc_enabled;
 	int qc_poll_step = srv->qc_poll_step;
 	bool slow_stream = srv->slow_stream;
@@ -680,6 +686,10 @@ static void test_quick_connect(mock_server_t *srv) {
 	pthread_mutex_unlock(&srv->mu);
 
 	assert(jellyfin_qc_initiate(server_url, &qc, err, sizeof(err)) == JELLYFIN_QC_PENDING);
+	pthread_mutex_lock(&srv->mu);
+	assert(strcmp(srv->last_path, "/QuickConnect/Initiate") == 0);
+	assert(srv->last_content_length_present && srv->last_content_length == 0);
+	pthread_mutex_unlock(&srv->mu);
 	assert(strcmp(qc.code, "482913") == 0);
 	assert(strcmp(qc.secret, "qc-sec-999") == 0);
 	assert(strstr(qc.web_url, "/web/#/quickconnect") != NULL);
