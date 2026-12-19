@@ -10,6 +10,7 @@ television fetching the URL it was handed.
 That split is the point. The bug behind issue #363 was in what the player
 answered when a television said "Range: bytes=0-", and in what it told the
 renderer the stream was: neither is visible without a renderer that asks.
+The separate FLAC-to-WAV fallback is stubbed and is not covered here.
 """
 import http.client
 import random
@@ -29,6 +30,10 @@ from urllib.parse import urlsplit
 DRIVER = Path(sys.argv.pop(1)).resolve()
 
 RENDERER_NAME = "Sonix Test Renderer"
+SELF_RENDERER_NAME = "V1 self-renderer must be hidden"
+SAME_NAME_RENDERER = "TempoTec V1"
+SELF_UUID = "HiByMusic-test-renderer"
+UUID_PATH = DRIVER.parent / "dlna-cast-test-uuid"
 AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 CM = "urn:schemas-upnp-org:service:ConnectionManager:1"
 # What a television that follows DLNA asks for, and what it will not play
@@ -64,6 +69,11 @@ DEVICE_XML = f"""<?xml version="1.0"?>
 </root>
 """
 
+SELF_DEVICE_XML = DEVICE_XML.replace(RENDERER_NAME, SELF_RENDERER_NAME).replace(
+    "uuid:sonix-test-renderer", f"uuid:{SELF_UUID}")
+SAME_NAME_DEVICE_XML = DEVICE_XML.replace(RENDERER_NAME, SAME_NAME_RENDERER).replace(
+    "uuid:sonix-test-renderer", "uuid:sonix-same-name-renderer")
+
 
 def envelope(body):
     return (
@@ -81,6 +91,7 @@ class FakeRenderer:
         self.sink = sink
         self.lock = threading.Lock()
         self.actions = []  # every SOAPAction the player sent, in order
+        self.requested_paths = []
         self.current_uri = None
         self.metadata = None
         self.protocol_info_asked = 0
@@ -108,8 +119,14 @@ class FakeRenderer:
                 self.wfile.write(data)
 
             def do_GET(self):
+                with renderer.lock:
+                    renderer.requested_paths.append(self.path)
                 if self.path == "/device.xml":
                     self.reply(DEVICE_XML)
+                elif self.path == "/self.xml":
+                    self.reply(SELF_DEVICE_XML)
+                elif self.path == "/same-name.xml":
+                    self.reply(SAME_NAME_DEVICE_XML)
                 else:
                     self.reply("", status=404)
 
@@ -158,17 +175,22 @@ class FakeRenderer:
         threading.Thread(target=self.answer_search, daemon=True).start()
 
     def answer_search(self):
-        location = f"http://127.0.0.1:{self.httpd.server_address[1]}/device.xml"
-        response = (
-            "HTTP/1.1 200 OK\r\n"
-            "CACHE-CONTROL: max-age=1800\r\n"
-            "EXT:\r\n"
-            f"LOCATION: {location}\r\n"
-            "SERVER: Test/1.0 UPnP/1.0 SonixRenderer/1.0\r\n"
-            "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n"
-            "USN: uuid:sonix-test-renderer::urn:schemas-upnp-org:device:MediaRenderer:1\r\n"
-            "Content-Length: 0\r\n\r\n"
-        )
+        responses = []
+        for path, uuid in (("device.xml", "sonix-test-renderer"),
+                           ("self.xml", SELF_UUID),
+                           ("same-name.xml", "sonix-same-name-renderer")):
+            location = f"http://127.0.0.1:{self.httpd.server_address[1]}/{path}"
+            response = (
+                "HTTP/1.1 200 OK\r\n"
+                "CACHE-CONTROL: max-age=1800\r\n"
+                "EXT:\r\n"
+                f"LOCATION: {location}\r\n"
+                "SERVER: Test/1.0 UPnP/1.0 SonixRenderer/1.0\r\n"
+                "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n"
+                f"USN: uuid:{uuid}::urn:schemas-upnp-org:device:MediaRenderer:1\r\n"
+                "Content-Length: 0\r\n\r\n"
+            )
+            responses.append(response.encode())
         while not self.closed.is_set():
             try:
                 packet, address = self.ssdp.recvfrom(4096)
@@ -178,7 +200,8 @@ class FakeRenderer:
                 return
             if b"M-SEARCH" in packet:
                 try:
-                    self.ssdp.sendto(response.encode(), address)
+                    for response in responses:
+                        self.ssdp.sendto(response, address)
                 except OSError:
                     return
 
@@ -274,6 +297,8 @@ class CastTests(unittest.TestCase):
         cls.renderer = FakeRenderer("http-get:*:audio/mpeg:*,http-get:*:audio/flac:*,"
                                     "http-get:*:audio/ogg:*,http-get:*:audio/mp4:*")
         cls.renderer.start()
+        UUID_PATH.parent.mkdir(parents=True, exist_ok=True)
+        UUID_PATH.write_text(SELF_UUID + "\n")
         cls.driver = Driver()
         cls.driver.send("scan")
         cls.driver.expect("SCAN")
@@ -288,9 +313,18 @@ class CastTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.driver.close()
         cls.renderer.stop()
+        UUID_PATH.unlink(missing_ok=True)
         cls.tmp.cleanup()
 
     # -- helpers ----------------------------------------------------------
+
+    def targets(self):
+        self.driver.send("list")
+        count = int(self.driver.expect("TARGETS").split()[0])
+        names = []
+        for _ in range(count):
+            names.append(self.driver.expect("TARGET").split(" ", 1)[1])
+        return names
 
     def cast(self, path):
         self.driver.send(f"select {self.index}")
@@ -319,6 +353,18 @@ class CastTests(unittest.TestCase):
 
     def test_scan_finds_the_renderer(self):
         self.assertIsNotNone(self.index)
+
+    def test_scan_hides_only_the_matching_uuid(self):
+        names = self.targets()
+        self.assertIn(RENDERER_NAME, names)
+        self.assertIn(SAME_NAME_RENDERER, names,
+                      "a different renderer with the V1's name must remain visible")
+        self.assertNotIn(SELF_RENDERER_NAME, names)
+        with self.renderer.lock:
+            paths = list(self.renderer.requested_paths)
+        self.assertIn("/self.xml", paths,
+                      "the self description must reach the UDN filter")
+        self.assertIn("/same-name.xml", paths)
 
     def test_first_get_serves_the_whole_track(self):
         """The television's opening request: "Range: bytes=0-".

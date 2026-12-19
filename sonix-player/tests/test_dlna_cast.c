@@ -1,13 +1,16 @@
 // Drives the production cast path over real sockets. The Python side is the
 // renderer -- an SSDP responder, a device description, AVTransport and
 // ConnectionManager -- and then the television, fetching what it was told to
-// play. Only Wi-Fi's interface address is substituted; the media server, the
-// DIDL and the HTTP responses are the ones the device ships.
+// play. Wi-Fi's address and the renderer UUID path are substituted; the media
+// server, DIDL and HTTP responses are the ones the device ships. The separate
+// FLAC-to-WAV fallback is stubbed and is not covered here.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "src/system/decode/decode.h"
 #include "src/system/net/wifi.h"
+#include "src/system/remote/dlna.h"
 #include "src/system/remote/dlna_cast.h"
 
 bool wifi_interface_address(char *out, size_t size) {
@@ -24,6 +27,40 @@ void wifi_get_status(wifi_status_t *out) {
 	out->state = WIFI_STATE_CONNECTED;
 	snprintf(out->ip, sizeof(out->ip), "127.0.0.1");
 }
+
+// These discovery and streaming cases never enter the FLAC-to-WAV fallback.
+// Stub that separate path's link dependencies rather than pulling every codec
+// into this socket test; no case below claims to test the fallback itself.
+bool dlna_cache_dir(char *out, size_t size) {
+	(void)out;
+	(void)size;
+	return false;
+}
+
+decoder_t *decoder_open(const char *filepath, decode_format_t format) {
+	(void)filepath;
+	(void)format;
+	return NULL;
+}
+
+int decoder_channels(const decoder_t *dec) {
+	(void)dec;
+	return 0;
+}
+
+int decoder_sample_rate(const decoder_t *dec) {
+	(void)dec;
+	return 0;
+}
+
+uint64_t decoder_read_pcm_frames_s16(decoder_t *dec, uint64_t frame_count, short *buffer) {
+	(void)dec;
+	(void)frame_count;
+	(void)buffer;
+	return 0;
+}
+
+void decoder_close(decoder_t *dec) { (void)dec; }
 
 int main(void) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
