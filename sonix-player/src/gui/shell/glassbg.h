@@ -31,9 +31,11 @@
 void glassbg_init(void);
 
 // Where the card is mounted. Called at startup and again when a card is
-// attached; passing NULL or "" leaves the folder unreachable. Safe to call off
-// the interface thread: it only caches the directory and asks the UI thread to
-// read the chosen picture again.
+// attached; passing NULL or "" leaves the folder unreachable. At startup call
+// it before glass_init(), so the chosen picture is read while the boot frame
+// still covers the panel -- handed over later, the supplied art shows for a
+// moment first. Safe to call off the interface thread: it only caches the
+// directory and asks the UI thread to read the chosen picture again.
 void glassbg_set_root(const char *card_root);
 
 // The wallpaper every glass surface should draw: the blurred artwork of the
