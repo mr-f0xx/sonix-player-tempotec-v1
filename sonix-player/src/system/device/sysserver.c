@@ -189,8 +189,12 @@ int sysserver_request(const char *command, char *reply, size_t reply_size) {
 		return -1;
 	}
 
-	// The daemon parses its commands with sscanf on a C string, so the
-	// terminator goes over the wire with the rest of it.
+	// Stock hiby_player sends exactly strlen(command) bytes. sys_server clears
+	// its receive buffer before recv(), so the command is still terminated there.
+	// Do not transmit our NUL as part of the command: the DLNA worker uses the
+	// received length while escaping the renderer name, and strchr(unsafe, '\0')
+	// matches the terminator. Including it therefore adds a trailing backslash
+	// to `dmrd -f "%s" &`, leaving the shell with an unterminated quoted string.
 	//
 	// MSG_NOSIGNAL matters here: without it, a daemon that closes the connection
 	// (wrong protocol version, busy) raises SIGPIPE, whose default action kills
@@ -199,7 +203,7 @@ int sysserver_request(const char *command, char *reply, size_t reply_size) {
 	char shown[256];
 	const char *safe = safe_command(command, shown, sizeof(shown));
 
-	size_t len = strlen(command) + 1;
+	size_t len = strlen(command);
 	if (send(fd, command, len, MSG_NOSIGNAL) != (ssize_t)len) {
 		fprintf(stderr, "sysserver: sending \"%s\" failed: %s\n", safe, strerror(errno));
 		close(fd);

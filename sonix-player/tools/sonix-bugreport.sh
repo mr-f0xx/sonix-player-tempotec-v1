@@ -196,6 +196,23 @@ run 'wpa_cli -i wlan0 list_networks'
 run 'route -n'
 run 'cat /etc/resolv.conf'
 
+section "DLNA receiver"
+run 'pidof dmrd'
+run 'ps -o pid,ppid,stat,comm | grep -E "dmrd|sys_server"'
+run 'ls -l /data/dmr_control /data/dmr_streamer /data/dlna_result.txt /var/run/sys_client /var/run/sys_server'
+run 'cat /data/dlna_result.txt'
+run 'cat /proc/net/unix | grep -E "dmr_|sys_client|sys_server"'
+run 'netstat -lntu'
+run 'cat /proc/net/udp /proc/net/tcp'
+run 'cat /proc/net/udp6 /proc/net/tcp6 2>/dev/null'
+DMRD_PID=$(pidof dmrd 2>/dev/null | awk '{print $1}')
+if [ -n "$DMRD_PID" ]; then
+	run "cat /proc/$DMRD_PID/status" 60
+	run "ls -l /proc/$DMRD_PID/fd"
+	run "cat /proc/$DMRD_PID/net/udp /proc/$DMRD_PID/net/tcp"
+	run "cat /proc/$DMRD_PID/net/udp6 /proc/$DMRD_PID/net/tcp6 2>/dev/null"
+fi
+
 section "audio"
 run 'cat /proc/asound/cards'
 run 'cat /proc/asound/pcm'

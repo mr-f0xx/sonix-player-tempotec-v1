@@ -82,7 +82,7 @@ adb shell "SONIX_FULL_LOG=1     sh /tmp/sonix-bugreport.sh"    # whole logs, not
 | Wrong or missing boot screen | **Developer options** shows the boot trace in its own row; the bundle includes `/tmp/.bootlogo_trace`. Say which boot screen is selected and what you got instead. |
 | Layout, fonts, missing glyphs, colors | Screenshots: **volume up + power** saves to `Screenshots/` on the card. The bundle's display and input sections cover the panel size and rotation. |
 | Touch: dead zones, ghost taps, scrolling | The bundle's input section (`/proc/bus/input/devices`, `/dev/input`). For a stock-vs-patched driver question, see [PATCHES.md](../PATCHES.md). |
-| Wi-Fi, DLNA, AirPlay, Wi-Fi file transfer | The bundle's network section. It prints `wpa_cli status` and the network list — no PSKs. Say which access point band and what the other end is. |
+| Wi-Fi, DLNA, AirPlay, Wi-Fi file transfer | The bundle's network section. It prints `wpa_cli status` and the network list — no PSKs. Its DLNA receiver section also records `dmrd`/`sys_server`, `/data/dlna_result.txt`, and the control/notification socket nodes. Say which access point band and what the other end is; for BubbleUPnP, include the app and phone versions. |
 | Audio glitches, wrong output, DAC | The bundle's audio section (`/proc/asound`, mixer). Add the Bluetooth log if it happens over Bluetooth. |
 | A USB-C DAC, dongle or headphones the player does not see | Whether **Developer options → External USB DAC** was on, the maker and model of the dongle, and the start of the player log, which prints the setting's state as `usbhost: startup: ...`. The log also carries `usbaudio:` port lines and, for a DAC that does enumerate, the card it became. |
 | A faint hiss under the music on a USB-C DAC, louder on one dongle than another, absent on a phone or on the stock firmware | Nothing to collect -- it is a setting, not a fault. The player used to hold the dongle's own volume control at full gain and turn the samples down instead, so the music sat close to the amplifier's noise floor. `[usb] hardware_volume` now defaults to 1, which gives the control the work; set it to 0 only for a device whose own control is worse than its noise floor. **The `usbaudio: volume goes to '…'` line** names the control it found, and a dongle with none at all will always do it on the samples. |
@@ -90,6 +90,19 @@ adb shell "SONIX_FULL_LOG=1     sh /tmp/sonix-bugreport.sh"    # whole logs, not
 | A USB-C DAC that is silent below some volume level and then comes to life | The `usbaudio:` lines from when the dongle was plugged in. **`stops following below -X dB; past that the samples do the work`** is the measurement of where its own volume control gives up, and the smoother of the two halves of the knob is below that; `still follows its whole range` means it was never a problem for this device. If a dongle goes quiet *above* the measured point, that is worth reporting with the log -- it means the measurement and the device disagree. |
 | A USB-C DAC that plays and then goes silent with the player still playing | The log across the whole stretch, from the moment it was plugged in to a few seconds after the sound stops. The line to look at is the 10-second `audio[…]: … s at …  Hz … stream …` one: it names the stream's state and how much is still queued, which is what separates the three causes — a dongle that stopped consuming, a stream that never started, and a track that stopped being decoded. `usbhost: … written again` means the port had gone back to its own default and was taken back; `usbaudio: … falling back` must not appear for a dongle at all. A `replug` that fixes it for the same time again points at the device, not at the player. |
 | Battery, charging, standby, power-off | The player log around the event, with the time you plugged or unplugged it. |
+
+### Phone → V1 DLNA receiver discovery
+
+Connect the V1 and phone to the same access point, turn the V1 receiver on, and
+leave it on while collecting the bundle—after refreshing BubbleUPnP's renderer
+list and waiting about a minute, not after turning the receiver off again. The
+DLNA section records whether `dmrd` is alive, its result file and local sockets,
+and its UDP/TCP socket tables; the network section records the `wlan0` address.
+Also include the phone model and OS version, BubbleUPnP version, the renderer
+name expected on the V1, and whether the same phone setup discovers the V1 on
+stock firmware. A socket table is not a packet capture: if available, also
+capture UDP port 1900 on the access point or another capture point that can see
+both devices while BubbleUPnP refreshes.
 
 ## Always write down, next to the log
 
