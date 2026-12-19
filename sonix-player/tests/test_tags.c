@@ -12,6 +12,7 @@
 #include "src/system/decode/apedec.h"
 #include "src/system/decode/decode.h"
 #include "src/system/decode/opusdec.h"
+#include "src/system/decode/mp4.h"
 #include "src/system/decode/wavpackdec.h"
 #include "src/system/library/cue.h"
 #include "src/system/library/id3chap.h"
@@ -1148,7 +1149,7 @@ static void mp4_freeform_item(buf_t *ilst, const char *name, const char *value) 
 }
 
 static void append_m4a_ex(buf_t *out, bool alac, int advisory, const char *freeform, const char *itunnorm,
-						  const char *title) {
+						  const char *title, uint16_t track_volume) {
 	// AudioSampleEntry: 6 reserved, 2 data-reference, 8 version/revision,
 	// 2 channels, 2 sample size, 2 pre-defined, 2 reserved, 4 rate(16.16).
 	buf_t entry = {0};
@@ -1245,7 +1246,26 @@ static void append_m4a_ex(buf_t *out, bool alac, int advisory, const char *freef
 	buf_put(&mdia, hdlr.data, hdlr.len);
 	buf_put(&mdia, minf.data, minf.len);
 
+	buf_t tkhd_body = {0};
+	buf_be32(&tkhd_body, 0); // version + flags
+	buf_be32(&tkhd_body, 0); // creation time
+	buf_be32(&tkhd_body, 0); // modification time
+	buf_be32(&tkhd_body, 1); // track ID
+	buf_be32(&tkhd_body, 0); // reserved
+	buf_be32(&tkhd_body, 1024); // duration
+	for (int i = 0; i < 8; i++) buf_u8(&tkhd_body, 0); // reserved
+	buf_be16(&tkhd_body, 0); // layer
+	buf_be16(&tkhd_body, 0); // alternate group
+	buf_be16(&tkhd_body, track_volume); // audio mix volume, 8.8 fixed point
+	buf_be16(&tkhd_body, 0); // reserved
+	for (int i = 0; i < 36; i++) buf_u8(&tkhd_body, 0); // matrix
+	buf_be32(&tkhd_body, 0); // width
+	buf_be32(&tkhd_body, 0); // height
+	buf_t tkhd = {0};
+	mp4_wrap(&tkhd, "tkhd", &tkhd_body);
+
 	buf_t trak_body = {0};
+	buf_put(&trak_body, tkhd.data, tkhd.len);
 	mp4_wrap(&trak_body, "mdia", &mdia);
 	buf_t trak = {0};
 	mp4_wrap(&trak, "trak", &trak_body);
@@ -1313,14 +1333,14 @@ static void append_m4a_ex(buf_t *out, bool alac, int advisory, const char *freef
 	free(stsz_body.data); free(stsz.data); free(stco_body.data); free(stco.data);
 	free(stbl.data); free(minf.data); free(mdhd_body.data); free(mdhd.data);
 	free(hdlr_body.data); free(hdlr.data); free(mdia.data);
-	free(trak_body.data); free(trak.data); free(mvhd_body.data); free(mvhd.data);
+	free(tkhd_body.data); free(tkhd.data); free(trak_body.data); free(trak.data); free(mvhd_body.data); free(mvhd.data);
 	free(ilst.data); free(meta_body.data); free(mhdlr_body.data); free(mhdlr.data);
 	free(ilst_box.data); free(meta.data); free(udta_body.data); free(udta.data);
 	free(moov_body.data); free(moov.data);
 }
 
 static void append_m4a(buf_t *out, bool alac, int advisory, const char *freeform, const char *title) {
-	append_m4a_ex(out, alac, advisory, freeform, NULL, title);
+	append_m4a_ex(out, alac, advisory, freeform, NULL, title, 0x0100);
 }
 
 static void test_m4a_advisory(const char *dir) {
@@ -1434,7 +1454,7 @@ static void test_soundcheck_tags(const char *dir) {
 
 	// (a) M4A AAC with ----:com.apple.iTunes:iTunNORM
 	file.len = 0;
-	append_m4a_ex(&file, false, -1, NULL, sc_minus6, "AAC Sound Check");
+	append_m4a_ex(&file, false, -1, NULL, sc_minus6, "AAC Sound Check", 0x0100);
 	snprintf(path, sizeof(path), "%s/sc_aac.m4a", dir);
 	write_fixture(path, file.data, file.len);
 	metadata_read(path, &meta);
@@ -1442,12 +1462,25 @@ static void test_soundcheck_tags(const char *dir) {
 	assert(meta.has_soundcheck);
 	assert(fabsf(meta.soundcheck_gain_db - (-6.0206f)) < 0.02f);
 	assert(fabsf(meta.soundcheck_peak - (29491.0f / 32768.0f)) < 0.001f);
+	mp4_file_t *container = mp4_open(path);
+	assert(container && mp4_audio_volume(container) == 0x0100);
+	mp4_close(container);
+
+	// QuickTime's audio track-header volume is independent of iTunNORM. A
+	// half-volume header must be preserved by the container parser.
+	file.len = 0;
+	append_m4a_ex(&file, false, -1, NULL, NULL, "Half Volume", 0x0080);
+	snprintf(path, sizeof(path), "%s/track-volume.m4a", dir);
+	write_fixture(path, file.data, file.len);
+	container = mp4_open(path);
+	assert(container && mp4_audio_volume(container) == 0x0080);
+	mp4_close(container);
 
 	// (b) M4A ALAC with 1/2500 fallback (words 0 & 1 are zero, words 2 & 3 = 0x000004E2 = 1250 -> +3.0103 dB)
 	const char *sc_plus3_alt =
 		" 00000000 00000000 000004E2 000003E8 00000000 00000000 00004000 00004000 00000000 00000000";
 	file.len = 0;
-	append_m4a_ex(&file, true, -1, NULL, sc_plus3_alt, "ALAC Sound Check");
+	append_m4a_ex(&file, true, -1, NULL, sc_plus3_alt, "ALAC Sound Check", 0x0100);
 	snprintf(path, sizeof(path), "%s/sc_alac.m4a", dir);
 	write_fixture(path, file.data, file.len);
 	metadata_read(path, &meta);

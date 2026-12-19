@@ -33,6 +33,8 @@ struct time_run {
 typedef struct {
 	uint32_t id;
 	uint32_t handler;
+	uint16_t volume; // tkhd 8.8 fixed point; 0x0100 is unity
+	bool has_volume;
 	uint32_t timescale;
 	uint64_t duration;
 	uint32_t sample_count;
@@ -976,9 +978,19 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 
 		case FOURCC('t', 'k', 'h', 'd'):
 			if (current) {
-				unsigned char b[24];
+				unsigned char b[50];
 				if (read_at(m, box.content, b, 24)) {
-					current->id = (b[0] == 1) ? be32(b + 20) : be32(b + 12);
+					bool version_one = b[0] == 1;
+					current->id = version_one ? be32(b + 20) : be32(b + 12);
+					// Track Header volume is an 8.8 fixed-point mix level. It
+					// follows the layer and alternate-group fields; version 1
+					// adds eight bytes to each of its time fields.
+					size_t volume_offset = version_one ? 48 : 36;
+					if ((b[0] == 0 || version_one) && box.body_size >= volume_offset + 2 &&
+						read_at(m, box.content + volume_offset, b + volume_offset, 2)) {
+						current->volume = be16(b + volume_offset);
+						current->has_volume = true;
+					}
 				}
 			}
 			break;
@@ -1465,6 +1477,14 @@ int mp4_audio_channels(const mp4_file_t *m) {
 
 int mp4_audio_sample_rate(const mp4_file_t *m) {
 	return (m && m->audio >= 0) ? (int)m->tracks[m->audio].sr : 0;
+}
+
+uint16_t mp4_audio_volume(const mp4_file_t *m) {
+	if (!m || m->audio < 0) {
+		return 0x0100;
+	}
+	const track_t *track = &m->tracks[m->audio];
+	return track->has_volume ? track->volume : 0x0100;
 }
 
 bool mp4_audio_gapless(const mp4_file_t *m, uint64_t *priming, uint64_t *length, uint32_t *timescale) {

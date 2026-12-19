@@ -66,6 +66,9 @@ const unsigned char *mp4_audio_config(const mp4_file_t *m, int *len);
 
 int mp4_audio_channels(const mp4_file_t *m);
 int mp4_audio_sample_rate(const mp4_file_t *m); // as declared; SBR may double it
+// The selected audio track's tkhd volume in 8.8 fixed-point units (256 is
+// unity). Files without a readable volume field default to unity.
+uint16_t mp4_audio_volume(const mp4_file_t *m);
 double mp4_duration_seconds(const mp4_file_t *m);
 
 // The encoder's priming (samples at the start that are not part of the music)
