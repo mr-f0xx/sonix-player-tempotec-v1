@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       stock_firmware_url:
-        description: Optional stock firmware URL (empty uses bundled TempoTec V1 stock 1.5 in sonix-packer/firmware-input)
+        description: Optional stock firmware URL (empty uses the bundled TempoTec V1 stock 1.4 UPT in sonix-packer/firmware-input)
         required: false
         type: string
       acknowledge_community_build:
@@ -144,10 +144,18 @@ jobs:
           esac
           find "$RUNNER_TEMP/v1-stock-download" -type f -printf '%P  %s bytes\n'
 
-      # The bundled stock update is TempoTec's V1 stock 1.5 UPT, committed as
+      # The bundled stock update is TempoTec's V1 stock 1.4 UPT, committed as
       # two byte-split pieces because of GitHub's per-file upload limit.
       # prepare_v1_stock.sh joins the parts and validates the OTA image; its
       # product version, compatibility marker and hashes go into the report.
+      #
+      # The piece is found by name pattern, not by spelling its version out a
+      # second time. These files are named after the stock version they carry,
+      # and when that label was corrected from 1.5 to 1.4 the renamed parts
+      # were in the tree while this step still asked for the old name -- it
+      # stopped before it read a byte. One bundled piece is required: an old
+      # part left beside a new one fails the step instead of being a coin toss
+      # about which firmware the image was built on.
       - name: Prepare and validate stock image
         id: stock
         run: |
@@ -155,9 +163,21 @@ jobs:
           chmod +x sonix-packer/*.sh
           if [ -n "$STOCK_FIRMWARE_URL" ]; then
             stock_input="$RUNNER_TEMP/v1-stock-download"
+            stock_source="downloaded from $STOCK_FIRMWARE_URL"
           else
-            stock_input="sonix-packer/firmware-input/v1_stock_1.5.upt.part1"
+            bundled=(sonix-packer/firmware-input/v1_stock_*.upt.part1)
+            if [ ! -e "${bundled[0]}" ]; then
+              echo "::error::no bundled stock update in sonix-packer/firmware-input; expected v1_stock_<version>.upt.part1 + .part2"
+              exit 1
+            fi
+            if [ "${#bundled[@]}" -gt 1 ]; then
+              echo "::error::more than one bundled stock update: ${bundled[*]}; keep exactly one part1/part2 pair"
+              exit 1
+            fi
+            stock_input="${bundled[0]}"
+            stock_source="bundled $stock_input + ${stock_input%.part1}.part2"
           fi
+          echo "stock base: $stock_source"
           {
             sonix-packer/prepare_v1_stock.sh "$stock_input" sonix-packer
             sonix-packer/verify_upt.sh sonix-packer/v1_original.upt
@@ -173,6 +193,7 @@ jobs:
             echo "stock_sha256=$stock_sha256"
             echo "base_version=${base_version:-unknown}"
             echo "compatibility=${compatibility:-unknown}"
+            echo "stock_source=$stock_source"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Stock base"
@@ -230,6 +251,7 @@ jobs:
           STOCK_SHA256: ${{ steps.stock.outputs.stock_sha256 }}
           BASE_VERSION: ${{ steps.stock.outputs.base_version }}
           COMPATIBILITY: ${{ steps.stock.outputs.compatibility }}
+          STOCK_SOURCE: ${{ steps.stock.outputs.stock_source }}
           BUILT_SHA: ${{ steps.source.outputs.sha }}
           BUILT_REF: ${{ github.ref_type }} ${{ inputs.build_ref || github.ref_name }}
           BUILD_KIND: ${{ (github.ref_type == 'tag' || inputs.publish_release_tag != '') && 'release image' || 'CI build, not published to a release' }}
@@ -260,7 +282,7 @@ jobs:
           Commit: ${BUILT_SHA}
           Built from: ${BUILT_REF}
           Actions run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          Stock firmware source: ${STOCK_FIRMWARE_URL:-bundled TempoTec V1 stock 1.5 UPT (sonix-packer/firmware-input/v1_stock_1.5.upt.part1 + v1_stock_1.5.upt.part2)}
+          Stock firmware source: ${STOCK_SOURCE:-unknown}
           Stock firmware version: TempoTec V1 ${BASE_VERSION}
           Stock v1.upt SHA-256: ${STOCK_SHA256}
           Stock compatibility marker: ${COMPATIBILITY}
