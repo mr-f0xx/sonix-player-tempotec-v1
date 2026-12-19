@@ -293,6 +293,6 @@ int main(int argc, char **argv) {
 		named(page, "battery_profile_save");
 		named(page, "battery_profile_resample");
 	}
-	puts("PASS battery profiler UI (240x320, 11 languages, charge history, baseline, load changes, charger, resample and navigation)");
+	puts("PASS battery profiler UI (240x320, 12 languages, charge history, baseline, load changes, charger, resample and navigation)");
 	return 0;
 }

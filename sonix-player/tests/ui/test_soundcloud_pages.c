@@ -1,6 +1,6 @@
 /*
  * Headless LVGL integration test for SoundCloud pages (`soundcloudpage.c` +
- * `soundcloud_icon.c`) at V1 dimensions (240x320) across all 11 shipped
+ * `soundcloud_icon.c`) at V1 dimensions (240x320) across all 12 shipped
  * languages and all 5 built-in themes.
  */
 #define _GNU_SOURCE
@@ -871,11 +871,11 @@ int main(int argc, char **argv) {
 	confirm_state.on_ok(confirm_state.user);
 	assert(stub_cache_clears == 1);
 
-	// 3. Sweep all 11 shipped languages and all 5 built-in themes across Home & Settings,
+	// 3. Sweep all 12 shipped languages and all 5 built-in themes across Home & Settings,
 	// asserting BOTH zero raw translation keys AND zero widget overlaps/overflows on 240x320!
 	static const char *const LANGS[] = {
 		"Deutsch", "English", "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Korean",
 	};
 	for (size_t li = 0; li < sizeof(LANGS) / sizeof(LANGS[0]); li++) {
 		assert(lang_set(LANGS[li]));
@@ -929,7 +929,7 @@ int main(int argc, char **argv) {
 	assert_screen_no_overlaps(soundcloud_screen, "soundcloud_home_forgotten", "English", THEME_KIND_DARK);
 
 	nftw(tmp, unlink_cb, 32, FTW_DEPTH | FTW_PHYS);
-	printf("PASS soundcloud_pages (240x320, 11 languages x 5 themes zero-overlap, discreet spinner, "
+	printf("PASS soundcloud_pages (240x320, 12 languages x 5 themes zero-overlap, discreet spinner, "
 		   "placeholder->opus handoff, settings & forget)\n");
 	return 0;
 }

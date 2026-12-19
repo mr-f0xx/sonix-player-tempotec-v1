@@ -30,8 +30,8 @@ if not USED:
     sys.exit("no sd_health_* keys found in the page sources")
 
 files = sorted(LANG_DIR.glob("*.ini"))
-if len(files) != 11:
-    sys.exit(f"expected 11 language files, found {len(files)} in {LANG_DIR}")
+if len(files) != 12:
+    sys.exit(f"expected 12 language files, found {len(files)} in {LANG_DIR}")
 
 for path in files:
     entries = []

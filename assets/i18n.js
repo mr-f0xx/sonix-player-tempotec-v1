@@ -11,6 +11,7 @@
     { code: 'uk', flag: '🇺🇦', label: 'UK', name: 'Українська' },
     { code: 'ru', flag: '🇷🇺', label: 'RU', name: 'Русский' },
     { code: 'ja', flag: '🇯🇵', label: 'JA', name: '日本語' },
+    { code: 'ko', flag: '🇰🇷', label: 'KO', name: '한국어' },
   ];
 
   // Only interface copy lives here. Product names, feature names and GitHub
@@ -216,6 +217,26 @@
       footer_tagline: 'IMRE FERENCZI によるコミュニティプロジェクト。音楽への愛から生まれました。',
       s6_kicker: '06 / お問い合わせ', s6_kicker_right: 'オンラインで見つける', c_github: 'GitHub プロフィール', c_reddit: 'Reddit プロフィール', c_soundcloud: 'SoundCloud の音楽',
     },
+    ko: {
+      nav_features: '기능', nav_fork: '포크 추가기능', nav_upgrade: '업그레이드', nav_install: '설치', nav_donate: '기부', nav_contact: '문의 / SNS',
+      hero_eyebrow: '커뮤니티 펌웨어', hero_title: '당신의 플레이어.<br><em>더욱 강력하게.</em>',
+      hero_desc: '<strong>당신의 음악을, 언제든.</strong> Sonix는 TempoTec V1을 순정1.3 너머로 데려갑니다. 헤드폰에 맞춘 사운드 메이킹, 카드상의 라이브러리, 이 작은 플레이어의 재발견을.',
+      btn_emulator: '웹 에뮬레이터 실행', btn_themes: '테마와 아이콘 다운로드', latest: '최신 릴리스', release_date: '공개일', release_notes: '릴리스 노트', view_release: '릴리스 보기 <span>↗</span>',
+      s1_kicker: '01 / 경험', s1_kicker_right: '단순한 음악 플레이어가 아니다', s1_overline: 'V1 해방하기', s1_title: '작은본체.<br><em>큰 가능성.</em>',
+      s1_desc: 'Sonix의 기본 기능에, V1을 위한 추가기능. 커뮤니티가 만든, 당신의 청취방식에 맞춘 플레이어.',
+      s2_kicker: '02 / 이 포크에서 추가', s2_kicker_right: '오리지널 Sonix 너머로', s2_overline: '당신의 V1을 위해', s2_title: '단순한 이식이 아니다.<br><em>그 이상의 것.</em>',
+      s2_desc: '이 포크는 업스트림 Sonix를 기반으로 합니다. Sonix와 공통된 기능이 아닌, V1을 위해 만들어진 추가와 개선을 소개합니다.',
+      s3_kicker: '03 / 업그레이드', s3_kicker_right: '순정 1.3대 Sonix 포크', s3_overline: 'V1 업그레이드', s3_title: '동일한 하드웨어.<br><em>새로운 지평.</em>',
+      s3_desc: 'Sonix는 공식 V1 1.3 펌웨어를 기점으로, 플레이어와 인터페이스를 대체합니다. 익숙한 단말기에, 더 자유로운 놀이터를.',
+      matrix_header: '기능 매트릭스', col_capability: '기능', col_stock: '순정 1.3', col_fork: 'Sonix 포크',
+      s4_kicker: '04 / 시작하기', s4_kicker_right: '플래싱 전에 읽어주세요', s4_overline: '언제든 준비 OK', s4_title: '<em>전환</em>을.',
+      s4_desc: '조금의 준비가 큰 차이를 만듭니다. 아래 절차에 따라, 순정파일을 안전하게 보관해 주세요.',
+      safety_title: '안전상의 주의', safety_desc: 'TempoTec Variations V1 전용입니다. 비공식 커뮤니티 펌웨어입니다. 업데이트 전에 전체설명과 경고를 읽어주세요.', read_guide: '가이드 읽기',
+      s5_kicker: '05 / 서포트', s5_kicker_right: 'FORK 계속 키워나가기', s5_overline: 'Sonix가 마음에 드셨나요?', s5_title: '이<em>활동</em>을 응원.',
+      s5_desc: '이 포크는 커뮤니티 프로젝트입니다. V1이 더 즐거워졌다면, 개발을 직접 지원할 수 있습니다.',
+      footer_tagline: 'IMRE FERENCZI 에 의한 커뮤니티 프로젝트. 음악에 대한 사랑에서 탄생했습니다.',
+      s6_kicker: '06 / 문의', s6_kicker_right: '온라인에서 찾기', c_github: 'GitHub 프로필', c_reddit: 'Reddit 프로필', c_soundcloud: 'SoundCloud 음악',
+    },
   };
 
   const downloadCopy = {
@@ -229,13 +250,14 @@
     uk: ['завантажень прошивки', 'Релізи GitHub · завантаження, а не кількість людей'],
     ru: ['загрузок прошивки', 'Релизы GitHub · загрузки, а не число людей'],
     ja: ['ファームウェアのダウンロード', 'GitHubリリース · ダウンロード数（人数ではありません）'],
+    ko: ['펌웨어 다운로드', 'GitHub 릴리스 · 다운로드 수(인원수가 아닙니다.)'],
   };
   for (const [lang, [label, scope]] of Object.entries(downloadCopy)) {
     STRINGS[lang].firmware_downloads = label;
     STRINGS[lang].download_count_scope = scope;
   }
 
-  const downloadAsOf = { it: 'al', de: 'Stand', es: 'a fecha de', fr: 'au', nl: 'per', pl: 'stan na', 'pt-BR': 'em', uk: 'станом на', ru: 'на', ja: '時点' };
+  const downloadAsOf = { it: 'al', de: 'Stand', es: 'a fecha de', fr: 'au', nl: 'per', pl: 'stan na', 'pt-BR': 'em', uk: 'станом на', ru: 'на', ja: '時点', ko: '시점' };
   for (const [lang, label] of Object.entries(downloadAsOf)) STRINGS[lang].download_count_as_of = label;
 
   // Keep the support message consistent with the English copy in every language.
@@ -250,6 +272,7 @@
     uk: ['Якщо вам подобається моя робота, можете пригостити мене кавою або пивом, якщо маєте бажання! Але це зовсім не обов’язково.', 'Якщо ви бажаєте пригостити мене кавою або пивом через Revolut, вам сюди!'],
     ru: ['Если вам нравится моя работа, можете угостить меня кофе или пивом, если захотите! Но это совершенно необязательно.', 'Если вы предпочитаете угостить меня кофе или пивом через Revolut, вам сюда!'],
     ja: ['私の作品を気に入っていただけたら、よろしければコーヒーやビールをおごってください！もちろん、決して必須ではありません。', 'Revolutでコーヒーやビールをおごっていただける場合はこちらからどうぞ！'],
+    ko: ['제 작업물이 마음에 드셨다면, 괜찮으시다면 커피나 맥주 한잔 사주세요! 물론, 절대 필수는 아닙니다.', 'Revolut로 커피나 맥주를 사주실 분은 이쪽으로 부탁드립니다!'],
   };
   for (const [lang, [kofi, revolut]] of Object.entries(donationCopy)) {
     STRINGS[lang].d_kofi_d = kofi;
@@ -267,6 +290,7 @@
     uk: ['ПОВНИЙ СПИСОК ЗМІН', 'ЗАВАНТАЖЕННЯ ОСТАННЬОЇ ПРОШИВКИ'],
     ru: ['ПОЛНЫЙ СПИСОК ИЗМЕНЕНИЙ', 'ЗАГРУЗКИ ПОСЛЕДНЕЙ ПРОШИВКИ'],
     ja: ['変更履歴の全文', '最新ファームウェアのダウンロード数'],
+    ko: ['전체 변경이력', '최신펌웨어 다운로드 수'],
   };
   for (const [lang, [changelog, downloads]] of Object.entries(releaseCopy)) {
     STRINGS[lang].show_changelog = changelog;

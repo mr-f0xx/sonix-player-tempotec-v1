@@ -460,7 +460,7 @@ static void check_language_files(const char *dir) {
 		}
 	}
 	closedir(d);
-	assert(files == 11); // the eleven the packer ships
+	assert(files == 12); // the twelve the packer ships
 	printf("stats strings: %d languages carry every key the page draws\n", files);
 }
 

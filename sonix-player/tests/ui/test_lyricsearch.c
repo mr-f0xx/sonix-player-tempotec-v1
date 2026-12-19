@@ -1,8 +1,8 @@
 /*
  * Headless LVGL layout and workflow regression checks for the LRCLIB lyrics
  * search & preview screen (lyricsearch.c) on the TempoTec V1 240x320 panel:
- * - all lyrics_* translation keys across all 11 shipped V1 languages
- * - list + preview + Apply pill bounds within the 240x320 panel across all 11
+ * - all lyrics_* translation keys across all 12 shipped V1 languages
+ * - list + preview + Apply pill bounds within the 240x320 panel across all 12
  *   languages and all 5 V1 themes (Dark, Light, Tokyo Night, Amber on Black,
  *   OLED), including OLED's dark-on-white Apply pill contrast
  * - LRC tag/timestamp stripping in preview, back-guard navigation from preview
@@ -326,7 +326,7 @@ static void check_all_languages_and_themes(const char *language_dir, gui_config_
 		languages++;
 	}
 	closedir(dir);
-	assert(languages == 11);
+	assert(languages == 12);
 	assert(lang_set("English"));
 	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
 }
@@ -397,6 +397,6 @@ int main(int argc, char **argv) {
 
 	lv_deinit();
 	rmdir(card);
-	printf("PASS lyricsearch (%dx%d, 11 languages, 5 themes)\n", (int)cfg.screen_width, (int)cfg.screen_height);
+	printf("PASS lyricsearch (%dx%d, 12 languages, 5 themes)\n", (int)cfg.screen_width, (int)cfg.screen_height);
 	return 0;
 }

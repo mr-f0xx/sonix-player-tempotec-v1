@@ -652,7 +652,7 @@ static void test_strings(const char *language_dir) {
 		languages++;
 	}
 	closedir(dir);
-	CHECK(languages == 11, "%d languages, expected 11", languages);
+	CHECK(languages == 12, "%d languages, expected 12", languages);
 	assert(lang_set("English"));
 }
 
