@@ -18,6 +18,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@
 typedef struct {
 	mp4_file_t *mp4;
 	aacdec_t *aac;
+	uint16_t track_volume; // MP4 tkhd, 8.8 fixed point (256 is unity)
 
 	uint32_t frame_index; // the next access unit to decode
 	uint32_t frame_total;
@@ -84,6 +86,7 @@ typedef struct {
 typedef struct {
 	mp4_file_t *mp4;
 	alacdec_t *alac;
+	uint16_t track_volume; // MP4 tkhd, 8.8 fixed point (256 is unity)
 
 	uint32_t frame_index; // the next access unit to decode
 	uint32_t frame_total;
@@ -723,6 +726,39 @@ static void aac_state_free(aac_state_t *s) {
 	free(s);
 }
 
+// ISO BMFF tkhd volume is a linear 8.8 fixed-point gain. Keep it separate
+// from ReplayGain/Sound Check: it is part of the container's track mix and
+// applies even when user loudness normalization is disabled.
+static void mp4_apply_volume_s16(short *samples, size_t count, uint16_t volume) {
+	if (!samples || volume == 0x0100) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		int64_t value = (int64_t)samples[i] * volume / 256;
+		if (value > INT16_MAX) {
+			value = INT16_MAX;
+		} else if (value < INT16_MIN) {
+			value = INT16_MIN;
+		}
+		samples[i] = (short)value;
+	}
+}
+
+static void mp4_apply_volume_s32(int32_t *samples, size_t count, uint16_t volume) {
+	if (!samples || volume == 0x0100) {
+		return;
+	}
+	for (size_t i = 0; i < count; i++) {
+		int64_t value = (int64_t)samples[i] * volume / 256;
+		if (value > INT32_MAX) {
+			value = INT32_MAX;
+		} else if (value < INT32_MIN) {
+			value = INT32_MIN;
+		}
+		samples[i] = (int32_t)value;
+	}
+}
+
 // Pulls the next access unit out of the container and pushes it through the
 // decoder. Returns false at the end of the file (or on a container error, which
 // for a book means the same thing: stop).
@@ -756,6 +792,7 @@ static bool aac_fill(decoder_t *dec) {
 			dec->channels = aacdec_channels(s->aac);
 			dec->sample_rate = aacdec_sample_rate(s->aac);
 		}
+		mp4_apply_volume_s16(s->pcm, (size_t)frames * (size_t)dec->channels, s->track_volume);
 
 		s->pcm_frames = frames;
 		s->pcm_read = 0;
@@ -806,6 +843,7 @@ static bool alac_fill(decoder_t *dec) {
 		if (frames <= 0)
 			continue; // empty or unreadable frame: carry on
 
+		mp4_apply_volume_s32(s->pcm, (size_t)frames * (size_t)dec->channels, s->track_volume);
 		s->pcm_frames = frames;
 		s->pcm_read = 0;
 
@@ -2146,6 +2184,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 				return NULL;
 			}
 			s->mp4 = mp4;
+			s->track_volume = mp4_audio_volume(mp4);
 			dec->impl.alac = s;
 			// From here on this is no longer an AAC file, and the rest of the
 			// module has to know it.
@@ -2185,6 +2224,7 @@ static decoder_t *decoder_open_file(const char *filepath, decode_format_t format
 			return NULL;
 		}
 		s->mp4 = mp4;
+		s->track_volume = mp4_audio_volume(mp4);
 		dec->impl.aac = s;
 
 		int asc_len = cfg_len;
