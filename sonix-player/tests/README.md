@@ -748,9 +748,23 @@ that are easy to get wrong. Checks include:
   oldest one is reachable at all, an episode both sources know keeps the id the
   directory gave it, one only the feed knows gets an id derived from its guid,
   and that episode then plays when asked for by the id it was listed under;
+- a show Apple lists with no feed address and no episode rows -- Radio
+  France switches both off, which left its shows findable and followable
+  with an empty episode list -- is listed from its own feed instead: the
+  address is read from the `<link rel="alternate" type="application/rss+xml">`
+  its page on radiofrance.fr declares, the page found from the station and
+  title Apple returns, slugged with accents folded and up to three
+  spellings tried (the title whole, without a trailing parenthesis, without
+  the station's name, without its article), the result remembered per show
+  including a page that declares no feed, and an episode listed from that
+  feed found again by its id. A publisher outside the six stations fetches
+  no page -- including one whose name merely contains a station's -- and a
+  show with no episode rows whose row does carry a feed address is read
+  from that address directly;
 - the feed is *not* fetched when it would not help -- a show that has exactly
   as many episodes as arrived, a page smaller than the ceiling, a lookup whose
-  list is one row short of it, or a show whose row carries no feed address --
+  list is one row short of it, or a show the directory did list episodes for
+  whose row carries no feed address --
   and is not believed when it is the shorter of the two lists, which is what
   keeps a show that publishes only trailers from losing the episodes its
   directory does index;
@@ -769,9 +783,12 @@ forced, when the show row is counted as an episode, when the artwork is left
 at 100 px, when the duration is left in milliseconds, when the chart depth is
 fixed, when the declared audio type is hardcoded, when the feed is read without
 the list having hit the ceiling, when any feed at all is believed over the
-directory's, when the episode-by-id lookup does not fall back to it, and when
+directory's, when the episode-by-id lookup does not fall back to it, when
 the memory of which show an episode belongs to is too small to reach the start
-of a long list.
+of a long list, when a show with no episode rows is left empty although its
+page declares a feed, when a publisher that merely contains a station's name
+is sent to radiofrance.fr, and when a resolved feed address -- or its
+absence -- is not remembered.
 
 This tests the requests and the parsing, not the download or the playback of
 what comes back; those have their own suites and see only the structs, which

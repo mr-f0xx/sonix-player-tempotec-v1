@@ -465,6 +465,83 @@ static const char *TRAILERS_ONLY_RSS =
 	"</channel></rss>";
 
 // ---------------------------------------------------------------------------
+// a show whose feed Apple will not publish: Radio France
+// ---------------------------------------------------------------------------
+//
+// The lookup such a show answers with, trimmed: the show row alone, saying
+// 195 episodes and carrying no feedUrl field at all -- the publisher
+// switched the address off in Apple's catalogue -- and not one episode row
+// behind it. This is the whole of the reported bug: the show is findable,
+// it can be followed, and its episode list is empty.
+static const char *APPLE_RF_SHOW =
+	"{\"resultCount\":1,\"results\":["
+	"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":912451024,\"trackId\":912451024,"
+	"\"artistName\":\"France Inter\",\"collectionName\":\"Affaires sensibles\","
+	"\"artworkUrl600\":\"https://art.example/affaires.jpg\",\"trackCount\":195}"
+	"]}";
+
+// The same shape under the other two spellings the page address needs: an
+// accented title with a leading article, and a title ending in the station's
+// own name.
+static const char *APPLE_RF_SHOW_ARTICLES =
+	"{\"resultCount\":1,\"results\":["
+	"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":555001,\"trackId\":555001,"
+	"\"artistName\":\"France Culture\",\"collectionName\":\"Les Grandes Travers\xC3\xA9"
+	"es\","
+	"\"trackCount\":42}"
+	"]}";
+
+static const char *APPLE_RF_SHOW_STATIONNAME =
+	"{\"resultCount\":1,\"results\":["
+	"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":555002,\"trackId\":555002,"
+	"\"artistName\":\"France Culture\",\"collectionName\":\"Les Matins de France Culture\","
+	"\"trackCount\":42}"
+	"]}";
+
+// A show page on radiofrance.fr, reduced to its head the way the real one is
+// served: several alternate links of which exactly one announces an RSS
+// feed, with the type attribute last. Only that one counts.
+static const char *RF_PAGE =
+	"<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"/>"
+	"<link rel=\"alternate\" hreflang=\"en\" href=\"https://www.radiofrance.fr/en/podcasts/affaires-sensibles\"/>"
+	"<link rel=\"stylesheet\" href=\"https://www.radiofrance.fr/feed.css\"/>"
+	"<link rel=\"alternate\" title=\"Affaires sensibles : podcast sur France Inter\" "
+	"href=\"https://radiofrance-podcast.net/podcast09/podcast_3957c833-0b28-4314-8427-2a1d1e103381.xml\" "
+	"type=\"application/rss+xml\"/>"
+	"<link rel=\"canonical\" href=\"https://www.radiofrance.fr/franceinter/podcasts/affaires-sensibles\"/>"
+	"</head><body><h1>Affaires sensibles</h1></body></html>";
+
+// A page of a show that declares no feed at all: the right page, nothing to
+// read in it.
+static const char *RF_PAGE_NO_FEED =
+	"<!doctype html><html lang=\"fr\"><head><title>Garage</title>"
+	"<link rel=\"canonical\" href=\"https://www.radiofrance.fr/franceinter/podcasts/garage\"/>"
+	"</head><body><h1>Garage</h1></body></html>";
+
+// That feed, in the shape radiofrance-podcast.net serves: a numeric zone on
+// the date, a duration in each of two shapes, HTML inside a CDATA
+// description the walk must not mistake for items, and an m4a enclosure
+// declared audio/mp4 beside the mp3.
+static const char *RF_FEED =
+	"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+	"<rss version=\"2.0\" xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\">"
+	"<channel><title>Affaires sensibles</title>"
+	"<link>https://www.radiofrance.fr/franceinter/podcasts/affaires-sensibles</link>"
+	"<item><title>Congo 1905, le rapport disparu</title>"
+	"<description><![CDATA[Aujourd'hui <a href=\"https://example.test/x\">le lien</a> &amp; suite]]></description>"
+	"<itunes:author>Fabrice Drouelle</itunes:author>"
+	"<guid isPermaLink=\"false\">04eccfef-3cce-4a28-abcf-b832ee55aadc</guid>"
+	"<pubDate>Fri, 18 Dec 2026 10:00:00 +0100</pubDate>"
+	"<enclosure url=\"https://rf.proxycast.org/852e88da/congo1905.mp3\" type=\"audio/mpeg\" length=\"123\"/>"
+	"<itunes:duration>00:48:27</itunes:duration></item>"
+	"<item><title>Le sadique de la nationale 20 - L'int\xC3\xA9grale</title>"
+	"<guid isPermaLink=\"false\">ba9b11c2-fe49-4c94-81d4-9d1881a97bee</guid>"
+	"<pubDate>Thu, 17 Dec 2026 10:00:00 +0100</pubDate>"
+	"<enclosure url=\"https://rf.proxycast.org/852e88da/sadique.m4a\" type=\"audio/mp4\" length=\"456\"/>"
+	"<itunes:duration>55:10</itunes:duration></item>"
+	"</channel></rss>";
+
+// ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
 
@@ -1111,6 +1188,165 @@ static void test_feed_that_cannot_be_read(void) {
 	printf("  feed that cannot be read\n");
 }
 
+// ---------------------------------------------------------------------------
+// a show the directory lists without a feed: read from its own page
+// ---------------------------------------------------------------------------
+
+// The reported bug, end to end: Apple answers with the show and no episodes,
+// the show's page on radiofrance.fr declares its RSS feed, and the episodes
+// are the feed's -- newest first, with the ids their guids derive and the
+// dates and durations the feed spells them in. One page is fetched to learn
+// the address, and not again: the answer is remembered per show, including
+// for the episode-by-id lookup that finds a listed episode in that feed.
+static void test_radiofrance_show_from_its_page(void) {
+	reset();
+	config_set("podcast", "api_base", "apple");
+	route_add("entity=podcastEpisode", APPLE_RF_SHOW);
+	route_add("entity=podcast", APPLE_RF_SHOW); // the episode-by-id lookup asks for the show itself
+	route_add("radiofrance.fr/franceinter/podcasts/affaires-sensibles", RF_PAGE);
+	route_add("radiofrance-podcast.net", RF_FEED);
+
+	static podcast_episode_t episodes[4];
+	int n = podcast_episodes(912451024LL, episodes, 60);
+	CHECK(n == 2);
+	CHECK(podcast_last_raw_count() == 2); // items in the feed, as on the long-show path
+	CHECK(request_count == 3);			  // the lookup, the page, the feed -- in that order of need
+	CHECK(was_fetched("radiofrance.fr/franceinter/podcasts/affaires-sensibles"));
+	CHECK(was_fetched("radiofrance-podcast.net/podcast09/podcast_3957c833"));
+
+	CHECK_STR(episodes[0].title, "Congo 1905, le rapport disparu");
+	CHECK(episodes[0].feed_id == 912451024LL);
+	CHECK_STR(episodes[0].feed_title, "Affaires sensibles");
+	CHECK_STR(episodes[0].enclosure, "https://rf.proxycast.org/852e88da/congo1905.mp3");
+	CHECK_STR(episodes[0].mime, "audio/mpeg");
+	CHECK(episodes[0].duration_secs == 48 * 60 + 27);
+	CHECK(episodes[0].published == unix_of(2026, 12, 18, 10, 0, 0));
+	CHECK(episodes[0].id == podcastrss_guid_id("04eccfef-3cce-4a28-abcf-b832ee55aadc"));
+
+	CHECK_STR(episodes[1].title, "Le sadique de la nationale 20 - L'int\xC3\xA9grale");
+	CHECK_STR(episodes[1].mime, "audio/mp4"); // declared, not guessed from the extension
+	CHECK(episodes[1].duration_secs == 55 * 60 + 10);
+	CHECK(episodes[1].published == unix_of(2026, 12, 17, 10, 0, 0));
+
+	// Opening the show again does not re-read its page: lookup and feed only.
+	n = podcast_episodes(912451024LL, episodes, 60);
+	CHECK(n == 2);
+	CHECK(request_count == 5);
+
+	// And an episode listed from that feed is found again by its id, through
+	// the show lookup that carries no feed address either.
+	podcast_episode_t one;
+	CHECK(podcast_episode(episodes[0].id, &one));
+	CHECK(one.id == episodes[0].id);
+	CHECK_STR(one.title, "Congo 1905, le rapport disparu");
+	CHECK_STR(one.enclosure, "https://rf.proxycast.org/852e88da/congo1905.mp3");
+
+	printf("  radio france, from its own page\n");
+}
+
+// The page address is tried in up to three spellings, because Apple and
+// radiofrance.fr disagree about articles and about the station's own name
+// in a title. A spelling that does not answer -- a 404 there, an unreachable
+// host here -- is an absence that moves on to the next, and these two are
+// the disagreements that occur in practice.
+static void test_radiofrance_page_spelling_variants(void) {
+	static podcast_episode_t episodes[4];
+
+	// "Les Grandes Traversées" at Apple, "grandes-traversees" on the site:
+	// the accent folds and the article drops, on the second try.
+	reset();
+	config_set("podcast", "api_base", "apple");
+	route_add("entity=podcastEpisode", APPLE_RF_SHOW_ARTICLES);
+	route_offline("radiofrance.fr/franceculture/podcasts/les-grandes-traversees");
+	route_add("radiofrance.fr/franceculture/podcasts/grandes-traversees", RF_PAGE);
+	route_add("radiofrance-podcast.net", RF_FEED);
+	CHECK(podcast_episodes(555001LL, episodes, 60) == 2);
+	CHECK(was_fetched("franceculture/podcasts/grandes-traversees"));
+	CHECK(request_count == 4); // lookup, the spelling that is not there, the page, the feed
+	CHECK_STR(episodes[0].feed_title, "Les Grandes Travers\xC3\xA9"
+									  "es");
+
+	// "Les Matins de France Culture" at Apple, "les-matins" on the site: the
+	// station's name is in the show's title at Apple and in its address
+	// instead. The full title is tried first and only the second spelling
+	// answers here.
+	reset();
+	config_set("podcast", "api_base", "apple");
+	route_add("entity=podcastEpisode", APPLE_RF_SHOW_STATIONNAME);
+	route_offline("radiofrance.fr/franceculture/podcasts/les-matins-de-france-culture");
+	route_add("radiofrance.fr/franceculture/podcasts/les-matins", RF_PAGE);
+	route_add("radiofrance-podcast.net", RF_FEED);
+	CHECK(podcast_episodes(555002LL, episodes, 60) == 2);
+	CHECK(was_fetched("franceculture/podcasts/les-matins"));
+	CHECK(request_count == 4);
+	CHECK_STR(episodes[0].feed_title, "Les Matins de France Culture");
+
+	printf("  radio france, page address spellings\n");
+}
+
+// The page is read only for a show the directory cannot list: a publisher
+// outside Radio France has its feed in Apple or nowhere, and its name merely
+// containing a station's is not that station. A Radio France page that
+// declares no feed leaves the list empty as it was -- and that absence is
+// remembered like the feed was. And a show whose withheld episodes rows are
+// empty but whose feed address Apple does carry is read from that address
+// directly, with no page in between.
+static void test_radiofrance_left_alone(void) {
+	static podcast_episode_t episodes[4];
+
+	// "Radio FIP" is not FIP: no page is fetched for it, and the empty list
+	// is the directory's answer left as it stands.
+	reset();
+	config_set("podcast", "api_base", "apple");
+	static const char *radio_fip =
+		"{\"resultCount\":1,\"results\":["
+		"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":777001,\"trackId\":777001,"
+		"\"artistName\":\"R\xC3\xA1"
+		"dio FIP\",\"collectionName\":\"Bossa\","
+		"\"trackCount\":9}]}";
+	net_reset(radio_fip);
+	CHECK(podcast_episodes(777001LL, episodes, 60) == 0);
+	CHECK(podcast_last_raw_count() == 0);
+	CHECK(request_count == 1); // the lookup, and nothing else
+	CHECK(!was_fetched("radiofrance.fr"));
+
+	// The page answers and declares no feed: lookup and page, an empty list,
+	// no error set -- and the absence remembered, so a second opening asks
+	// only the lookup.
+	reset();
+	config_set("podcast", "api_base", "apple");
+	static const char *rf_garage =
+		"{\"resultCount\":1,\"results\":["
+		"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":777002,\"trackId\":777002,"
+		"\"artistName\":\"France Inter\",\"collectionName\":\"Garage\","
+		"\"trackCount\":3}]}";
+	route_add("entity=podcastEpisode", rf_garage);
+	route_add("radiofrance.fr/franceinter/podcasts/garage", RF_PAGE_NO_FEED);
+	CHECK(podcast_episodes(777002LL, episodes, 60) == 0);
+	CHECK(request_count == 2);
+	CHECK_STR(podcast_last_error(), "");
+	CHECK(podcast_episodes(777002LL, episodes, 60) == 0);
+	CHECK(request_count == 3); // lookup only: the no-feed answer was kept
+
+	// No episode rows but a feed address Apple does carry: that feed is read
+	// and no page on any station's site is fetched for it.
+	reset();
+	config_set("podcast", "api_base", "apple");
+	static const char *hidden_with_feed =
+		"{\"resultCount\":1,\"results\":["
+		"{\"wrapperType\":\"track\",\"kind\":\"podcast\",\"collectionId\":777003,\"trackId\":777003,"
+		"\"artistName\":\"Somebody Else\",\"collectionName\":\"Hidden\","
+		"\"feedUrl\":\"https://feeds.example/hidden.xml\",\"trackCount\":2}]}";
+	route_add("entity=podcastEpisode", hidden_with_feed);
+	route_add("feeds.example/hidden.xml", RF_FEED);
+	CHECK(podcast_episodes(777003LL, episodes, 60) == 2);
+	CHECK(request_count == 2);
+	CHECK(!was_fetched("radiofrance.fr"));
+	CHECK_STR(episodes[0].feed_title, "Hidden");
+
+	printf("  radio france, left alone otherwise\n");
+}
+
 int main(void) {
 	printf("podcast directory tests\n");
 
@@ -1127,6 +1363,9 @@ int main(void) {
 	test_long_show_from_feed();
 	test_feed_not_taken_when_it_does_not_help();
 	test_feed_that_cannot_be_read();
+	test_radiofrance_show_from_its_page();
+	test_radiofrance_page_spelling_variants();
+	test_radiofrance_left_alone();
 
 	test_podcast_index_unchanged();
 	test_settings_untouched();
