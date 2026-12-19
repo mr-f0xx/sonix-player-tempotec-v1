@@ -427,6 +427,20 @@ $(BUILD)/test_usbdac_gadget: test_usbdac_gadget.c $(ROOT)/src/system/audio/usbda
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) -Istubs $(CFLAGS) -o $@ test_usbdac_gadget.c $(LDFLAGS) $(LDLIBS)
 
+# The stock sys_server request wire format, against the real client with its
+# socket calls wrapped. In particular, a command's NUL is not transmitted:
+# sys_server zeroes its receive buffer, and DLNA's length-based name escaping
+# otherwise turns the renderer launch into an invalid shell command.
+.PHONY: sysserver
+sysserver: $(BUILD)/test_sysserver
+	$(BUILD)/test_sysserver
+
+$(BUILD)/test_sysserver: test_sysserver.c $(ROOT)/src/system/device/sysserver.c \
+                         $(ROOT)/src/system/device/sysserver.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_sysserver.c $(ROOT)/src/system/device/sysserver.c \
+		$(LDFLAGS) -Wl,--wrap=socket,--wrap=connect,--wrap=send,--wrap=recv,--wrap=close $(LDLIBS)
+
 # The Wi-Fi worker's hidden-network join: the real wifi.c against a fake
 # wpa_cli on PATH (see test_wifi.c). Plain C, no LVGL and no radio.
 WIFI_SRC = test_wifi.c $(ROOT)/src/system/net/wifi.c
