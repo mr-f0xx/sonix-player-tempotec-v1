@@ -3,10 +3,23 @@
 ## Current build base: TempoTec V1 stock 1.4
 
 `v1_stock_1.4.upt.part1` and `v1_stock_1.4.upt.part2` are the raw official
-TempoTec V1 stock 1.5 update supplied for this build. They are byte-for-byte
+TempoTec V1 stock 1.4 update supplied for this build. They are byte-for-byte
 halves of `v1.upt`; neither part works alone. Keep both beside each other with
 the exact names. The build workflow joins them, validates the OTA structure,
 and uses the original kernel and OTA metadata while replacing only the rootfs.
+
+The version in the name is the stock version the parts carry (this pair used
+to be called `…_1.5.…` — the same bytes, a wrong label). CI finds the bundled
+pair by pattern (`v1_stock_*.upt.part1`) rather than by a version spelled out
+in the workflow, so relabelling means renaming both parts and updating this
+page; a second, older pair left behind fails the step on purpose.
+
+These are 21 MB binaries. Upload them as files (or commit them locally) — a
+rename done through GitHub's web editor rewrites the contents, and a file the
+editor cannot open comes back as an empty one. That is exactly what happened
+on 2026-12-19: the parts were renamed to `1.4` and arrived 2 bytes long, so
+the build found the new name and had no firmware under it. Either part must be
+21,116,928 bytes; check with `ls -l` or the hashes below before building.
 
 | File | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
@@ -78,7 +91,7 @@ before (`v1_upload.7z.001`/`.002`, labelled 1.3 but carrying product version
   scripts. The new script paths target AIC8800 radios and the HiBy R1, so they
   stay inactive on the Broadcom-based V1.
 
-The build workflow now uses the bundled 1.5 parts by default; its optional
+The build workflow now uses the bundled 1.4 parts by default; its optional
 stock firmware URL overrides them. The older 1.3 zip remains in this directory
 for the player-side stock-key downloader. Other official updates can also be
 supplied to the prepare script as a raw `v1.upt`, an archive, a directory, or
