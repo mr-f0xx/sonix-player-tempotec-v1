@@ -684,7 +684,13 @@ void gui_init(gui_config_t *cfg) {
 	// through. Built before any screen so it is already there when the first
 	// one is drawn; it follows the palette and the playing sleeve from here on.
 	// The saved background choice is read first, so the first frame already
-	// wears the user's picture when one was chosen.
+	// wears the user's picture when one was chosen. That needs the card root
+	// handed over before glass_init() paints: given it only when the picker
+	// page is built (glassbgpage_init, below), the chosen picture is decoded
+	// only after the first frame and the supplied art flickers in its place
+	// first. Here the read happens while the boot frame still covers the
+	// panel, so the picture is on the glass from the first frame.
+	glassbg_set_root(cfg->sd_root_path);
 	glassbg_init();
 	glass_init();
 

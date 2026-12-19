@@ -218,7 +218,10 @@ void glassbgpage_init(gui_config_t *cfg) {
 	panel_w = (int)cfg->screen_width;
 	panel_h = (int)cfg->screen_height;
 
-	glassbg_set_root(cfg->sd_root_path);
+	// No glassbg_set_root() here: gui_init hands the card root over before the
+	// glass backdrop is built, so the chosen picture is decoded behind the boot
+	// frame and is already painting by the first one. Setting the root again
+	// would queue a second read and stall the interface just after start.
 
 	lv_obj_t *container = settingsrow_page(glassbgpage_screen, cfg, "glassbg_title");
 
