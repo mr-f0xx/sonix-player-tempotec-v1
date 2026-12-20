@@ -170,10 +170,13 @@ All of these are on **YouTube Music → the cog**:
   *Czechia*, *Germany*, *United Kingdom*. Both parts go into the InnerTube
   `gl` / `hl` of every search, browse and player request, so choosing Poland
   while reading English gives Polish charts with English titles.
-- **Home rows** — a page of its own: up and down move a row, and the switch
+- **Home rows** — a page of its own: up and down move a tile, and the switch
   beside it decides whether the home page shows it at all. Hiding Explore is the
   point; the order is kept in the config and read again whenever the home page is
-  built.
+  built. The home page itself is the same two-by-two card grid the other
+  streaming pages use — Explore, Top songs, Favourites and Podcasts, large
+  picture above its caption, with search, downloads and these settings in the
+  corner buttons.
 
 ## While a song is loading
 
