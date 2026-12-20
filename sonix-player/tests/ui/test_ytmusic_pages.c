@@ -1,6 +1,6 @@
 /*
  * Headless LVGL integration test for the YouTube Music home page
- * (`ytmusicpage.c`) at V1 dimensions (240x320) across all 11 shipped
+ * (`ytmusicpage.c`) at V1 dimensions (240x320) across all 12 shipped
  * languages and all 5 built-in themes.
  *
  * The home page used to be a column of settings rows with a small accent
@@ -1073,11 +1073,11 @@ int main(int argc, char **argv) {
 	lv_obj_update_layout(ytmusic_screen);
 	assert(lv_obj_get_child_count(grid) == 4);
 
-	// 8. Sweep all 11 shipped languages and all 5 built-in themes across the
+	// 8. Sweep all 12 shipped languages and all 5 built-in themes across the
 	// home page, asserting BOTH zero raw translation keys AND zero overlaps.
 	static const char *const LANGS[] = {
 		"Deutsch",  "English",   "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Korean",
 	};
 	for (size_t li = 0; li < sizeof(LANGS) / sizeof(LANGS[0]); li++) {
 		assert(lang_set(LANGS[li]));
