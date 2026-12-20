@@ -120,6 +120,9 @@ typedef enum {
 	// down and jumps when it goes up. Nothing else listens for them.
 	GUI_KEY_VOL_UP,
 	GUI_KEY_VOL_DOWN,
+	GUI_KEY_BACK,
+	GUI_KEY_HOME,
+	GUI_KEY_PLAYER,
 } gui_key_t;
 
 void gui_notify_key(gui_key_t key);
