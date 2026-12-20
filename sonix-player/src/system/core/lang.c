@@ -395,7 +395,7 @@ void lang_init(const char *dir) {
 	}
 
 	// The name on file can be one this firmware no longer carries: this fork
-	// ships eleven languages and a device updated from a build that had Chinese
+	// ships twelve languages and a device updated from a build that had Chinese
 	// selected keeps that name in its settings with nothing
 	// behind it. It falls back rather than showing tags -- tags are the sign the
 	// language folder is missing altogether, not the sign one language was

@@ -1660,6 +1660,7 @@ static keymap_action_t effective_action(keymap_button_t button) {
 // How long after the first click of the double-click button a second one still
 // counts, and so how long that button's own action waits.
 #define DOUBLE_CLICK_MS 350
+#define PLAY_HOLD_MS 600
 
 static bool is_double_button(int code, bool headset) {
 	return !headset && code >= 0 && keymap_double_enabled() && keymap_button_for_code(code) == keymap_double_button();
@@ -1775,6 +1776,15 @@ static void run_mapped_action(keymap_button_t button) {
 		break;
 	case KEYMAP_ACTION_VOLUME_DOWN:
 		apply_volume_step(KEY_VOLUMEDOWN);
+		break;
+	case KEYMAP_ACTION_BACK:
+		gui_notify_key(GUI_KEY_BACK);
+		break;
+	case KEYMAP_ACTION_HOME:
+		gui_notify_key(GUI_KEY_HOME);
+		break;
+	case KEYMAP_ACTION_PLAYER:
+		gui_notify_key(GUI_KEY_PLAYER);
 		break;
 	case KEYMAP_ACTION_NONE:
 	default:
@@ -1981,7 +1991,10 @@ static void *input_thread_func(void *arg) {
 		int timeout = -1;
 		uint32_t now = now_ms();
 
-		if (key_repeats_held(held, info->headset)) {
+		if (!info->headset && held == KEY_PLAYPAUSE && effective_action(KEYMAP_BTN_PLAY) == KEYMAP_ACTION_PLAY_PAUSE && !held_repeated) {
+			uint32_t due = held_since + PLAY_HOLD_MS;
+			timeout = (int)(due > now ? due - now : 0);
+		} else if (key_repeats_held(held, info->headset)) {
 			timeout = (int)(next_repeat > now ? next_repeat - now : 0);
 		} else if (held == KEY_POWER && !long_press_done) {
 			uint32_t due = held_since + POWER_LONG_PRESS_MS;
@@ -2051,8 +2064,13 @@ static void *input_thread_func(void *arg) {
 			// this one is already repeating.
 			bool suppressed = combo_active();
 
+			// A held Play button opens Now Playing; its release is consumed, not toggled.
+			if (!info->headset && held == KEY_PLAYPAUSE && effective_action(KEYMAP_BTN_PLAY) == KEYMAP_ACTION_PLAY_PAUSE && !held_repeated && (int32_t)(now - (held_since + PLAY_HOLD_MS)) >= 0) {
+				gui_notify_key(GUI_KEY_PLAYER);
+				held_repeated = true;
+			}
 			// The wait may have ended for another deadline than the held key's.
-			if (key_repeats_held(held, info->headset)) {
+			if (!held_repeated && key_repeats_held(held, info->headset)) {
 				if ((int32_t)(now - next_repeat) < 0) {
 					continue;
 				}

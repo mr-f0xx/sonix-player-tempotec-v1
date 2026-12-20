@@ -1,6 +1,6 @@
 /*
  * Headless LVGL integration test for the Qobuz home page (`qobuzpage.c`) at V1
- * dimensions (240x320) across all 11 shipped languages and all 5 built-in
+ * dimensions (240x320) across all 12 shipped languages and all 5 built-in
  * themes.
  *
  * The page used to be a column of five settings rows with a small accent glyph
@@ -758,11 +758,11 @@ int main(int argc, char **argv) {
 	assert(find_clickable_with_label(qobuz_screen, tr("wi_fi_settings")) == NULL);
 	assert(find_clickable_with_label(qobuz_screen, tr("sign_in")) == NULL);
 
-	// 6. Sweep all 11 shipped languages and all 5 built-in themes across the
+	// 6. Sweep all 12 shipped languages and all 5 built-in themes across the
 	// home page, asserting BOTH zero raw translation keys AND zero overlaps.
 	static const char *const LANGS[] = {
 		"Deutsch",  "English",   "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Korean",
 	};
 	for (size_t li = 0; li < sizeof(LANGS) / sizeof(LANGS[0]); li++) {
 		assert(lang_set(LANGS[li]));
@@ -913,7 +913,7 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	printf("PASS qobuz_pages (240x320, 11 languages x 5 themes zero-overlap, four tiles, "
+	printf("PASS qobuz_pages (240x320, 12 languages x 5 themes zero-overlap, four tiles, "
 		   "no scrolling, sign-in and offline states, search kinds on the panel)\n");
 
 	nftw(tmp, unlink_cb, 64, FTW_DEPTH | FTW_PHYS);

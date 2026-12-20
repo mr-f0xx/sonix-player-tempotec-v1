@@ -241,7 +241,7 @@ static void check_languages(const char *dir, lv_obj_t *screen, lv_obj_t *gain_ca
 		languages++;
 	}
 	closedir(d);
-	assert(languages == 11);
+	assert(languages == 12);
 }
 
 int main(int argc, char **argv) {
@@ -338,7 +338,7 @@ int main(int argc, char **argv) {
 	snprintf(path, sizeof(path), "%s/device_config.ini", dir);
 	unlink(path);
 	rmdir(dir);
-	printf("PASS musicsettings rows: distinct NOS glyph; DSD, ReplayGain & Sound Check alignment in 11 languages, 5 themes, both states and large text\n");
+	printf("PASS musicsettings rows: distinct NOS glyph; DSD, ReplayGain & Sound Check alignment in 12 languages, 5 themes, both states and large text\n");
 	lv_deinit();
 	return 0;
 }

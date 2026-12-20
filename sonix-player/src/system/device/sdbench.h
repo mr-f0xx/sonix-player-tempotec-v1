@@ -138,7 +138,7 @@ bool sdbench_run_with_io(const sdbench_io_t *io, const char *device, uint32_t du
 sdbench_verdict_t sdbench_verdict(const sdbench_result_t *result);
 
 // "12.3 MB/s", "842.1 KB/s", "0 B/s". Decimal units, no translation: a
-// number and a unit read the same in all eleven languages.
+// number and a unit read the same in all twelve languages.
 void sdbench_format_rate(uint64_t bytes_per_s, char *out, size_t out_size);
 
 #endif /* SDBENCH_H */

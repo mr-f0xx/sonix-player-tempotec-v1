@@ -1,7 +1,7 @@
 // The production SD-card health page on the V1's 240x320 LVGL panel. The
 // benchmark worker is made synchronous and its result is injected, so the
 // test can exercise running, completion, every verdict, cancellation, USB and
-// card guards, the stall watchdog, all eleven languages and larger fonts.
+// card guards, the stall watchdog, all twelve languages and larger fonts.
 #include <assert.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -648,6 +648,6 @@ int main(int argc, char **argv) {
 		assert(a.x1 >= 0 && a.x2 <= 240);
 	}
 
-	puts("PASS SD card health UI (240x320, worker, verdicts, start/mid-run guards, cancel, stall watchdog, theme, 11 languages, larger text)");
+	puts("PASS SD card health UI (240x320, worker, verdicts, start/mid-run guards, cancel, stall watchdog, theme, 12 languages, larger text)");
 	return 0;
 }

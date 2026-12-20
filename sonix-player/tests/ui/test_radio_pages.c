@@ -1,6 +1,6 @@
 /*
  * Headless LVGL integration test for the Radio home page (`radiopage.c`) at V1
- * dimensions (240x320) across all 11 shipped languages and all 5 built-in
+ * dimensions (240x320) across all 12 shipped languages and all 5 built-in
  * themes.
  *
  * The page is the same tiled grid the SoundCloud and Subsonic home pages draw:
@@ -676,11 +676,11 @@ int main(int argc, char **argv) {
 	assert(!lv_obj_is_hidden(grid));
 	assert(find_clickable_with_label(radiopage_screen, tr("wi_fi_settings")) == NULL);
 
-	// 4. Sweep all 11 shipped languages and all 5 built-in themes across the
+	// 4. Sweep all 12 shipped languages and all 5 built-in themes across the
 	// home page, asserting BOTH zero raw translation keys AND zero overlaps.
 	static const char *const LANGS[] = {
 		"Deutsch", "English", "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Korean",
 	};
 	for (size_t li = 0; li < sizeof(LANGS) / sizeof(LANGS[0]); li++) {
 		assert(lang_set(LANGS[li]));
@@ -706,7 +706,7 @@ int main(int argc, char **argv) {
 	assert(lang_set("English"));
 	theme_set_kind(THEME_KIND_DARK);
 
-	printf("PASS radio_pages (240x320, 11 languages x 5 themes zero-overlap, four tiles, "
+	printf("PASS radio_pages (240x320, 12 languages x 5 themes zero-overlap, four tiles, "
 		   "no scrolling, offline notice)\n");
 
 	nftw(tmp, unlink_cb, 64, FTW_DEPTH | FTW_PHYS);

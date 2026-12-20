@@ -1,6 +1,6 @@
 /*
  * Headless LVGL integration test for Jellyfin pages (`jellyfinpage.c` +
- * `jellyfin_icon.c`) at V1 dimensions (240x320) across all 11 shipped
+ * `jellyfin_icon.c`) at V1 dimensions (240x320) across all 12 shipped
  * languages and all 5 built-in themes.
  */
 #define _GNU_SOURCE
@@ -803,10 +803,10 @@ int main(int argc, char **argv) {
 	pump_until_idle("play track");
 	assert(strstr(last_started_path, "trk-1.flac") != NULL);
 
-	/* 6. Sweep all 11 languages x 5 themes across Home, Settings, List */
+	/* 6. Sweep all 12 languages x 5 themes across Home, Settings, List */
 	static const char *const LANGS[] = {
 		"Deutsch", "English", "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Korean",
 	};
 	// A Streaming-style grid carrying the "jellyfin" tile, so the theme's icon
 	// choice is checked for the section grid as well as the home grid.
@@ -911,7 +911,7 @@ int main(int argc, char **argv) {
 	assert(!stub_logged_in);
 
 	nftw(tmp, unlink_cb, 32, FTW_DEPTH | FTW_PHYS);
-	printf("PASS jellyfin_pages (240x320, 11 languages x 5 themes zero-overlap, Quick Connect, browse, "
+	printf("PASS jellyfin_pages (240x320, 12 languages x 5 themes zero-overlap, Quick Connect, browse, "
 		   "settings & forget)\n");
 	return 0;
 }
