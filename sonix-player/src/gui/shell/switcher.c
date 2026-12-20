@@ -955,3 +955,11 @@ void back_btn_init(gui_config_t *cfg) {
 	chevron_apply_color();
 	theme_register_refresh(chevron_apply_color);
 }
+
+void switcher_navigate_back(void) { back_btn_cb(NULL); }
+
+void switcher_navigate_home(void) {
+	if (player_sheet_is_open()) player_sheet_close(true);
+	screen_history_reset();
+	switch_screen_no_history(main_menu_screen);
+}

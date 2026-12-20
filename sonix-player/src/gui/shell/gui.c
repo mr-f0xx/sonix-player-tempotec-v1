@@ -89,6 +89,7 @@
 #include "src/gui/shell/welcome.h"
 #include "src/gui/streaming/streaming.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/timeset.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
@@ -597,6 +598,9 @@ static void key_async_cb(void *user_data) {
 	case GUI_KEY_VOL_UP:
 	case GUI_KEY_VOL_DOWN:
 		break; // answered and returned at the top of this function
+	case GUI_KEY_BACK: switcher_navigate_back(); return;
+	case GUI_KEY_HOME: switcher_navigate_home(); return;
+	case GUI_KEY_PLAYER: player_sheet_open(true); return;
 	}
 
 	switch (key) {
@@ -614,6 +618,10 @@ static void key_async_cb(void *user_data) {
 	case GUI_KEY_VOL_UP:
 	case GUI_KEY_VOL_DOWN:
 		break; // answered at the top, before anything could claim them
+	case GUI_KEY_BACK:
+	case GUI_KEY_HOME:
+	case GUI_KEY_PLAYER:
+		break; // handled before transport actions above
 	}
 }
 
