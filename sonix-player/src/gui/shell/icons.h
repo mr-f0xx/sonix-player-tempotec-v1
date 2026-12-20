@@ -340,6 +340,15 @@ extern lv_image_dsc_t icon_menu_sub_songs;
 extern lv_image_dsc_t icon_menu_sub_albums;
 extern lv_image_dsc_t icon_menu_sub_playlists;
 
+extern lv_image_dsc_t icon_yt_explore_glyph;
+extern lv_image_dsc_t icon_yt_charts_glyph;
+extern lv_image_dsc_t icon_yt_favourites_glyph;
+extern lv_image_dsc_t icon_yt_podcasts_glyph;
+extern lv_image_dsc_t icon_menu_yt_explore;
+extern lv_image_dsc_t icon_menu_yt_charts;
+extern lv_image_dsc_t icon_menu_yt_favourites;
+extern lv_image_dsc_t icon_menu_yt_podcasts;
+
 /* ICONSET-REGISTRY-START
  * An SD icon set swaps the pixels behind a built-in descriptor in place;
  * the id is the set file's name (<id>.png in Icons/<set>/).

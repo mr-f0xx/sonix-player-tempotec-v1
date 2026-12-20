@@ -17,6 +17,7 @@
 #include "src/system/addons/addons.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/cover.h"
+#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/popover.h"
@@ -164,14 +165,14 @@ static void podcast_order_cb(lv_event_t *e) {
 	fill_item_list(tracks_list, track_items, track_count, item_clicked_cb);
 }
 
-// The rows of the home page: which of them are there, and in what order. Both
+// The tiles of the home page: which of them are there, and in what order. Both
 // are the page's own setting, kept in the config as the numbers below -- the
 // order as one list, the switched-off ones as another -- so somebody who opens
-// Top songs every day does not scroll past Explore to reach it, and somebody
-// who never opens Explore does not see it at all.
+// Top songs every day finds it first, and somebody who never opens Explore
+// does not see it at all.
 //
-// Search is not one of these rows: it has a corner button in the title bar,
-// and a row here only ever offered the same page twice. An arrangement saved
+// Search is not one of these tiles: it has a corner button in the title bar,
+// and a tile here only ever offered the same page twice. An arrangement saved
 // by an older build still carries its old id and numbers the rest from 1;
 // yt_home_migrate() rewrites that once, and everything written afterwards is
 // in the numbers below.
@@ -3238,15 +3239,143 @@ static void update_home_corner_buttons(void) {
 	}
 }
 
-// The rows, or the no-network notice in their place. Rebuilt on every entry
+// ---------------------------------------------------------------------------
+// the home tiles
+//
+// The four destinations are the whole page, so they are drawn as the same
+// two-by-two card grid the Qobuz, SoundCloud, Radio and Subsonic pages use:
+// two square tiles to a row, sized from the space under the heading, and never
+// a fifth row to scroll to. Search, the settings and the downloads stay corner
+// buttons, exactly as on those pages.
+//
+// The pictures come from tools/tile_art.py, the recipe every one of those card
+// pages uses. The flat themes -- the ones that draw function glyphs instead of
+// illustrations -- put the glyph itself on the card, tinted with the theme's
+// colour, as those pages do.
+//
+// The arrangement still governs which tiles are there and in what order -- see
+// the arrange page behind the settings' "Home rows" row: the entries are built
+// from it here and rebuilt whenever the page is entered, so a change made
+// there, or a Wi-Fi switched on or off elsewhere, is what the page shows.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *home_grid;
+// Which destination each tile on screen is, in tile order: the tiles are built
+// in the arranged order with the switched-off ones left out, so tile 2 is not
+// necessarily destination 2 and the styling below has to ask.
+static int home_tile_ids[YT_HOME_ROWS];
+static int home_tile_count;
+
+#define YTMUSIC_HOME_TILES YT_HOME_ROWS
+#define YTMUSIC_TILE_ART_PX 48
+#define YTMUSIC_TILE_GLYPH_PX 40
+
+// Tiles call a plain action: the grid has already dropped a tap that was really
+// a swipe, so no event of their own is needed. The handlers themselves ignore
+// the event they are handed.
+static void home_explore_action(void) { explore_start_cb(NULL); }
+static void home_charts_action(void) { charts_cb(NULL); }
+static void home_favourites_action(void) { favourites_cb(NULL); }
+static void home_podcasts_action(void) { podcasts_cb(NULL); }
+
+static const lv_image_dsc_t *const YT_HOME_ART[YT_HOME_ROWS] = {
+	&icon_menu_yt_explore,
+	&icon_menu_yt_charts,
+	&icon_menu_yt_favourites,
+	&icon_menu_yt_podcasts,
+};
+
+static void (*const YT_HOME_ACTIONS[YT_HOME_ROWS])(void) = {
+	home_explore_action,
+	home_charts_action,
+	home_favourites_action,
+	home_podcasts_action,
+};
+
+// Two to a row, and only as many rows as the tiles shown need: with all four
+// showing that is the two-by-two grid, and hiding one leaves three tiles that
+// still fill the panel (the last spans its row, as the grid draws an odd one
+// out) instead of three quarters of it.
+static int home_tile_rows(int count) {
+	int rows = (count + 1) / 2;
+	if (rows < 1) {
+		rows = 1;
+	}
+	if (rows > 2) {
+		rows = 2;
+	}
+	return rows;
+}
+
+// The entries for the tiles to show, in the order the user arranged them and
+// with the switched-off ones left out, and which destination each one is.
+static int home_entries_build(grid_entry_t *entries, int max) {
+	yt_home_order_load();
+	int count = 0;
+	for (int slot = 0; slot < YT_HOME_ROWS && count < max; slot++) {
+		int id = yt_home_order[slot];
+		if (yt_home_hidden[id]) {
+			continue;
+		}
+		entries[count] = (grid_entry_t){YT_HOME_SLUGS[id], YT_HOME_ART[id], NULL, YT_HOME_ACTIONS[id]};
+		home_tile_ids[count] = id;
+		count++;
+	}
+	home_tile_count = count;
+	return count;
+}
+
+// The cards are twice a menu row's height and they are the whole page, so the
+// picture is drawn large and centred with the caption underneath in every
+// theme -- including the flat ones, whose menu rows would put the glyph beside
+// the text. Dark and Light show the illustrations at the size the generator
+// emits them; the flat themes show the glyph in their own accent.
+static void home_style_tiles(void) {
+	if (!home_grid) {
+		return;
+	}
+	static const lv_image_dsc_t *const glyphs[YT_HOME_ROWS] = {
+		&icon_yt_explore_glyph,
+		&icon_yt_charts_glyph,
+		&icon_yt_favourites_glyph,
+		&icon_yt_podcasts_glyph,
+	};
+	// The tones match the illustrations' own hues, so the flat themes keep the
+	// colour coding the cards have in Dark and Light.
+	static const theme_semantic_t tones[YT_HOME_ROWS] = {
+		THEME_SEMANTIC_PURPLE,
+		THEME_SEMANTIC_AMBER,
+		THEME_SEMANTIC_RED,
+		THEME_SEMANTIC_CYAN,
+	};
+	bool glyph = theme_uses_function_glyphs();
+	for (int i = 0; i < home_tile_count; i++) {
+		int id = home_tile_ids[i];
+		// Both pictures are rendered at exactly the size they are drawn at, so
+		// a card shows its own pixels and never a resampled copy of them.
+		gridpage_set_tile_icon_style(home_grid, i, glyph ? glyphs[id] : YT_HOME_ART[id],
+						 glyph ? YTMUSIC_TILE_GLYPH_PX : YTMUSIC_TILE_ART_PX, glyph,
+						 theme_semantic_color(tones[id]), false);
+		// Picture above, caption underneath, in every theme. Re-applying the
+		// layout also measures the caption against the picture's new width.
+		gridpage_set_tile_orientation(home_grid, i, false);
+	}
+}
+
+// The tiles, or the no-network notice in their place. Rebuilt on every entry
 // into the page, because the Wi-Fi can have been turned on or off while the
-// user was in the settings that did it.
+// user was in the settings that did it, and because the arrangement can have
+// been changed there too. The tiles take the panel when there is anything for
+// them to lead to and the container takes it otherwise, so the page is never a
+// grid of dead cards above a sentence saying what is missing.
 static void home_build(void) {
 	if (!home_container) {
 		return;
 	}
 	lv_obj_clean(home_container);
 	update_home_corner_buttons();
+
+	bool ready = false;
 
 	if (!ytmusic_configured()) {
 		lv_obj_t *note = lv_label_create(home_container);
@@ -3255,10 +3384,7 @@ static void home_build(void) {
 		lv_obj_add_style(note, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(note, &font_ui_20, 0);
 		lv_label_set_text(note, tr("api_keys_unavailable"));
-		return;
-	}
-
-	if (!wifi_is_connected()) {
+	} else if (!wifi_is_connected()) {
 		// The same notice as the podcast and Tidal pages: what is missing, on
 		// the page that needs it, with the row that leads where it is fixed.
 		lv_obj_t *note = lv_label_create(home_container);
@@ -3272,30 +3398,25 @@ static void home_build(void) {
 		lv_label_set_text(note, tr("enable_wi_fi_first"));
 		lv_obj_t *row = settingsrow_add(home_container, "wi_fi_settings", NULL, open_wifi_settings_cb, NULL);
 		lv_obj_set_style_margin_top(row, 16, 0);
-		return;
+	} else {
+		ready = true;
 	}
 
-	// The rows in the order the user arranged them, with the switched-off ones
-	// left out -- see the arrange page behind the settings' "Home rows" row.
-	static void (*const handlers[YT_HOME_ROWS])(lv_event_t *) = {
-		explore_start_cb, charts_cb, favourites_cb, podcasts_cb,
-	};
-	static const lv_image_dsc_t *const icons[YT_HOME_ROWS] = {
-		&icon_music2, &icon_music2, &icon_music_note, &icon_podcast_list,
-	};
-	static const theme_semantic_t tones[YT_HOME_ROWS] = {
-		THEME_SEMANTIC_PURPLE,
-		THEME_SEMANTIC_RED,
-		THEME_SEMANTIC_RED,
-		THEME_SEMANTIC_CYAN,
-	};
-	yt_home_order_load();
-	for (int slot = 0; slot < YT_HOME_ROWS; slot++) {
-		int id = yt_home_order[slot];
-		if (yt_home_hidden[id]) continue;
-		lv_obj_t *row = settingsrow_add(home_container, YT_HOME_SLUGS[id], NULL, handlers[id], NULL);
-		settingsrow_add_icon(row, icons[id], tones[id]);
+	if (home_grid) {
+		if (ready) {
+			grid_entry_t entries[YTMUSIC_HOME_TILES];
+			int count = home_entries_build(entries, YTMUSIC_HOME_TILES);
+			gridpage_replace_entries(home_grid, page_cfg, entries, count, 2, home_tile_rows(count));
+			// "Top songs" is longer than a card in several languages, so the
+			// captions get two lines instead of an ellipsis after the first.
+			for (int i = 0; i < count; i++) {
+				gridpage_set_tile_label_lines(home_grid, i, 2);
+			}
+			home_style_tiles();
+		}
+		lv_obj_set_hidden(home_grid, !ready);
 	}
+	lv_obj_set_hidden(home_container, ready);
 }
 
 static void home_loaded_cb(lv_event_t *e) {
@@ -3326,6 +3447,21 @@ void ytmusicpage_init(gui_config_t *cfg) {
 	home_settings_btn = ytmusic_corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
 	home_downloads_btn = ytmusic_corner_button(cfg, 1, &icon_import, open_downloads_cb);
 	home_search_btn = ytmusic_corner_button(cfg, 2, &icon_search, search_cb);
+
+	// Four destinations, so two square tiles fill the panel under the heading
+	// exactly, as on the Qobuz page in the reference: the grid is sized from
+	// the space that is left, and there is never a fifth row to scroll to.
+	// home_build() rebuilds these entries from the arrangement on every entry
+	// into the page; these are the ones that stand until then.
+	grid_entry_t home_entries[YTMUSIC_HOME_TILES];
+	int home_count = home_entries_build(home_entries, YTMUSIC_HOME_TILES);
+	home_grid = gridpage_build(ytmusic_screen, cfg, home_entries, home_count, 2, home_tile_rows(home_count), true);
+	for (int i = 0; i < home_count; i++) {
+		gridpage_set_tile_label_lines(home_grid, i, 2);
+	}
+	home_style_tiles();
+	theme_register_refresh(home_style_tiles);
+
 	home_build();
 	lv_obj_add_event_cb(ytmusic_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	player_sheet_attach_drag(home_container, true);

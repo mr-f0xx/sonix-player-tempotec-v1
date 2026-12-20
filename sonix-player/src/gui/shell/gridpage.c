@@ -303,6 +303,10 @@ static bool gridpage_tokyo_icon(const char *label, const lv_image_dsc_t **icon, 
 		{"tidal", &icon_tidal_mark, THEME_SEMANTIC_CYAN},
 		{"qobuz", &icon_qobuz_mark, THEME_SEMANTIC_PURPLE},
 		{"soundcloud", &icon_soundcloud_mark, THEME_SEMANTIC_AMBER},
+		{"ytmusic_explore", &icon_yt_explore_glyph, THEME_SEMANTIC_PURPLE},
+		{"ytmusic_charts", &icon_yt_charts_glyph, THEME_SEMANTIC_AMBER},
+		{"ytmusic_favourites", &icon_yt_favourites_glyph, THEME_SEMANTIC_RED},
+		{"ytmusic_podcasts", &icon_yt_podcasts_glyph, THEME_SEMANTIC_CYAN},
 		// The SoundCloud home cards draw these at 64 px, so they use the 64 px
 		// renderings rather than the 32 px menu-row ones scaled up.
 		{"soundcloud_likes", &icon_sc_likes_glyph, THEME_SEMANTIC_RED},

@@ -8,7 +8,7 @@ never resamples one.
 
     python3 tools/tile_art.py
 
-writes the Subsonic, Radio and Qobuz home pages' pictures into assets/icons. The
+writes the Subsonic, Radio, Qobuz and YouTube Music home pages' pictures into assets/icons. The
 SoundCloud home page's four (sc-likes, sc-reposts, sc-playlists, sc-account) were
 drawn with this same recipe and are kept as they are.
 
@@ -127,6 +127,14 @@ if __name__ == '__main__':
         ('qobuz-albums.png', (56, 119, 213), 'album.svg'),
         ('qobuz-playlists.png', (34, 164, 190), 'files-playlist.svg'),
         ('qobuz-genres.png', (46, 163, 104), 'music-note.svg'),
+        # YouTube Music's four cards, in the order its home page shows them:
+        # violet, amber, rose and cyan -- no hue repeats a neighbour, and the
+        # favourites card keeps the red its row icon carried. The heart is
+        # outlined, as on Qobuz's page, for the same reason.
+        ('yt-explore.png', (113, 77, 217), 'globe.svg'),
+        ('yt-charts.png', (206, 140, 44), 'chart-column.svg'),
+        ('yt-favourites.png', (205, 68, 103), 'heart-outline.svg'),
+        ('yt-podcasts.png', (34, 164, 190), 'podcast-list.svg'),
     ]
     for name, colour, svg in tiles:
         build(colour, os.path.join(icons, svg), os.path.join(icons, name))
