@@ -26,6 +26,7 @@
 
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/audio/headset.h"
 #include "src/system/audio/tapepads.h"
 #include "src/system/audio/taperecorder.h"
@@ -1283,8 +1284,12 @@ void power_shutdown(void) {
 	// its unused socket while its amplifier is still powered, avoiding a pop in
 	// the connected headphones during shutdown.
 	power_screen_off();
-	// And the status LED, faded out rather than cut: the screen is already dark,
-	// so this is the last thing the device says on its way down.
+	// The screen is dark; start audible feedback before the optional LED fade
+	// or the terminal DAC mute so it is not delayed or cut off.
+	powersound_result_t sound = powersound_play(POWERSOUND_OFF, true);
+	if (sound == POWERSOUND_MISSING || sound == POWERSOUND_INVALID) {
+		fprintf(stderr, "power sound: custom power-off file %s\n", sound == POWERSOUND_MISSING ? "missing" : "invalid");
+	}
 	led_shutdown();
 	if (!audio_prepare_poweroff()) {
 		fprintf(stderr, "power: audio did not quiesce completely before shutdown\n");

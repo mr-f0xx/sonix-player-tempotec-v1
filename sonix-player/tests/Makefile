@@ -1064,6 +1064,33 @@ UI_SRC = $(ROOT)/tests/ui/test_main_menu.c $(ROOT)/src/gui/shell/main_menu.c \
 UI_LVGL_SRC = $(shell find $(ROOT)/lvgl/src -name '*.c' 2>/dev/null)
 UI_LVGL_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
 
+# Power feedback: real WAV/FLAC/MP3 decoding, safe PCM and independent saved
+# choices. The audio sink is a recorder; no ALSA or downloaded media is used.
+.PHONY: powersound powersound-ui
+powersound: $(BUILD)/test_powersound
+	python3 run_powersound_tests.py $(BUILD)/test_powersound
+
+$(BUILD)/test_powersound: test_powersound.c $(ROOT)/src/system/audio/powersound.c \
+                          $(ROOT)/src/system/audio/powersound.h $(ROOT)/src/system/core/config.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_powersound.c $(ROOT)/src/system/audio/powersound.c \
+		$(ROOT)/src/system/core/config.c $(LDFLAGS) $(LDLIBS)
+
+POWERSOUND_UI_SRC = $(ROOT)/tests/ui/test_powersound.c $(ROOT)/src/gui/settings/powersettings.c \
+                    $(ROOT)/src/gui/settings/powersoundfilepage.c $(ROOT)/src/system/audio/powersound.c \
+                    $(ROOT)/src/gui/shell/settingsrow.c $(ROOT)/src/gui/shell/popover.c \
+                    $(ROOT)/src/gui/shell/theme.c $(ROOT)/src/gui/shell/icons.c \
+                    $(ROOT)/src/gui/board_profile.c $(ROOT)/src/system/core/config.c \
+                    $(ROOT)/src/system/core/lang.c $(ROOT)/tests/ui/glassbg_stub.c
+POWERSOUND_UI_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(POWERSOUND_UI_SRC)) \
+                    $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
+powersound-ui: $(BUILD)/test_powersound_ui
+	$(BUILD)/test_powersound_ui ../../sonix-packer/assets/V1/usr/resource/sonix/language
+
+$(BUILD)/test_powersound_ui: $(POWERSOUND_UI_OBJ)
+	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+-include $(POWERSOUND_UI_OBJ:.o=.d)
+
 # The real power/charger display transitions with fake sysfs and time. Covers
 # saved 100% brightness, both wake paths, true-zero off and the PWM endpoint.
 .PHONY: power-display

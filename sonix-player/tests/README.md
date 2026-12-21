@@ -22,6 +22,7 @@ make -C sonix-player/tests peq-ui
 make -C sonix-player/tests quickpanel-layout
 make -C sonix-player/tests btreceiver-session
 make -C sonix-player/tests power-display
+make -C sonix-player/tests powersound powersound-ui
 make -C sonix-player/tests chargerattached
 make -C sonix-player/tests batteryprofile batteryprofile-ui
 make -C sonix-player/tests sdhealth
@@ -59,7 +60,7 @@ make -C sonix-player/tests subsonicdl
 make -C sonix-player/tests subsonic-all
 ```
 
-The non-UI suites require only a C compiler, Make and Python 3 (plus standard pthread/dl/math libraries). The `hiresbadge-ui`, `peq-ui`, `quickpanel-layout`, `btreceiver-session`, `power-display`, `batteryprofile-ui`, `sdhealth-ui`, `corners`, `playbutton`, `musicsettings-rows`, `volume-overlay`, `playerdeck`, `vinylayout`, `waveform-overlay`, `edge-lock`, `home-swipe`, `switcher-scroll`, `tidal-ui` and aggregate `ui` targets also need the LVGL 9.6.0 checkout described below. None requires ALSA, SDL, a MIPS toolchain, a music server, a real account, or downloaded audio.
+The non-UI suites require only a C compiler, Make and Python 3 (plus standard pthread/dl/math libraries). The `hiresbadge-ui`, `peq-ui`, `quickpanel-layout`, `btreceiver-session`, `power-display`, `powersound-ui`, `batteryprofile-ui`, `sdhealth-ui`, `corners`, `playbutton`, `musicsettings-rows`, `volume-overlay`, `playerdeck`, `vinylayout`, `waveform-overlay`, `edge-lock`, `home-swipe`, `switcher-scroll`, `tidal-ui` and aggregate `ui` targets also need the LVGL 9.6.0 checkout described below. None requires ALSA, SDL, a MIPS toolchain, a music server, a real account, or downloaded audio.
 
 `run_subsonic_tests.py` starts a temporary threaded localhost HTTP server plus three HTTPS servers carrying the certificates in `tls_fixtures.py`, runs the C binary with a private temporary config directory, verifies its requests, then shuts down. All account values are synthetic. Build products live in ignored `.build/`; response/PCM fixtures are generated in memory rather than added to Git, and the three test certificates are pasted into that Python file rather than downloaded.
 
@@ -1001,6 +1002,12 @@ the guarded level rather than loop forever.
 This tests the userspace workaround for issue #267, not a physical PWM driver,
 touch gesture, panel, audio link or standby current. Hardware acceptance steps
 and the distinction from the separate battery-drain report are in `PATCHES.md`.
+
+`make -C sonix-player/tests powersound powersound-ui` checks the optional power
+sounds: independent saved choices, safe PCM and fades, WAV/FLAC/MP3 decoding,
+custom paths and symlink refusal, the 240×320 selectors and SD picker, preview
+errors and all 12 shipped languages. The sink is a recorder; physical jack and
+Bluetooth routing still need an on-device check.
 
 ## Volume as voltage
 

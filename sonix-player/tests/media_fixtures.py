@@ -16,9 +16,9 @@ def crc(data, bits, polynomial):
     return value
 
 
-def mp3(padding=0):
-    # 128 kbps, 44.1 kHz, stereo, 1152 samples/frame; 2000 frames.
-    audio = (b"\xff\xfb\x90\x00" + bytes(413)) * 2000
+def mp3(padding=0, frames=2000):
+    # 128 kbps, 44.1 kHz, stereo, 1152 samples/frame; 2000 frames by default.
+    audio = (b"\xff\xfb\x90\x00" + bytes(413)) * frames
     if not padding:
         return audio
     synchsafe = bytes((padding >> shift) & 0x7f for shift in (21, 14, 7, 0))
@@ -35,10 +35,10 @@ def mp3_xing():
     return bytes(frame) + mp3()
 
 
-def flac(padding=0):
-    # 80 blocks * 4096 samples, 44.1 kHz, stereo, 16-bit. > 1 MiB
+def flac(padding=0, count=80):
+    # 80 blocks * 4096 samples, 44.1 kHz, stereo, 16-bit by default. > 1 MiB
     # of encoded verbatim data exercises callback reads through ring wrap.
-    count, block = 80, 4096
+    block = 4096
     frames = []
     for i in range(count):
         header = b"\xff\xf8\x79\x18" + bytes([i]) + struct.pack(">H", block - 1)
