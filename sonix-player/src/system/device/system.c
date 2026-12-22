@@ -2079,7 +2079,10 @@ static void *input_thread_func(void *arg) {
 				held_repeated = true;
 			}
 			// The wait may have ended for another deadline than the held key's.
-			if (!held_repeated && key_repeats_held(held, info->headset)) {
+			// A repeat key keeps repeating for as long as it stays down; only the
+			// Play hold above is one-shot. Gating this on !held_repeated stopped
+			// volume and seek repeats after the first step.
+			if (key_repeats_held(held, info->headset)) {
 				if ((int32_t)(now - next_repeat) < 0) {
 					continue;
 				}
