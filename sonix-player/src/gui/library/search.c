@@ -18,6 +18,7 @@
 #include "src/gui/library/medialist.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
@@ -45,6 +46,9 @@ lv_obj_t *search_screen;
 // of the card costs four bytes a hit. What is drawn is a pool of rows that
 // follows the scroll, bound to the hits under it, the way the library lists
 // work.
+//
+// While there are hits, two buttons in the title row play the list on screen
+// whole, in order or shuffled.
 // ---------------------------------------------------------------------------
 
 #define SEARCH_THUMB bp_pick(36, 56)
@@ -81,6 +85,9 @@ typedef enum {
 } category_t;
 
 static const library_list_t CAT_KIND[CAT_COUNT] = {LIBRARY_LIST_TRACKS, LIBRARY_LIST_ALBUMS, LIBRARY_LIST_ARTISTS};
+// The tracks each list stands for, which is what playing it whole plays.
+static const library_filter_t CAT_PLAYS[CAT_COUNT] = {LIBRARY_FILTER_SEARCH, LIBRARY_FILTER_SEARCH_ALBUMS,
+													  LIBRARY_FILTER_SEARCH_ARTISTS};
 // The glyph each pill wears, and the glyph its own rows carry: the icon says
 // which list is on screen without a word of it having to fit.
 static const lv_image_dsc_t *const CAT_ICON[CAT_COUNT] = {&icon_music2, &icon_album, &icon_artist};
@@ -99,6 +106,8 @@ static const int CAT_ICON_OFF[CAT_COUNT][2] = {{1, 0}, {0, 0}, {0, 0}};
 
 static lv_obj_t *field;		// the textarea the keyboard types into
 static lv_obj_t *clear_btn; // the x that empties it
+static lv_obj_t *play_btn;	// the list on screen, whole: in order...
+static lv_obj_t *shuffle_btn; // ...or shuffled
 static keyboard_t *keyboard;
 static lv_obj_t *pills;		// the three category pills
 static lv_obj_t *pill[CAT_COUNT];
@@ -119,6 +128,10 @@ static library_index_t *cat_ix[CAT_COUNT];
 static int cat_count[CAT_COUNT];
 static int cat_scroll[CAT_COUNT];
 static category_t current_cat = CAT_TRACKS;
+// The category last looked at, which is where the next search opens. Not always
+// the one on screen: a query that names an artist opens on the artists without
+// moving this (see run_search).
+static category_t home_cat = CAT_TRACKS;
 
 typedef struct {
 	lv_obj_t *button;
@@ -625,6 +638,71 @@ static void row_create(row_t *row) {
 }
 
 // ---------------------------------------------------------------------------
+// Playing the list whole
+// ---------------------------------------------------------------------------
+
+// The list on screen, and not everything the search found: looking for Queen
+// finds "Dancing Queen" too, and shuffling the artists must not deal that in.
+static void play_clicked_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	bool shuffled = lv_event_get_current_target(e) == shuffle_btn;
+
+	// The titles are at hand. The tracks behind the albums and the artists are
+	// one more query, and only asked for here. It reads the library as it is
+	// now, so it also stands in for titles found before a rescan.
+	library_index_t *ix = NULL;
+	if (current_cat == CAT_TRACKS && !library_index_stale(cat_ix[CAT_TRACKS])) {
+		ix = library_index_clone(cat_ix[CAT_TRACKS]);
+	} else {
+		ix = library_index_open(LIBRARY_LIST_TRACKS, CAT_PLAYS[current_cat], searched,
+								current_cat == CAT_TRACKS ? LIBRARY_ORDER_DEFAULT : LIBRARY_ORDER_ALBUM, false);
+	}
+	int count = library_index_count(ix);
+	if (count <= 0) {
+		// Nothing there any more: the card is out, or a scan took the tracks
+		// away. The page is brought up to date and says so.
+		library_index_close(ix);
+		run_search(searched, true);
+		return;
+	}
+
+	// Mode first, the same as the library lists' play menu: with shuffle
+	// already on, the queue is dealt as it is loaded.
+	playback_mode_t shuffle_mode =
+		musicsettings_endless_shuffle() ? PLAYBACK_MODE_SHUFFLE_REPEAT : PLAYBACK_MODE_SHUFFLE;
+	playlist_set_mode(shuffled ? shuffle_mode : PLAYBACK_MODE_NORMAL);
+	int start = shuffled && count > 1 ? (int)lv_rand(0, (uint32_t)(count - 1)) : 0;
+	if (device_state_play_index(ix, start)) { // the handle is taken either way
+		player_refresh_now_playing();
+		switch_screen(player_screen);
+	}
+}
+
+static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph) {
+	lv_obj_t *btn = lv_btn_create(search_screen);
+	settingsrow_place_corner_button(btn, cfg, slot);
+	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(btn, 0, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_pad_all(btn, 0, 0);
+	lv_obj_add_event_cb(btn, play_clicked_cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *image = lv_image_create(btn);
+	lv_image_set_src(image, glyph);
+	lv_obj_add_style(image, &theme_style_icon, 0);
+	settingsrow_scale_corner_icon(image, cfg);
+	lv_obj_center(image);
+	return btn;
+}
+
+static void play_buttons_show(bool visible) {
+	lv_obj_set_hidden(play_btn, !visible);
+	lv_obj_set_hidden(shuffle_btn, !visible);
+}
+
+// ---------------------------------------------------------------------------
 // The categories
 // ---------------------------------------------------------------------------
 
@@ -665,6 +743,7 @@ static void pill_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	cat_scroll[current_cat] = (int)lv_obj_get_scroll_y(results);
+	home_cat = cat;
 	show_category(cat);
 }
 
@@ -709,7 +788,7 @@ static lv_obj_t *pill_create(category_t cat) {
 // Running the query
 // ---------------------------------------------------------------------------
 
-// Puts the hits away: no pills, no rows, no handles.
+// Puts the hits away: no pills, no rows, no handles, nothing to play.
 static void results_clear(void) {
 	for (int i = 0; i < SEARCH_POOL; i++) {
 		row_unbind(&rows[i]);
@@ -725,6 +804,7 @@ static void results_clear(void) {
 	lv_obj_set_hidden(pills, true);
 	lv_obj_set_hidden(results, true);
 	lv_obj_set_hidden(empty_label, true);
+	play_buttons_show(false);
 }
 
 // Asks the library for all three lists. `keep_place` is for the same query
@@ -769,7 +849,7 @@ static void run_search(const char *query, bool keep_place) {
 	}
 
 	// The category last looked at, while it has hits; else the first that has.
-	category_t cat = was;
+	category_t cat = keep_place ? was : home_cat;
 	if (cat_count[cat] == 0) {
 		for (int i = 0; i < CAT_COUNT; i++) {
 			if (cat_count[i] > 0) {
@@ -778,8 +858,19 @@ static void run_search(const char *query, bool keep_place) {
 			}
 		}
 	}
+	if (!keep_place) {
+		home_cat = cat;
+		// An artist's whole name is a search for the artist, and opens on the
+		// artists whatever titles and albums share it: shuffling "Metallica"
+		// is then the band and not the one record called that. For this search
+		// only -- the next one opens where it would have.
+		if (cat_count[CAT_ARTISTS] > 0 && library_is_artist(wanted)) {
+			cat = CAT_ARTISTS;
+		}
+	}
 	lv_obj_set_hidden(pills, false);
 	lv_obj_set_hidden(results, false);
+	play_buttons_show(true);
 	show_category(cat);
 }
 
@@ -899,7 +990,14 @@ void search_open(void) { switch_screen(search_screen); }
 void search_init(gui_config_t *cfg) {
 	search_screen = lv_obj_create(NULL);
 	lv_obj_add_style(search_screen, &theme_style_screen, 0);
-	settingsrow_title(search_screen, cfg, "search_2");
+	lv_obj_t *title = settingsrow_title(search_screen, cfg, "search_2");
+	settingsrow_title_corner_slots(title, cfg, 2);
+
+	// Shuffle in the corner itself, where the thumb is, and play beside it.
+	// Shown while there is a list to play.
+	shuffle_btn = corner_button(cfg, 0, &icon_shuffle);
+	play_btn = corner_button(cfg, 1, &icon_circle_play);
+	play_buttons_show(false);
 
 	int top = settingsrow_content_top(cfg);
 	int keyboard_h = cfg->screen_width < 320 ? 144 : 316; // tall enough for honest fingertip-sized keys

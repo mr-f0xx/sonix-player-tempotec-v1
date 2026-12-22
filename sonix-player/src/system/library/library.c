@@ -1327,6 +1327,7 @@ static bool list_uses_sortkey(library_list_t kind) {
 
 static void next_mount_serial(void);
 static void links_check(void);
+static void guests_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv);
 
 // A database indexed by a build that did not tell same-named albums apart has
 // ALBUM_TABLE and nothing in ALBUM_GROUP_TABLE. A scan fills the new table as
@@ -1387,6 +1388,9 @@ bool library_open(const char *db_path) {
 	// And the folding on its own, which the search matches through.
 	sqlite3_create_function(db, "foldcase", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, foldcase_sql, NULL,
 							NULL);
+
+	// And who a title names as a guest, for the search's artists.
+	sqlite3_create_function(db, "guests", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, guests_sql, NULL, NULL);
 
 	// And whose an album is, for telling apart two records with one name.
 	sqlite3_create_function(db, "albumkey", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, albumkey_sql, NULL, NULL);
@@ -1655,15 +1659,30 @@ static const char *filter_column(library_filter_t filter) {
 		return "genre";
 	case LIBRARY_FILTER_YEAR:
 		return "year";
+	case LIBRARY_FILTER_SEARCH_ALBUMS:
+		return "album";
+	case LIBRARY_FILTER_SEARCH_ARTISTS:
+		return "artist";
 	default:
 		return NULL;
 	}
+}
+
+// The filters whose value is a query: what is bound is the pattern it becomes
+// (see search_pattern()), not the value.
+static bool filter_is_search(library_filter_t filter) {
+	return filter == LIBRARY_FILTER_SEARCH || filter == LIBRARY_FILTER_SEARCH_ALBUMS ||
+		   filter == LIBRARY_FILTER_SEARCH_ARTISTS;
 }
 
 // The same filter as a condition on MEDIA_TABLE with its value bound as ?1. An
 // album is matched by name and key (see ALBUM_VALUE_MATCH); the rest by the
 // column, and an artist or a genre also by the link rows of the tags that split
 // into it, when there are any.
+//
+// The two searches go through the tables their lists are read from, so that
+// what plays is what was listed. The folding is then a call per name and not
+// per track, except for the titles, which are nowhere else.
 static const char *filter_where(library_filter_t filter) {
 	switch (filter) {
 	case LIBRARY_FILTER_ALBUM:
@@ -1676,6 +1695,12 @@ static const char *filter_where(library_filter_t filter) {
 		return genre_links ? "(genre=?1 OR path IN (SELECT path FROM GENRE_LINK WHERE genre=?1))" : "genre=?1";
 	case LIBRARY_FILTER_YEAR:
 		return "year = CAST(?1 AS INT) AND year > 0";
+	case LIBRARY_FILTER_SEARCH_ALBUMS:
+		return "album IN (SELECT album FROM ALBUM_GROUP_TABLE WHERE foldcase(album) LIKE ?1 ESCAPE '\\')";
+	case LIBRARY_FILTER_SEARCH_ARTISTS:
+		return "(artist IN (SELECT artist FROM ARTIST_TABLE WHERE foldcase(artist) LIKE ?1 ESCAPE '\\')"
+			   " OR path IN (SELECT path FROM ARTIST_LINK WHERE foldcase(artist) LIKE ?1 ESCAPE '\\')"
+			   " OR guests(name) LIKE ?1 ESCAPE '\\')";
 	default:
 		return NULL;
 	}
@@ -2257,15 +2282,27 @@ int library_for_each(library_list_t kind, library_filter_t filter, const char *v
 // and in its own running order, every track by when it arrived, and every
 // track by year -- each year's records kept together and in their running
 // order, so playing the list plays the records through.
-static void track_order_sql(char *out, size_t size, library_order_t order, bool in_album, const char *by_name) {
-	if (order == LIBRARY_ORDER_ALBUM) {
+//
+// `filter` is what the list is narrowed by, LIBRARY_FILTER_NONE when it is not.
+static void track_order_sql(char *out, size_t size, library_order_t order, library_filter_t filter,
+							const char *by_name) {
+	if (order == LIBRARY_ORDER_ALBUM && filter == LIBRARY_FILTER_SEARCH_ALBUMS) {
+		// The albums a search finds are apt to share a name ("Greatest Hits"),
+		// and by name alone their tracks would come out dealt together: the
+		// first of each, then the second. Their rows tell them apart, in the
+		// order the album list shows them.
+		snprintf(out, size,
+				 "album COLLATE listorder, (SELECT g.rowid FROM ALBUM_GROUP_TABLE g WHERE g.album = MEDIA_TABLE.album"
+				 " AND g.album_key = MEDIA_TABLE.album_key), " TRACK_ORDER_IN_ALBUM ", %s",
+				 by_name);
+	} else if (order == LIBRARY_ORDER_ALBUM) {
 		snprintf(out, size, "album COLLATE listorder, " TRACK_ORDER_IN_ALBUM ", %s", by_name);
 	} else if (order == LIBRARY_ORDER_ADDED) {
 		snprintf(out, size, TRACK_ORDER_ADDED ", %s", by_name);
 	} else if (order == LIBRARY_ORDER_YEAR || order == LIBRARY_ORDER_YEAR_DESC) {
 		snprintf(out, size, "%s, album COLLATE listorder, " TRACK_ORDER_IN_ALBUM ", %s",
 				 order == LIBRARY_ORDER_YEAR ? YEAR_KEY_UP(TRACK_YEAR) : YEAR_KEY_DOWN(TRACK_YEAR), by_name);
-	} else if (in_album) {
+	} else if (filter == LIBRARY_FILTER_ALBUM) {
 		snprintf(out, size, TRACK_ORDER_IN_ALBUM ", %s", by_name);
 	} else {
 		snprintf(out, size, "%s", by_name);
@@ -2274,7 +2311,7 @@ static void track_order_sql(char *out, size_t size, library_order_t order, bool 
 
 int library_for_each_ordered(library_list_t kind, library_filter_t filter, const char *value, library_order_t order,
 							 library_row_cb cb, void *user) {
-	if (!cb || filter == LIBRARY_FILTER_SEARCH) {
+	if (!cb || filter_is_search(filter)) {
 		return 0; // a search is read through a handle
 	}
 
@@ -2295,7 +2332,7 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 				 "SELECT CAST(year AS TEXT), NULL, NULL FROM MEDIA_TABLE WHERE year > 0 GROUP BY year ORDER BY year");
 	} else if (kind == LIBRARY_LIST_TRACKS) {
 		char order_sql[256];
-		track_order_sql(order_sql, sizeof(order_sql), order, col && value && filter == LIBRARY_FILTER_ALBUM, by_name);
+		track_order_sql(order_sql, sizeof(order_sql), order, col && value ? filter : LIBRARY_FILTER_NONE, by_name);
 		if (col && value) {
 			snprintf(sql, sizeof(sql), "SELECT name, path, artist FROM MEDIA_TABLE WHERE %s ORDER BY %s",
 					 filter_where(filter), order_sql);
@@ -2552,7 +2589,7 @@ static void list_sql(char *sql, size_t size, const char *select, library_list_t 
 
 	if (kind == LIBRARY_LIST_TRACKS) {
 		char order_sql[256];
-		track_order_sql(order_sql, sizeof(order_sql), order, col && value && filter == LIBRARY_FILTER_ALBUM, by_name);
+		track_order_sql(order_sql, sizeof(order_sql), order, col && value ? filter : LIBRARY_FILTER_NONE, by_name);
 		if (col && value) {
 			snprintf(sql, size, "SELECT %s FROM MEDIA_TABLE WHERE %s ORDER BY %s", select, filter_where(filter),
 					 order_sql);
@@ -2728,7 +2765,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 					filter == LIBRARY_FILTER_GENRE || filter == LIBRARY_FILTER_YEAR)));
 	// A search binds the pattern the value becomes, not the value.
 	char pattern[2 * 256 + 3];
-	if (filter == LIBRARY_FILTER_SEARCH) {
+	if (filter_is_search(filter)) {
 		if (!search_pattern(value, pattern, sizeof(pattern))) {
 			free(ix);
 			return NULL;
@@ -3722,6 +3759,25 @@ static int split_word_at(const char *text, const char *p, unsigned separators) {
 		}
 	}
 	return 0;
+}
+
+// guests(x) inside SQL: whoever a track's title says is on it as well, folded
+// like foldcase(). "Work (feat. Drake) [Radio Edit]" answers " drake"; a title
+// that names nobody answers nothing. The word is one an artist tag is split at,
+// and a bracket ends the names.
+static void guests_sql(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
+	const char *title = argc > 0 ? (const char *)sqlite3_value_text(argv[0]) : NULL;
+	char folded[LIBRARY_SORT_KEY_MAX] = "";
+	for (const char *p = title ? title : ""; *p; p++) {
+		int word = split_word_at(title, p, LIBRARY_SPLIT_FEAT);
+		if (word > 0) {
+			char names[LIBRARY_SORT_KEY_MAX];
+			snprintf(names, sizeof(names), "%.*s", (int)strcspn(p + word, "()[]"), p + word);
+			fold_text(names, folded, sizeof(folded));
+			break;
+		}
+	}
+	sqlite3_result_text(ctx, folded, -1, SQLITE_TRANSIENT);
 }
 
 static bool split_symbol(char c, unsigned separators) {
@@ -7739,6 +7795,24 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 	}
 	pthread_mutex_unlock(&db_lock);
 	return total;
+}
+
+bool library_is_artist(const char *name) {
+	if (!name || !name[0]) {
+		return false;
+	}
+
+	pthread_mutex_lock(&db_lock);
+	bool found = false;
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, "SELECT 1 FROM ARTIST_TABLE WHERE artist = ?1 COLLATE listorder LIMIT 1", -1,
+								 &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, name, -1, SQLITE_TRANSIENT);
+		found = sqlite3_step(stmt) == SQLITE_ROW;
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return found;
 }
 
 // ---------------------------------------------------------------------------

@@ -852,6 +852,19 @@ $(BUILD)/test_explicit: $(EXPLICIT_SRC) $(BUILD)/sqlite3_impl.o \
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(EXPLICIT_SRC) $(BUILD)/sqlite3_impl.o $(LDFLAGS) $(LDLIBS)
 
+# What the search page's play and shuffle buttons queue: real library.c and
+# SQLite, no LVGL. The buttons themselves are in `ui`'s test_search_page.
+SEARCHPLAY_SRC = test_searchplay.c $(ROOT)/src/system/library/library.c \
+                 $(ROOT)/src/system/core/config.c $(ROOT)/src/system/core/utils.c
+.PHONY: searchplay
+searchplay: $(BUILD)/test_searchplay
+	$(BUILD)/test_searchplay
+
+$(BUILD)/test_searchplay: $(SEARCHPLAY_SRC) $(BUILD)/sqlite3_impl.o \
+                          $(ROOT)/src/system/library/library.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SEARCHPLAY_SRC) $(BUILD)/sqlite3_impl.o $(LDFLAGS) $(LDLIBS)
+
 # The album grid's arithmetic: the four covers that fill the V1's 240x320
 # panel, and the same rules on the wide boards. No LVGL, no library: plain C.
 .PHONY: albumgrid

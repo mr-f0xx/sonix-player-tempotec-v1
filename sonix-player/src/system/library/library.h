@@ -291,6 +291,16 @@ typedef enum {
 	// way library_search() matches. For the handles below only.
 	LIBRARY_FILTER_SEARCH,
 	LIBRARY_FILTER_YEAR,
+	// What the albums and the artists of such a search come to as tracks: the
+	// tracks on the albums found, and everything the artists found are on --
+	// a guest spot included, whether the artist tag credits it ("A feat. B") or
+	// only the title does ("Song (feat. B)"). For LIBRARY_LIST_TRACKS, through
+	// the handles below only.
+	//
+	// The numbers are on the card, with a queue saved as its query
+	// (library_queue_save_query): a new filter goes at the end.
+	LIBRARY_FILTER_SEARCH_ALBUMS,
+	LIBRARY_FILTER_SEARCH_ARTISTS,
 } library_filter_t;
 
 // Streams the whole result set, sorted by the collation, one row per call:
@@ -595,6 +605,12 @@ typedef enum {
 } library_search_type_t;
 typedef void (*library_search_cb_t)(library_search_type_t type, const char *name, const char *path, void *user);
 int library_search(const char *query, int per_category, library_search_cb_t cb, void *user);
+
+// Whether an artist goes by exactly this name, compared the way the lists are
+// ordered: "bjork" is Björk, and "beatles" The Beatles while articles are
+// skipped. How the search page tells a query that names an artist from one
+// that only appears in some names.
+bool library_is_artist(const char *name);
 
 // Manual lyrics correction in milliseconds (positive shows words sooner).
 // Missing entries read as zero; saving zero removes the correction.

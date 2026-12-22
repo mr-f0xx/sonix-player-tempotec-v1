@@ -114,7 +114,7 @@
 
 - **Sorting across alphabets** - a collation that groups by script, folds case and accents, and skips leading articles unless you turn that off.
 - **A–Z strip** - shown when scrolling a list.
-- **Search** across tracks, albums and artists.
+- **Search** across tracks, albums and artists. While the results stand, the title row plays the list on screen: in one tap, or shuffled. What is played is what is listed -- the titles, the tracks of the albums, or everything the artists are on -- so an artist search covers the record with a guest spot on it, whether the tag credits it ("A feat. B") or only the title does ("The Song (feat. A)"). An artist's own name opens on the artists list and only on that search; a search after it opens where it would have anyway.
 - **Albums with the same name stay apart** - an album is its name and whose it is: the album artist, the artist when there is none, and the folder when there is neither.
 - **Quality badges** under a title: lossy, CD, Hi-Fi, DSD.
 - **Explicit tracks are marked** with 🅴 in lists and on the now-playing title. The flag comes from the file's own iTunes advisory tag on M4A/AAC and M4A/ALAC (`rtng`, or a `----:ITUNESADVISORY` freeform tag): `1` (and the older `4`) marks it, `0` and `2` do not. A track marks its album as well, so a record with one explicit song is marked wherever its name appears. The name itself is never changed -- sorting, searching and opening the record still use the tag text.

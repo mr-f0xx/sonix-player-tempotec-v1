@@ -8,7 +8,11 @@
  * - the results viewport left below it: at least two whole rows, where the
  *   old 76-px rows under the old header held barely one and a half,
  * - the rows at the library lists' geometry (44 px tall, pitch 49),
- * - the pills switching categories and repainting to the accent.
+ * - the pills switching categories and repainting to the accent,
+ * - the play and shuffle buttons in the title row: there only while there is a
+ *   list to play, clear of the title and of each other, and each queueing the
+ *   list on screen,
+ * - which list a search opens on, an artist's name being the exception.
  *
  * SONIX_SEARCH_SNAPSHOTS=<prefix> also writes <prefix>-<tag>.ppm for each
  * state, the way the album grid and charging tests do.
@@ -26,6 +30,7 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/settings/musicsettings.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -41,6 +46,7 @@
 
 #define W 240
 #define H 320
+#define PADDING 6
 
 /*
  * The page's geometry as search.c builds it. These are the numbers the
@@ -130,11 +136,6 @@ bool coverloader_take(int slot, cover_image_t *out, bool *finished) {
 void cover_free(cover_image_t *img) { (void)img; }
 
 void device_state_queue_changed(void) {}
-bool device_state_play_index(library_index_t *ix, int start_index) {
-	(void)start_index;
-	library_index_close(ix);
-	return false;
-}
 
 bool playlist_insert_next(const char *path) { (void)path; return false; }
 int playlists_for_each(playlists_name_cb_t cb, void *user) {
@@ -161,10 +162,16 @@ bool playlists_remove_track(const char *name, const char *track_path) {
 
 struct library_index {
 	library_list_t kind;
+	library_filter_t filter;
+	library_order_t order;
+	char value[64];
 	int count;
 };
 
 #define TRACK_COUNT 11
+// What the one album and the one artist come to as tracks.
+#define ALBUM_TRACKS 9
+#define ARTIST_TRACKS 40
 
 static const char *const TRACK_TITLES[TRACK_COUNT] = {
 	"Thug's Mansion", "Thugger Interlude", "Hugged Out",	 "Hugs & Kisses",  "Thugz Mansion",
@@ -183,24 +190,53 @@ static const char *const TRACK_ARTISTS[TRACK_COUNT] = {
 
 bool library_is_open(void) { return true; }
 
+static bool library_emptied; // a scan that took every track away
+static bool library_moved;	 // the handles out there are from before a scan
+static int handles;			 // handles open, for the ones a press must not leak
+
 library_index_t *library_index_open(library_list_t kind, library_filter_t filter, const char *value,
 									library_order_t order, bool desc) {
-	(void)filter;
-	(void)value;
-	(void)order;
-	(void)desc;
+	assert(!desc);
 	library_index_t *ix = calloc(1, sizeof(*ix));
+	handles++;
 	ix->kind = kind;
-	ix->count = kind == LIBRARY_LIST_TRACKS ? TRACK_COUNT : (kind == LIBRARY_LIST_ALBUMS ? ALBUM_COUNT : ARTIST_COUNT);
+	ix->filter = filter;
+	ix->order = order;
+	snprintf(ix->value, sizeof(ix->value), "%s", value);
+	switch (filter) {
+	case LIBRARY_FILTER_SEARCH_ALBUMS:
+		assert(kind == LIBRARY_LIST_TRACKS);
+		ix->count = ALBUM_TRACKS;
+		break;
+	case LIBRARY_FILTER_SEARCH_ARTISTS:
+		assert(kind == LIBRARY_LIST_TRACKS);
+		ix->count = ARTIST_TRACKS;
+		break;
+	default:
+		assert(filter == LIBRARY_FILTER_SEARCH);
+		ix->count =
+			kind == LIBRARY_LIST_TRACKS ? TRACK_COUNT : (kind == LIBRARY_LIST_ALBUMS ? ALBUM_COUNT : ARTIST_COUNT);
+		break;
+	}
+	if (library_emptied) {
+		ix->count = 0;
+	}
 	return ix;
 }
 
-void library_index_close(library_index_t *ix) { free(ix); }
+void library_index_close(library_index_t *ix) {
+	handles -= ix != NULL;
+	free(ix);
+}
 int library_index_count(const library_index_t *ix) { return ix ? ix->count : 0; }
-bool library_index_stale(const library_index_t *ix) { (void)ix; return false; }
+bool library_index_stale(const library_index_t *ix) { (void)ix; return library_moved; }
+
+// "hugo" is the one artist's whole name; "hug" is only a piece of it.
+bool library_is_artist(const char *name) { return strcmp(name, "hugo") == 0; }
 
 library_index_t *library_index_clone(const library_index_t *ix) {
 	library_index_t *c = calloc(1, sizeof(*c));
+	handles++;
 	if (ix) {
 		*c = *ix;
 	}
@@ -241,6 +277,32 @@ int library_index_window(const library_index_t *ix, int offset, int count, libra
 void library_album_title(const char *value, char *out, size_t size) {
 	snprintf(out, size, "%s", value ? value : "");
 }
+
+/* ---- the queue: what a press handed over, and in which mode --------------- */
+
+static bool endless_shuffle;
+bool musicsettings_endless_shuffle(void) { return endless_shuffle; }
+
+static playback_mode_t mode = PLAYBACK_MODE_REPEAT_ALL;
+void playlist_set_mode(playback_mode_t new_mode) { mode = new_mode; }
+
+static struct {
+	int count; // how many queues have been started
+	struct library_index ix;
+	int start;
+	playback_mode_t mode; // as it stood when the queue was dealt
+} played;
+
+bool device_state_play_index(library_index_t *ix, int start_index) {
+	assert(ix && start_index >= 0 && start_index < ix->count);
+	played.count++;
+	played.ix = *ix;
+	played.start = start_index;
+	played.mode = mode;
+	library_index_close(ix);
+	return true;
+}
+
 bool library_track_explicit(const char *path) { (void)path; return false; }
 bool library_album_explicit(const char *value) { (void)value; return false; }
 bool library_fav_contains(const char *path) { (void)path; return false; }
@@ -312,6 +374,61 @@ static lv_obj_t *find_image_src(lv_obj_t *root, const lv_image_dsc_t *src) {
 }
 
 static bool is_button(lv_obj_t *obj) { return lv_obj_check_type(obj, &lv_button_class); }
+
+/* The button wearing a glyph. */
+static lv_obj_t *button_with(const lv_image_dsc_t *glyph) {
+	lv_obj_t *icon = find_image_src(search_screen, glyph);
+	assert(icon);
+	lv_obj_t *button = lv_obj_get_parent(icon);
+	assert(is_button(button));
+	return button;
+}
+
+static void press(lv_obj_t *button) {
+	assert(!lv_obj_is_hidden(button));
+	lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+	lv_obj_update_layout(search_screen);
+}
+
+/* Types the query and presses the keyboard's accent key, which is what the
+ * page's search callback hangs off. */
+static void search_for(const char *query) {
+	lv_textarea_set_text(find_textarea(search_screen), query);
+	lv_obj_send_event(button_with(&icon_search), LV_EVENT_CLICKED, NULL);
+	lv_obj_update_layout(search_screen);
+}
+
+/* A press on play or shuffle, and the queue it has to have started: which
+ * tracks, in which mode. Then back to the page, whose hits are still there. */
+static void press_plays(lv_obj_t *button, library_filter_t filter, library_order_t order, int count,
+						playback_mode_t wanted_mode) {
+	int before = played.count;
+	int held = handles;
+	press(button);
+	assert(played.count == before + 1);
+	assert(played.ix.kind == LIBRARY_LIST_TRACKS);
+	assert(played.ix.filter == filter && played.ix.order == order && played.ix.count == count);
+	assert(strcmp(played.ix.value, lv_textarea_get_text(find_textarea(search_screen))) == 0);
+	assert(played.mode == wanted_mode);
+	assert(wanted_mode != PLAYBACK_MODE_NORMAL || played.start == 0);
+	assert(handles == held);
+	assert(lv_screen_active() == player_screen);
+	lv_screen_load(search_screen);
+	lv_obj_send_event(search_screen, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_update_layout(search_screen);
+}
+
+/* Which list is on screen: the pill wearing the accent. */
+static int list_on_screen(lv_obj_t *pills) {
+	int on = -1;
+	for (int i = 0; i < 3; i++) {
+		if (lv_color_eq(lv_obj_get_style_bg_color(lv_obj_get_child(pills, i), 0), theme()->accent)) {
+			assert(on < 0);
+			on = i;
+		}
+	}
+	return on;
+}
 
 /* The pills row: a direct child of the screen holding exactly three buttons. */
 static lv_obj_t *pills_at(lv_obj_t *screen, int32_t y) {
@@ -402,11 +519,12 @@ int main(int argc, char **argv) {
 	gui_config_t cfg = {
 		.screen_width = W,
 		.screen_height = H,
-		.padding = 6,
+		.padding = PADDING,
 		.top_bar_height = 24,
 		.sd_root_path = dir,
 	};
 
+	player_screen = lv_obj_create(NULL);
 	search_init(&cfg);
 	lv_screen_load(search_screen);
 	// Sent again by hand so the page's load path runs whether or not the
@@ -442,13 +560,12 @@ int main(int argc, char **argv) {
 			(int)FIELD_H);
 	assert(gap_top == gap_bottom || gap_top == gap_bottom + 1 || gap_top + 1 == gap_bottom);
 
-	// Type the query and press the keyboard's accent key, which is what the
-	// page's search callback hangs off.
-	lv_textarea_set_text(field, "hug");
-	lv_obj_t *accept = find_image_src(search_screen, &icon_search);
-	assert(accept && is_button(lv_obj_get_parent(accept)));
-	lv_obj_send_event(lv_obj_get_parent(accept), LV_EVENT_CLICKED, NULL);
-	lv_obj_update_layout(search_screen);
+	// Nothing found yet, so nothing to play.
+	lv_obj_t *play = button_with(&icon_circle_play);
+	lv_obj_t *shuffle = button_with(&icon_shuffle);
+	assert(lv_obj_is_hidden(play) && lv_obj_is_hidden(shuffle));
+
+	search_for("hug");
 
 	// The header, now with results under it: pills at their glyph-and-count
 	// height, and a results viewport that runs to the bottom of the panel
@@ -501,6 +618,19 @@ int main(int argc, char **argv) {
 	assert(find_label(row0, TRACK_TITLES[0]));
 	assert(find_label(row1, TRACK_TITLES[1]));
 
+	// The two buttons, on the title's row: shuffle in the corner, play beside
+	// it, and the title stopping short of both.
+	assert(!lv_obj_is_hidden(play) && !lv_obj_is_hidden(shuffle));
+	lv_obj_t *title = settingsrow_page_title(search_screen);
+	lv_area_t title_area, play_area, shuffle_area;
+	lv_obj_get_coords(title, &title_area);
+	lv_obj_get_coords(play, &play_area);
+	lv_obj_get_coords(shuffle, &shuffle_area);
+	assert(shuffle_area.x2 == W - PADDING - 1);
+	assert(title_area.x2 < play_area.x1 && play_area.x2 < shuffle_area.x1);
+	assert(play_area.y1 == shuffle_area.y1 && play_area.y1 >= cfg.top_bar_height);
+	assert(play_area.y2 < field_area.y1 && shuffle_area.y2 < field_area.y1);
+
 	dump_snapshot(search_screen, "tracks");
 
 	// The third pill: the artists list takes the screen, the tracks pill
@@ -515,5 +645,77 @@ int main(int argc, char **argv) {
 
 	printf("PASS search page layout (field %d, pills %d, rows %d/%d, viewport %d)\n", FIELD_H, PILLS_H, ROW_H,
 		   ROW_PITCH, results_h);
+
+	// What the buttons play is the list on screen. Here, everything the artist
+	// is on, asked of the library as tracks.
+	press_plays(shuffle, LIBRARY_FILTER_SEARCH_ARTISTS, LIBRARY_ORDER_ALBUM, ARTIST_TRACKS, PLAYBACK_MODE_SHUFFLE);
+	assert(list_on_screen(pills) == 2); // and back on the same list
+	press_plays(play, LIBRARY_FILTER_SEARCH_ARTISTS, LIBRARY_ORDER_ALBUM, ARTIST_TRACKS, PLAYBACK_MODE_NORMAL);
+
+	press(lv_obj_get_child(pills, 1));
+	press_plays(play, LIBRARY_FILTER_SEARCH_ALBUMS, LIBRARY_ORDER_ALBUM, ALBUM_TRACKS, PLAYBACK_MODE_NORMAL);
+
+	// The titles in the order they are listed, and the shuffle that comes
+	// round again when that is the one chosen in the settings.
+	press(lv_obj_get_child(pills, 0));
+	press_plays(play, LIBRARY_FILTER_SEARCH, LIBRARY_ORDER_DEFAULT, TRACK_COUNT, PLAYBACK_MODE_NORMAL);
+	endless_shuffle = true;
+	press_plays(shuffle, LIBRARY_FILTER_SEARCH, LIBRARY_ORDER_DEFAULT, TRACK_COUNT, PLAYBACK_MODE_SHUFFLE_REPEAT);
+	endless_shuffle = false;
+
+	// A shuffle does not always open on the same track.
+	bool varied = false;
+	int first = played.start;
+	for (int i = 0; i < 50 && !varied; i++) {
+		press_plays(shuffle, LIBRARY_FILTER_SEARCH, LIBRARY_ORDER_DEFAULT, TRACK_COUNT, PLAYBACK_MODE_SHUFFLE);
+		varied = played.start != first;
+	}
+	assert(varied);
+
+	// Titles found before a scan: their handle is no good, so the library is
+	// asked again rather than handed it.
+	library_moved = true;
+	press_plays(shuffle, LIBRARY_FILTER_SEARCH, LIBRARY_ORDER_DEFAULT, TRACK_COUNT, PLAYBACK_MODE_SHUFFLE);
+	library_moved = false;
+	printf("PASS play and shuffle queue the list on screen\n");
+
+	// Which list a search opens on: the one last looked at, except that an
+	// artist's whole name opens on the artists, and the search after that is
+	// back where it was.
+	assert(list_on_screen(pills) == 0);
+	search_for("hugo");
+	assert(list_on_screen(pills) == 2);
+	search_for("hug");
+	assert(list_on_screen(pills) == 0);
+	press(lv_obj_get_child(pills, 1));
+	search_for("hugo");
+	assert(list_on_screen(pills) == 2);
+	search_for("hug");
+	assert(list_on_screen(pills) == 1);
+	printf("PASS an artist's name opens on the artists, for that search only\n");
+
+	// The tracks gone from the card between the search and the press: nothing
+	// starts, the mode is left alone, and the page says there is nothing.
+	library_emptied = true;
+	mode = PLAYBACK_MODE_REPEAT_ALL;
+	int before = played.count;
+	press(shuffle);
+	assert(played.count == before && mode == PLAYBACK_MODE_REPEAT_ALL);
+	assert(lv_screen_active() == search_screen);
+	assert(!lv_obj_is_hidden(find_label(search_screen, tr("no_results"))));
+	assert(lv_obj_is_hidden(play) && lv_obj_is_hidden(shuffle));
+	library_emptied = false;
+
+	// And they go with the results they were for: a query being changed has no
+	// list behind it yet, and neither has one wiped with the x.
+	search_for("hug");
+	assert(!lv_obj_is_hidden(play) && !lv_obj_is_hidden(shuffle));
+	lv_textarea_set_text(field, "hugs");
+	assert(lv_obj_is_hidden(play) && lv_obj_is_hidden(shuffle));
+	search_for("hug");
+	press(button_with(&icon_clear));
+	assert(lv_obj_is_hidden(play) && lv_obj_is_hidden(shuffle));
+	assert(handles == 0);
+	printf("PASS no list, no buttons\n");
 	return 0;
 }
