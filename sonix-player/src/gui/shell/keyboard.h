@@ -48,6 +48,10 @@ void keyboard_reset(keyboard_t *kb);
 // keyboard in the player. Call when the setting changes.
 void keyboard_refresh_type(void);
 
+// Rereads [other] keyboard_flat and switches every keyboard between rounded key
+// cards and flat, square edge-to-edge tiles. Call when the setting changes.
+void keyboard_refresh_style(void);
+
 // The same for the alphabets: every keyboard is laid out again, and one typing
 // in a layout that has just been taken out of use goes back to the default.
 // Call when the keyboard-language page changes the lists.

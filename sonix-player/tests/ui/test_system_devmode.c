@@ -98,7 +98,8 @@ bool player_sheet_drag_active(void) { return false; }
 bool switcher_back_drag_active(void) { return false; }
 void switcher_attach_back_gesture(lv_obj_t *screen) { (void)screen; }
 void switcher_mark_fresh_start(lv_obj_t *screen) { (void)screen; }
-void switch_screen_cb(lv_event_t *e) { (void)e; }
+static lv_obj_t *captured_screen;
+void switch_screen_cb(lv_event_t *e) { captured_screen = lv_event_get_user_data(e); }
 void gui_notify_popup(const char *text) { (void)text; }
 void gui_notify_popup_long(const char *text) { (void)text; }
 
@@ -146,7 +147,9 @@ bool read_battery_charging(void) { return false; }
 
 void timeset_show(void) {}
 void language_bind_menu_row(lv_obj_t *row) { (void)row; }
+static int kb_style_refresh_calls;
 void keyboard_refresh_type(void) {}
+void keyboard_refresh_style(void) { kb_style_refresh_calls++; }
 void volumesteprow_build(lv_obj_t *parent) { (void)parent; }
 bool headset_controls_enabled(void) { return false; }
 void headset_set_controls_enabled(bool enabled) { (void)enabled; }
@@ -426,6 +429,31 @@ int main(int argc, char **argv) {
 		// Verify live translations and layout across all 12 languages, 5 themes and large text.
 		lv_screen_load(systempage_screen);
 		check_all_languages_and_themes(lang_dir, devmode_card, devmode_label, devmode_switch);
+
+		// Verify Settings -> More -> Flat square keys toggle persistence & 12-language fit.
+		lv_obj_t *more_row = find_row_by_label(settings_screen, "more");
+		captured_screen = NULL;
+		lv_obj_send_event(more_row, LV_EVENT_CLICKED, NULL);
+		assert(captured_screen != NULL);
+		lv_obj_t *other_screen = captured_screen;
+		lv_screen_load(other_screen);
+		lv_obj_t *flat_card = find_row_by_label(other_screen, "settings_keyboard_flat");
+		lv_obj_t *flat_label = lv_obj_get_child(flat_card, 0);
+		lv_obj_t *flat_sw = lv_obj_get_child(flat_card, 1);
+		assert(!lv_obj_has_state(flat_sw, LV_STATE_CHECKED));
+		int before_calls = kb_style_refresh_calls;
+		toggle_switch(flat_sw, true);
+		assert(kb_style_refresh_calls == before_calls + 1);
+		config_init(cfg_path);
+		assert(config_get_int("other", "keyboard_flat", 0) == 1);
+		toggle_switch(flat_sw, false);
+		assert(kb_style_refresh_calls == before_calls + 2);
+		config_init(cfg_path);
+		assert(config_get_int("other", "keyboard_flat", 1) == 0);
+		for (int kind = 0; kind < THEME_KIND_COUNT; kind++) {
+			theme_set_kind((theme_kind_t)kind);
+			check_toggle_geometry(other_screen, flat_card, flat_label, flat_sw);
+		}
 
 		printf("PASS system developer mode: toggle on/off, Settings visibility, scroll clamp, 5-tap sync, 12 languages, 5 themes\n");
 	}
