@@ -1793,23 +1793,12 @@ static void run_mapped_action(keymap_button_t button) {
 }
 
 static void handle_key_press(const char *node, int code, bool headset) {
-	// Video player active: next/prev seek, play/pause toggles. Volume keys
-	// fall through to normal volume handling.
+	// In video mode transport actions have video-specific meanings (next and
+	// previous seek rather than changing the music queue). Resolve the side
+	// button's effective mapping first, though: the second tap of a double-click
+	// temporarily overrides Play with Back, and must not be swallowed by the
+	// raw KEY_PLAYPAUSE case below.
 	if (videoplayer_is_active()) {
-		switch (code) {
-		case KEY_PLAYPAUSE:
-			videoplayer_toggle_pause();
-			return;
-		case KEY_NEXTSONG:
-			videoplayer_seek(30.0);
-			return;
-		case KEY_PREVIOUSSONG:
-			videoplayer_seek(-30.0);
-			return;
-		default:
-			break;
-		}
-		// Side buttons mapped through keymap: check for play/seek actions.
 		if (!headset) {
 			keymap_button_t button = keymap_button_for_code(code);
 			if (button != KEYMAP_BTN_COUNT) {
@@ -1823,9 +1812,29 @@ static void handle_key_press(const char *node, int code, bool headset) {
 				case KEYMAP_ACTION_PREV:
 					videoplayer_seek(-30.0);
 					return;
+				case KEYMAP_ACTION_BACK:
+			case KEYMAP_ACTION_HOME:
+			case KEYMAP_ACTION_PLAYER:
+					run_mapped_action(button);
+					return;
 				default:
 					break;
 				}
+			}
+		} else {
+			// The inline remote isn't remapped; retain its transport behaviour.
+			switch (code) {
+			case KEY_PLAYPAUSE:
+				videoplayer_toggle_pause();
+				return;
+			case KEY_NEXTSONG:
+				videoplayer_seek(30.0);
+				return;
+			case KEY_PREVIOUSSONG:
+				videoplayer_seek(-30.0);
+				return;
+			default:
+				break;
 			}
 		}
 		// Fall through for unhandled keys (volume, power, etc.)
