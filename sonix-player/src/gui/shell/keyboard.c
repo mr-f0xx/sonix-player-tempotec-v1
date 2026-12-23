@@ -97,6 +97,9 @@ struct keyboard_s {
 	lv_obj_t *tray;
 	lv_obj_t *field;
 
+	int width;
+	int height;
+
 	// The height of one key row in the tray: the caps have to fit it. The
 	// number-mode T9 caps choose one or two lines by it (see
 	// KB_T9_CAPS_TWO_LINE_MIN_H).
@@ -106,6 +109,10 @@ struct keyboard_s {
 	// keyboard_fit_accept_text() must not go below, so a page which asks for
 	// the fit never ends up with a narrower "ok" than the one it had.
 	int wide_key_w;
+
+	const lv_image_dsc_t *accept_icon;
+	lv_obj_t *accept_glyph;
+	lv_obj_t *t9_accept_glyph;
 
 	// The two panels inside the tray: only one is visible, per
 	// [other] keyboard_t9 (see keyboard_refresh_type).
@@ -201,15 +208,26 @@ static void kb_register_refresh(void) {
 	}
 }
 
+static bool kb_is_flat(void) {
+	return config_get_int("other", "keyboard_flat", 0) != 0;
+}
+
 // The tray the keys sit on. In the light theme both the page and the cards are
 // near-white, so keys built straight out of those styles would be white on
-// white -- they have to sit on something darker.
-static lv_color_t kb_tray_color(void) {
+// white -- they have to sit on something darker. In flat-key mode the tray only
+// shows through as the hairline grid between square tiles, so OLED draws a dark
+// RGB565-clean divider and custom/warm palettes use their own panel ground.
+static lv_color_t kb_tray_color(bool flat) {
 	if (theme_is_oled()) {
-		return theme()->screen_bg; // OLED fills nothing grey
+		return flat ? lv_color_make(32, 32, 32) : theme()->screen_bg;
 	}
 	if (theme_is_liquid_glass()) {
 		return theme()->panel; // the dark glass ground, drawn semi-transparent
+	}
+	if (flat && (theme_is_amber_on_black() || theme_get_kind() == THEME_KIND_CUSTOM)) {
+		if (!lv_color_eq(theme()->panel, theme()->surface)) {
+			return theme()->panel;
+		}
 	}
 	return theme()->dark ? lv_color_make(22, 22, 22) : lv_color_make(206, 209, 216);
 }
@@ -958,7 +976,14 @@ static void kb_fit_accept_icon(keyboard_t *kb, lv_obj_t *icon, const lv_image_ds
 	int source_h = (int)glyph->header.h;
 	int source_side = LV_MAX(source_w, source_h);
 	int box_side = kb->row_h - 6;
-	if (source_side <= 0 || box_side <= 0 || source_side <= box_side) {
+	if (source_side <= 0 || box_side <= 0) {
+		return;
+	}
+	if (source_side <= box_side) {
+		lv_obj_set_size(icon, source_w, source_h);
+		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+		lv_image_set_scale(icon, LV_SCALE_NONE);
+		lv_obj_center(icon);
 		return;
 	}
 
@@ -967,6 +992,114 @@ static void kb_fit_accept_icon(keyboard_t *kb, lv_obj_t *icon, const lv_image_ds
 	lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
 	lv_image_set_scale(icon, (uint32_t)(LV_SCALE_NONE * box_side / source_side));
 	lv_obj_center(icon);
+}
+
+static void kb_style_key(lv_obj_t *btn, bool flat) {
+	if (flat) {
+		lv_obj_set_style_radius(btn, 0, 0);
+		lv_obj_set_style_radius(btn, 0, LV_STATE_PRESSED);
+		lv_obj_set_style_shadow_width(btn, 0, 0);
+		lv_obj_set_style_shadow_opa(btn, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_outline_width(btn, 0, 0);
+		lv_obj_set_style_outline_width(btn, 0, LV_STATE_PRESSED);
+		lv_obj_set_style_bg_grad_dir(btn, LV_GRAD_DIR_NONE, 0);
+	} else {
+		lv_obj_set_style_radius(btn, 10, 0);
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_RADIUS, LV_STATE_PRESSED);
+		lv_obj_set_style_shadow_width(btn, 2, 0);
+		lv_obj_set_style_shadow_opa(btn, LV_OPA_20, 0);
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_OUTLINE_WIDTH, 0);
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_OUTLINE_WIDTH, LV_STATE_PRESSED);
+		lv_obj_remove_local_style_prop(btn, LV_STYLE_BG_GRAD_DIR, 0);
+	}
+}
+
+static void kb_style_panel_rows(lv_obj_t *panel, bool flat, int row_h, int rem, int gap) {
+	if (!panel) {
+		return;
+	}
+	lv_obj_set_style_pad_gap(panel, flat ? gap : 7, 0);
+	lv_obj_set_flex_align(panel, flat ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_SPACE_EVENLY,
+						  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	uint32_t row_count = lv_obj_get_child_count(panel);
+	for (uint32_t r = 0; r < row_count; r++) {
+		lv_obj_t *row = lv_obj_get_child(panel, (int32_t)r);
+		int h = flat ? (row_h + ((int)r < rem ? 1 : 0)) : row_h;
+		lv_obj_set_height(row, h);
+		lv_obj_set_style_pad_all(row, flat ? 0 : 2, 0);
+		lv_obj_set_style_pad_gap(row, flat ? gap : 6, 0);
+
+		uint32_t key_count = lv_obj_get_child_count(row);
+		for (uint32_t k = 0; k < key_count; k++) {
+			kb_style_key(lv_obj_get_child(row, (int32_t)k), flat);
+		}
+	}
+}
+
+static void kb_style_popup(lv_obj_t *popup, bool flat, lv_color_t border) {
+	if (!popup) {
+		return;
+	}
+	if (flat) {
+		lv_obj_set_style_radius(popup, 0, 0);
+		lv_obj_set_style_shadow_width(popup, 0, 0);
+		lv_obj_set_style_shadow_opa(popup, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_outline_width(popup, 0, 0);
+		lv_obj_set_style_bg_grad_dir(popup, LV_GRAD_DIR_NONE, 0);
+		lv_obj_set_style_border_width(popup, 1, 0);
+		lv_obj_set_style_border_color(popup, border, 0);
+		lv_obj_set_style_border_opa(popup, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_set_style_radius(popup, 12, 0);
+		lv_obj_set_style_shadow_width(popup, 14, 0);
+		lv_obj_set_style_shadow_opa(popup, LV_OPA_30, 0);
+		lv_obj_set_style_border_width(popup, 0, 0);
+		lv_obj_remove_local_style_prop(popup, LV_STYLE_OUTLINE_WIDTH, 0);
+		lv_obj_remove_local_style_prop(popup, LV_STYLE_BG_GRAD_DIR, 0);
+	}
+}
+
+static void kb_apply_style(keyboard_t *kb, bool flat) {
+	if (!kb || !kb->tray) {
+		return;
+	}
+
+	int gap = kb->width < 320 ? 1 : 2;
+	int avail_h = flat ? LV_MAX(4, kb->height - 4 * gap) : (kb->height - 16 - 3 * 7);
+	int row_h = avail_h / 4;
+	int rem = flat ? (avail_h - 4 * row_h) : 0;
+	lv_color_t tray_col = kb_tray_color(flat);
+
+	kb->row_h = row_h;
+
+	lv_obj_set_style_bg_color(kb->tray, tray_col, 0);
+	lv_obj_set_style_bg_opa(kb->tray, kb_tray_opa(), 0);
+	if (flat) {
+		lv_obj_set_style_pad_top(kb->tray, gap, 0);
+		lv_obj_set_style_pad_bottom(kb->tray, 0, 0);
+		lv_obj_set_style_pad_left(kb->tray, 0, 0);
+		lv_obj_set_style_pad_right(kb->tray, 0, 0);
+		lv_obj_set_style_pad_gap(kb->tray, 0, 0);
+	} else {
+		lv_obj_set_style_pad_all(kb->tray, 8, 0);
+		lv_obj_set_style_pad_gap(kb->tray, 7, 0);
+	}
+
+	kb_style_panel_rows(kb->qwerty, flat, row_h, rem, gap);
+	kb_style_panel_rows(kb->t9, flat, row_h, rem, gap);
+
+	kb_style_popup(kb->preview, flat, tray_col);
+	kb_style_popup(kb->variants, flat, tray_col);
+	for (int i = 0; i < KB_LAYOUT_MAX_VARIANTS; i++) {
+		if (kb->variant_cell[i]) {
+			lv_obj_set_style_radius(kb->variant_cell[i], flat ? 0 : 8, 0);
+		}
+	}
+
+	kb_fit_accept_icon(kb, kb->accept_glyph, kb->accept_icon);
+	kb_fit_accept_icon(kb, kb->t9_accept_glyph, kb->accept_icon);
+	kb_refresh_caps(kb);
 }
 
 // Letter keys carry the preview bubble; the control keys (shift, delete, 123,
@@ -980,6 +1113,8 @@ static void kb_attach_preview(lv_obj_t *btn, key_ref_t *ref) {
 // The accent bits, the tray and every caret re-read the palette after a
 // theme/colour switch, for every keyboard and every field that exists.
 static void kb_refresh_theme(void) {
+	bool flat = kb_is_flat();
+	lv_color_t tray_col = kb_tray_color(flat);
 	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
 		if (kb->accept_btn) {
 			lv_obj_set_style_bg_color(kb->accept_btn, theme()->accent, 0);
@@ -988,8 +1123,16 @@ static void kb_refresh_theme(void) {
 			lv_obj_set_style_bg_color(kb->t9_accept_btn, theme()->accent, 0);
 		}
 		if (kb->tray) {
-			lv_obj_set_style_bg_color(kb->tray, kb_tray_color(), 0);
+			lv_obj_set_style_bg_color(kb->tray, tray_col, 0);
 			lv_obj_set_style_bg_opa(kb->tray, kb_tray_opa(), 0);
+		}
+		if (flat) {
+			if (kb->preview) {
+				lv_obj_set_style_border_color(kb->preview, tray_col, 0);
+			}
+			if (kb->variants) {
+				lv_obj_set_style_border_color(kb->variants, tray_col, 0);
+			}
 		}
 		kb_refresh_caps(kb);
 	}
@@ -1015,11 +1158,16 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	}
 	kb->field = field;
 	kb->host = parent;
+	kb->width = width;
+	kb->height = height;
+	kb->accept_icon = accept_icon;
+
+	bool flat = kb_is_flat();
 
 	kb->tray = lv_obj_create(parent);
 	lv_obj_set_size(kb->tray, width, height);
 	lv_obj_align(kb->tray, LV_ALIGN_BOTTOM_MID, 0, 0);
-	lv_obj_set_style_bg_color(kb->tray, kb_tray_color(), 0);
+	lv_obj_set_style_bg_color(kb->tray, kb_tray_color(flat), 0);
 	lv_obj_set_style_bg_opa(kb->tray, kb_tray_opa(), 0);
 	lv_obj_set_style_border_width(kb->tray, 0, 0);
 	lv_obj_set_style_radius(kb->tray, 0, 0);
@@ -1096,6 +1244,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_color(kb->accept_btn, theme()->accent, 0);
 	if (accept_icon) {
 		lv_obj_t *glyph = kb_key_icon(kb->accept_btn, accept_icon);
+		kb->accept_glyph = glyph;
 		kb_fit_accept_icon(kb, glyph, accept_icon);
 		lv_obj_set_style_image_recolor(glyph, theme_on_accent(), 0);
 	} else {
@@ -1119,14 +1268,13 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_flex_align(kb->t9, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	kb->t9_last_key = -1;
-	int t9_key_w = (width - 16 - 2 * 6) / 3;
 	for (int r = 0; r < 3; r++) {
 		lv_obj_t *trow = kb_make_row(kb->t9, row_h);
 		for (int c = 0; c < 3; c++) {
 			int k = r * 3 + c;
 			kb->t9_refs[k].kb = kb;
 			kb->t9_refs[k].index = k;
-			lv_obj_t *btn = kb_make_key(trow, t9_key_w, kb_t9_key_cb, &kb->t9_refs[k]);
+			lv_obj_t *btn = kb_make_key(trow, 0, kb_t9_key_cb, &kb->t9_refs[k]);
 			kb->t9_label[k] = lv_label_create(btn);
 			lv_obj_add_style(kb->t9_label[k], &theme_style_text, 0);
 			lv_obj_set_style_text_font(kb->t9_label[k], &font_ui_20, 0);
@@ -1154,6 +1302,7 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	lv_obj_set_style_bg_color(kb->t9_accept_btn, theme()->accent, 0);
 	if (accept_icon) {
 		lv_obj_t *glyph = kb_key_icon(kb->t9_accept_btn, accept_icon);
+		kb->t9_accept_glyph = glyph;
 		kb_fit_accept_icon(kb, glyph, accept_icon);
 		lv_obj_set_style_image_recolor(glyph, theme_on_accent(), 0);
 	} else {
@@ -1235,6 +1384,9 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 
 	kb->layout = kblayout_default();
 	kb_apply_layout(kb);
+	if (flat) {
+		kb_apply_style(kb, true);
+	}
 
 	// Leaving the page puts the alphabet back to the default. That is what
 	// makes a layout picked from the "123" key temporary: it lasts as long as
@@ -1474,5 +1626,15 @@ void keyboard_refresh_type(void) {
 			lv_obj_set_hidden(kb->qwerty, false);
 		}
 		keyboard_reset(kb);
+	}
+}
+
+// Applies [other] keyboard_flat to every live keyboard: rounded floating key
+// cards when off, flat edge-to-edge square tiles separated by hairline dividers
+// when on.
+void keyboard_refresh_style(void) {
+	bool flat = kb_is_flat();
+	for (keyboard_t *kb = kb_list; kb; kb = kb->next) {
+		kb_apply_style(kb, flat);
 	}
 }

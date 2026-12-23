@@ -25,6 +25,7 @@
 #include "src/gui/board_profile.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/settings/timeset.h"
@@ -410,6 +411,84 @@ int main(int argc, char **argv) {
 	assert(lv_screen_active() == manual);
 	assert(strcmp(lv_textarea_get_text(ssid_field), "") == 0);
 	assert(strcmp(lv_textarea_get_text(psk_field), "") == 0);
+
+	/* Flat, square keyboard buttons: radius 0, shadow 0, outline 0, edge-to-edge
+	 * tiles separated by hairline dividers across QWERTY, T9 and every theme,
+	 * plus freshly created keyboards when keyboard_flat=1 is already set. */
+	{
+		lv_obj_t *p_btn = button_of_label(manual, "p");
+		lv_obj_t *qrow0 = lv_obj_get_parent(p_btn);
+		lv_obj_t *qwerty = lv_obj_get_parent(qrow0);
+		lv_obj_t *tray = lv_obj_get_parent(qwerty);
+		lv_obj_t *t9 = lv_obj_get_child(tray, 1);
+
+		config_set_int("other", "keyboard_flat", 1);
+		keyboard_refresh_style();
+		lv_obj_update_layout(manual);
+		check_within_panel_in(manual, &cfg, "Add hidden network (flat QWERTY)", false);
+
+		lv_obj_t *qfirst = lv_obj_get_child(qrow0, 0);
+		lv_obj_t *qrow3 = lv_obj_get_child(qwerty, 3);
+		assert(lv_obj_get_style_radius(qfirst, LV_PART_MAIN) == 0);
+		assert(lv_obj_get_style_shadow_width(qfirst, LV_PART_MAIN) == 0);
+		assert(lv_obj_get_style_outline_width(qfirst, LV_PART_MAIN) == 0);
+		lv_area_t a_first, a_row0, a_row1, a_row3;
+		lv_obj_get_coords(qfirst, &a_first);
+		lv_obj_get_coords(qrow0, &a_row0);
+		lv_obj_get_coords(lv_obj_get_child(qwerty, 1), &a_row1);
+		lv_obj_get_coords(qrow3, &a_row3);
+		int expected_gap = cfg.screen_width < 320 ? 1 : 2;
+		assert(a_first.x1 == 0);
+		assert(a_row0.x1 == 0 && a_row0.x2 == (int32_t)cfg.screen_width - 1);
+		assert(a_row1.y1 - a_row0.y2 - 1 == expected_gap);
+		assert(a_row3.y2 == (int32_t)cfg.screen_height - 1);
+
+		config_set_int("other", "keyboard_t9", 1);
+		keyboard_refresh_type();
+		lv_obj_update_layout(manual);
+		check_within_panel_in(manual, &cfg, "Add hidden network (flat T9)", false);
+		lv_obj_t *trow0 = lv_obj_get_child(t9, 0);
+		lv_obj_t *tkey0 = lv_obj_get_child(trow0, 0);
+		lv_obj_t *tkey1 = lv_obj_get_child(trow0, 1);
+		lv_obj_t *tkey2 = lv_obj_get_child(trow0, 2);
+		lv_area_t ta0, ta1, ta2;
+		lv_obj_get_coords(tkey0, &ta0);
+		lv_obj_get_coords(tkey1, &ta1);
+		lv_obj_get_coords(tkey2, &ta2);
+		assert(lv_obj_get_style_radius(tkey0, LV_PART_MAIN) == 0);
+		assert(ta0.x1 == 0 && ta2.x2 == (int32_t)cfg.screen_width - 1);
+		assert(ta1.x1 - ta0.x2 - 1 == expected_gap);
+
+		for (int kind = 0; kind < THEME_KIND_COUNT; kind++) {
+			theme_set_kind((theme_kind_t)kind);
+			lv_obj_update_layout(manual);
+			assert(lv_obj_get_style_radius(tkey0, LV_PART_MAIN) == 0);
+			assert(lv_obj_get_style_outline_width(tkey0, LV_PART_MAIN) == 0);
+			check_within_panel_in(manual, &cfg, "Add hidden network (flat theme sweep)", false);
+		}
+		theme_set_kind(THEME_KIND_DARK);
+
+		/* Newly created keyboard while keyboard_flat=1 starts flat & square. */
+		lv_obj_t *tmp_screen = lv_obj_create(NULL);
+		lv_obj_t *tmp_field = lv_textarea_create(tmp_screen);
+		keyboard_t *fresh_kb = keyboard_create(tmp_screen, cfg.screen_width, 144, tmp_field,
+											   &icon_search, NULL, NULL, NULL);
+		assert(fresh_kb != NULL);
+		lv_obj_t *fresh_q = lv_obj_get_child(keyboard_obj(fresh_kb), 0);
+		lv_obj_t *fresh_key = lv_obj_get_child(lv_obj_get_child(fresh_q, 0), 0);
+		assert(lv_obj_get_style_radius(fresh_key, LV_PART_MAIN) == 0);
+		assert(lv_obj_get_style_shadow_width(fresh_key, LV_PART_MAIN) == 0);
+
+		/* Turning flat off restores rounded 10px cards with 2px shadows. */
+		config_set_int("other", "keyboard_flat", 0);
+		keyboard_refresh_style();
+		config_set_int("other", "keyboard_t9", 0);
+		keyboard_refresh_type();
+		lv_obj_update_layout(manual);
+		assert(lv_obj_get_style_radius(qfirst, LV_PART_MAIN) == 10);
+		assert(lv_obj_get_style_shadow_width(qfirst, LV_PART_MAIN) == 2);
+		assert(lv_obj_get_style_radius(fresh_key, LV_PART_MAIN) == 10);
+	}
 
 	/* First-run onboarding opens Wi-Fi, displays its automatic-time prompt and
 	 * keeps a manual-time fallback visible. */
