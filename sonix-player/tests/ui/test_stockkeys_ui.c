@@ -1,6 +1,6 @@
 /*
  * Headless LVGL regression test for stockkeys_ui on the TempoTec V1 240x320
- * panel across all 12 shipped languages and all 5 V1 themes:
+ * panel across all 13 shipped languages and all 5 V1 themes:
  * - verifies all 12 stock_keys_* / setup_from_stock_firmware translation keys
  *   exist and fit cleanly inside the 240x320 screen in every language & theme
  * - verifies offline state shows both "Set up from stock firmware" and "Wi-Fi
@@ -372,6 +372,6 @@ int main(int argc, char **argv) {
 	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", tmp);
 	assert(system(cmd) == 0);
 	lv_deinit();
-	puts("PASS stockkeys_ui (240x320, 12 languages, 5 themes, offline guard & zero-reboot activation)");
+	puts("PASS stockkeys_ui (240x320, 13 languages, 5 themes, offline guard & zero-reboot activation)");
 	return 0;
 }

@@ -199,7 +199,7 @@ $(BUILD)/test_sdbench: $(SDBENCH_SRC) $(ROOT)/src/system/device/sdbench.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SDBENCH_SRC) $(LDFLAGS) $(LDLIBS)
 
 # Every sd_health_* literal used by the page must be present, with a value, in
-# all twelve shipped language files; no stale keys and no silent truncation at
+# all thirteen shipped language files; no stale keys and no silent truncation at
 # lang.c's MAX_ENTRIES. The rest of the INIs have historical language-specific
 # keys, so this check is deliberately scoped to the new page.
 sdhealth-keys:
@@ -1274,7 +1274,7 @@ CHARGE_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(CHARGE_SRC)) \
              $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
 
 # The LRCLIB results list, preview and Apply flow on the 240x320 panel across
-# all twelve shipped languages and all five V1 palettes.
+# all thirteen shipped languages and all five V1 palettes.
 LYRICSEARCH_SRC = $(ROOT)/tests/ui/test_lyricsearch.c \
                   $(ROOT)/src/gui/nowplaying/lyricsearch.c \
                   $(ROOT)/src/gui/shell/settingsrow.c \
@@ -1873,7 +1873,7 @@ $(BUILD)/test_ota_auto: $(OTAAUTO_UI_OBJ)
 
 # Settings -> System -> Developer mode toggle: real systempage.c + settings.c
 # on the V1 LVGL layout, covering toggle persistence, Developer options row
-# visibility, scroll clamping, 5-tap sync and all 12 shipped languages.
+# visibility, scroll clamping, 5-tap sync and all 13 shipped languages.
 SYSTEM_DEVMODE_UI_SRC = $(ROOT)/tests/ui/test_system_devmode.c \
                         $(ROOT)/src/gui/settings/systempage.c \
                         $(ROOT)/src/gui/settings/settings.c \

@@ -647,7 +647,7 @@ a self-signed certificate), and HLS.
   connection, and daylight-saving rules) or lets you set it by hand; the clock
   is written through to the RTC, with a 24-hour clock option.
 - **Language** - English, Italiano, Deutsch, Español, Français, Nederlands,
-  Polski, Português BR, Українська, Русский, 日本語, 한국어. The twelve language files are read from the
+  Polski, Português BR, Українська, Русский, 日本語, 한국어, Tiếng Việt. The thirteen language files are read from the
   resource folder, so dropping another `.ini` in beside them adds a language.
   In Japanese the interface draws its kana, kanji and CJK punctuation from the
   bundled Rodin face rather than MiSans, whose kanji are the Chinese shapes.
