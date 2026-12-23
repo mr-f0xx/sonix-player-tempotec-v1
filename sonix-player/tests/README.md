@@ -107,9 +107,9 @@ The `lyrics-size-ui` test exercises the lyrics text-size and timing popovers on 
 
 The `batteryprofile` test uses temporary sysfs files and a wrapped I²C adapter to check stock V1 units, missing or invalid readings, read-only charge-limit access, discharge estimates, and same-source deltas. `batteryprofile-ui` drives the production page at 240×320 with fake battery samples. It covers USB and screen-off behavior, charge history, baseline and resample actions, polling off-page, and translated metric layouts. To validate a real cell's load response, follow the [on-device A/B procedure](../../docs/battery-profiler.md).
 
-The `sdhealth` aggregate runs three checks for the [SD card health page](../../docs/sd-card-health.md). `sdbench` injects a fake 4K card and clock to cover rate formatting, healthy and slow cards, bad blocks, 250 ms stalls, identical distant probes as a fake-capacity hint, cancellation, verdict priority and the real `O_DIRECT`/buffered path against a temporary sparse file. `sdhealth-ui` drives the production 240×320 page with a synchronous wrapped worker and covers running/progress, every verdict, USB and missing-card guards before and during a run, cancel, stale-worker isolation, thread-start failure, the 15-second stalled-read watchdog, theme refresh and larger text across all 12 languages. `sdhealth-keys` checks that every `sd_health_*` literal used by the page has a non-empty value in every shipped INI, that there are no stale or duplicate keys, and that the files stay below `lang.c`'s table cap. None needs a real card; physical interpretation of the numbers is described in the guide.
+The `sdhealth` aggregate runs three checks for the [SD card health page](../../docs/sd-card-health.md). `sdbench` injects a fake 4K card and clock to cover rate formatting, healthy and slow cards, bad blocks, 250 ms stalls, identical distant probes as a fake-capacity hint, cancellation, verdict priority and the real `O_DIRECT`/buffered path against a temporary sparse file. `sdhealth-ui` drives the production 240×320 page with a synchronous wrapped worker and covers running/progress, every verdict, USB and missing-card guards before and during a run, cancel, stale-worker isolation, thread-start failure, the 15-second stalled-read watchdog, theme refresh and larger text across all 13 languages. `sdhealth-keys` checks that every `sd_health_*` literal used by the page has a non-empty value in every shipped INI, that there are no stale or duplicate keys, and that the files stay below `lang.c`'s table cap. None needs a real card; physical interpretation of the numbers is described in the guide.
 
-The `musicsettings-rows` UI test checks that NOS does not reuse Filters' waveform bitmap and that the expandable DSD gain card shares the icon/title columns and collapsed midline of ordinary Music settings rows across all 12 shipped languages, all five themes, both switch states and larger text.
+The `musicsettings-rows` UI test checks that NOS does not reuse Filters' waveform bitmap and that the expandable DSD gain card shares the icon/title columns and collapsed midline of ordinary Music settings rows across all 13 shipped languages, all five themes, both switch states and larger text.
 
 The `tagwrite` suite checks FLAC and ID3 rewrites, artwork/audio preservation, validation and refusal of unsafe layouts. The `artsearch` suite uses a mocked network to test catalog parsing, URL validation and download limits. The aggregate `ui` suite exercises the Tag Manager browser, editor and cover selection at the V1 resolution with a mocked service.
 
@@ -281,11 +281,11 @@ falls back to 80 ms when the smaller buffer is refused, and leaves the existing
 floor: the low-latency buffer and the override floor must keep audio.c's four
 periods at or above the ~350-frame size the AIC is proven to run, even at
 32 kHz (the 20 ms request that stalled a real V1 fails this). It also
-checks the new DAC-page strings in all twelve language files. It does not open
+checks the new DAC-page strings in all thirteen language files. It does not open
 ALSA or claim a measured end-to-end latency; that still needs a physical V1.
 
 `make -C sonix-player/tests peq-ui` links the real PEQ page and DSP engine to
-LVGL's headless renderer. It checks the profile pills at 240×320 in all twelve
+LVGL's headless renderer. It checks the profile pills at 240×320 in all thirteen
 languages and five themes, the translated Automatic Level switch and its
 independence from PEQ enable/profile state, list-offset retention when leaving
 and returning from a child screen, selection and back-drag guarding, refresh of
@@ -538,7 +538,7 @@ colour for the sleeve, and the accent as `chrome_accent()` chooses it. The
   with their colour. A table of the looks anyone will see is checked as pixels,
   and 600 arbitrary colours (custom palettes, a sleeve's tint) are held to the
   same floor.
-- Both new texts exist in all twelve language files.
+- Both new texts exist in all thirteen language files.
 
 Set `SONIX_PLAYBUTTON_SNAPSHOTS` to an output prefix to also write
 `<prefix>sheet.ppm`, the button in both looks under every palette and a spread of
