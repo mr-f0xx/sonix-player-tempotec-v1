@@ -58,7 +58,7 @@ static lv_obj_t *led_stealth_switch, *led_visualizer_switch, *led_visualizer_car
 static lv_obj_t *led_style_pills, *led_style_button[LED_STYLE_COUNT];
 static lv_obj_t *led_bright_value, *led_bright_slider;
 static lv_obj_t *led_trans_value, *led_trans_slider;
-static lv_obj_t *key_lock_switch;
+static lv_obj_t *key_lock_switch, *skip_lock_switch;
 static lv_obj_t *hold_menu_switch;
 static lv_obj_t *standby_switch;
 static lv_obj_t *charge_note;
@@ -144,6 +144,7 @@ void powersettings_apply(void) {
 	led_set_visualizer(config_get_bool("power", "led_visualizer", false));
 
 	input_set_key_lock(config_get_bool("power", "lock_keys_screen_off", false));
+	input_set_skip_lock(config_get_bool("power", "lock_skip_screen_off", false));
 
 	// What a held power key does: the menu with Power off and Reboot, or the
 	// power-off itself with nothing to confirm.
@@ -191,6 +192,7 @@ static void refresh_labels(void) {
 	}
 
 	set_checked(key_lock_switch, config_get_bool("power", "lock_keys_screen_off", false));
+	set_checked(skip_lock_switch, config_get_bool("power", "lock_skip_screen_off", false));
 	set_checked(hold_menu_switch, config_get_bool("power", "hold_power_menu", true));
 
 	if (config_get_bool("power", "standby_mem", true)) {
@@ -309,6 +311,14 @@ static void led_on_toggled_cb(lv_event_t *e) {
 static void key_lock_toggled_cb(lv_event_t *e) {
 	(void)e;
 	config_set_bool("power", "lock_keys_screen_off", lv_obj_has_state(key_lock_switch, LV_STATE_CHECKED));
+	config_save();
+	powersettings_apply();
+	refresh_labels();
+}
+
+static void skip_lock_toggled_cb(lv_event_t *e) {
+	(void)e;
+	config_set_bool("power", "lock_skip_screen_off", lv_obj_has_state(skip_lock_switch, LV_STATE_CHECKED));
 	config_save();
 	powersettings_apply();
 	refresh_labels();
@@ -438,6 +448,15 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_add_style(key_lock_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(key_lock_note, &font_ui_22, 0);
 	lv_label_set_text(key_lock_note, tr("power_lock_keys_screen_off_note"));
+
+	// The two skip buttons alone, with no gesture (system.c).
+	settingsrow_toggle(container, "power_lock_skip_screen_off", &skip_lock_switch, skip_lock_toggled_cb);
+	lv_obj_t *skip_lock_note = lv_label_create(container);
+	lv_label_set_long_mode(skip_lock_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(skip_lock_note, lv_pct(100));
+	lv_obj_add_style(skip_lock_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(skip_lock_note, &font_ui_22, 0);
+	lv_label_set_text(skip_lock_note, tr("power_lock_skip_screen_off_note"));
 
 	// Toggle and "after how long" on one card: the slider is only there while
 	// the option is on.
