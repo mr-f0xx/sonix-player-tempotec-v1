@@ -72,12 +72,14 @@ void input_set_power_hold_menu(bool enabled) { (void)enabled; }
 
 static char card[512], toast[128];
 static atomic_int sink_calls;
+static atomic_ulong sink_frames;
 static atomic_bool sink_fail, sink_shutdown;
 const char *storage_sd_root(void) { return card; }
 bool audio_power_sound_play(const int16_t *pcm, size_t frames, bool shutdown) {
 	assert(pcm && frames > 0 && frames <= (size_t)POWERSOUND_RATE * (POWERSOUND_MAX_SECONDS + 1));
 	for (size_t i = 0; i < frames * 2; i++) assert(pcm[i] >= -POWERSOUND_PEAK && pcm[i] <= POWERSOUND_PEAK);
 	atomic_fetch_add(&sink_calls, 1);
+	atomic_store(&sink_frames, frames);
 	atomic_store(&sink_shutdown, shutdown);
 	return !atomic_load(&sink_fail);
 }
@@ -160,9 +162,9 @@ static void mkdir_card(const char *name) {
 }
 static void put16(FILE *f, unsigned n) { fputc(n & 255, f); fputc((n >> 8) & 255, f); }
 static void put32(FILE *f, unsigned n) { put16(f, n & 65535); put16(f, n >> 16); }
-static void wav(const char *name) {
+static void wav(const char *name, unsigned frames) {
 	char p[512]; path(p, sizeof(p), name); FILE *f = fopen(p, "wb"); assert(f);
-	unsigned frames = 4800, data = frames * 2;
+	unsigned data = frames * 2;
 	fwrite("RIFF", 1, 4, f); put32(f, 36 + data); fwrite("WAVEfmt ", 1, 8, f); put32(f, 16);
 	put16(f, 1); put16(f, 1); put32(f, 48000); put32(f, 96000); put16(f, 2); put16(f, 16);
 	fwrite("data", 1, 4, f); put32(f, data);
@@ -181,7 +183,8 @@ int main(int argc, char **argv) {
 	char dir[] = "/tmp/sonix-powersound-ui-XXXXXX"; assert(mkdtemp(dir)); snprintf(card, sizeof(card), "%s", dir);
 	char cfg[512]; path(cfg, sizeof(cfg), "config.ini"); config_init(cfg);
 	mkdir_card("Sounds"); mkdir_card("Sounds/Power"); mkdir_card("Sounds/Power/nested");
-	wav("Sounds/Power/on.wav"); wav("Sounds/Power/off.wav"); wav("Sounds/Power/power_on.wav");
+	wav("Sounds/Power/on.wav", 4800); wav("Sounds/Power/off.wav", 48000 * 4); wav("Sounds/Power/power_on.wav", 4800);
+	wav("Sounds/Power/long.wav", 48000 * 4 + 1);
 	file("Sounds/Power/invalid.wav", "not audio"); file("Sounds/Power/ignore.txt", "not audio");
 	char link_path[512], target[512]; path(link_path, sizeof(link_path), "Sounds/Power/link.wav"); path(target, sizeof(target), "Sounds/Power/on.wav"); assert(symlink(target, link_path) == 0);
 
@@ -227,6 +230,7 @@ int main(int argc, char **argv) {
 	assert(label(powersoundfilepage_screen, "invalid.wav", 0) && label(powersoundfilepage_screen, "nested", 0));
 	assert(!label(powersoundfilepage_screen, "ignore.txt", 0) && !label(powersoundfilepage_screen, "link.wav", 0));
 	click(literal_row(powersoundfilepage_screen, "invalid.wav")); assert(!strcmp(toast, "power_sound_invalid"));
+	click(literal_row(powersoundfilepage_screen, "long.wav")); assert(!strcmp(toast, "power_sound_invalid"));
 	assert(lv_screen_active() == powersoundfilepage_screen);
 	click(literal_row(powersoundfilepage_screen, "nested")); assert(label(powersoundfilepage_screen, "Sounds/Power/nested", 0));
 	assert(picker_peek && picker_peek() && picker_back && picker_back()); assert(label(powersoundfilepage_screen, "Sounds/Power", 0));
@@ -236,6 +240,7 @@ int main(int argc, char **argv) {
 
 	toast[0] = '\0'; click(preview_off); drain_post();
 	assert(atomic_load(&sink_calls) == 1 && !atomic_load(&sink_shutdown) && !toast[0]);
+	assert(atomic_load(&sink_frames) == POWERSOUND_LEAD_FRAMES + 48000 * 4 + 4800);
 	atomic_store(&sink_fail, true); click(preview_on); drain_post();
 	assert(atomic_load(&sink_calls) == 2 && !strcmp(toast, "power_sound_busy")); atomic_store(&sink_fail, false);
 

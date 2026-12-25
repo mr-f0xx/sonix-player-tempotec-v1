@@ -20,10 +20,9 @@
 #define CHUNK 120 // config values are 128 bytes, including the terminator and two guards
 #define CHUNKS 5
 #define INPUT_CHUNK 512
-#define LEAD_FRAMES (POWERSOUND_RATE / 50) // 20 ms
 #define TAIL_FRAMES (POWERSOUND_RATE / 10) // 100 ms, also fills a short PCM
 #define FADE_FRAMES (POWERSOUND_RATE / 100) // 10 ms
-#define MAX_BYTES (8 * 1024 * 1024)
+#define MAX_BYTES (16 * 1024 * 1024) // four seconds at 192 kHz, stereo float64, plus headers
 
 static const char *const labels[] = {"power_sound_none", "power_sound_chime1", "power_sound_chime2", "power_sound_chime3", "power_sound_custom"};
 
@@ -238,10 +237,10 @@ typedef struct {
 } sink_t;
 
 static bool allocate(sink_t *s, size_t frames) {
-	s->capacity = frames + LEAD_FRAMES + TAIL_FRAMES;
+	s->capacity = frames + POWERSOUND_LEAD_FRAMES + TAIL_FRAMES;
 	s->pcm = calloc(s->capacity, 2 * sizeof(int16_t));
 	if (!s->pcm) return false;
-	s->written = LEAD_FRAMES;
+	s->written = POWERSOUND_LEAD_FRAMES;
 	return true;
 }
 
@@ -274,7 +273,7 @@ static bool sink_frame(sink_t *s, int l, int r) {
 }
 
 static void finish(sink_t *s, powersound_clip_t *out) {
-	size_t samples = s->written - LEAD_FRAMES;
+	size_t samples = s->written - POWERSOUND_LEAD_FRAMES;
 	for (size_t i = 0; i < samples; i++) {
 		int fade = 32768;
 		if (i < FADE_FRAMES) fade = (int)(i * 32768 / FADE_FRAMES);
@@ -283,9 +282,9 @@ static void finish(sink_t *s, powersound_clip_t *out) {
 			if (tail < fade) fade = tail;
 		}
 		for (int ch = 0; ch < 2; ch++) {
-			int sample = s->pcm[(LEAD_FRAMES + i) * 2 + ch];
+			int sample = s->pcm[(POWERSOUND_LEAD_FRAMES + i) * 2 + ch];
 			if (s->peak > POWERSOUND_PEAK) sample = (int)((int64_t)sample * POWERSOUND_PEAK / s->peak);
-			s->pcm[(LEAD_FRAMES + i) * 2 + ch] = (int16_t)((int64_t)sample * fade / 32768);
+			s->pcm[(POWERSOUND_LEAD_FRAMES + i) * 2 + ch] = (int16_t)((int64_t)sample * fade / 32768);
 		}
 	}
 	out->pcm = s->pcm; out->frames = s->written + TAIL_FRAMES; s->pcm = NULL;
@@ -295,7 +294,7 @@ static bool wav_decode(int fd, const wav_t *w, sink_t *s) {
 	if (w->frames == 0 || w->frames > (uint64_t)w->rate * POWERSOUND_MAX_SECONDS) return false;
 	s->rate = w->rate; s->channels = w->channels;
 	if (!allocate(s, (size_t)((w->frames * POWERSOUND_RATE + w->rate - 1) / w->rate))) return false;
-	uint8_t buf[INPUT_CHUNK * 8];
+	uint8_t buf[INPUT_CHUNK * 2 * 8]; // up to two channels of 64-bit float
 	for (uint64_t at = 0; at < w->frames;) {
 		size_t n = w->frames - at > INPUT_CHUNK ? INPUT_CHUNK : (size_t)(w->frames - at);
 		if (!read_at(fd, buf, n * w->align, w->offset + (off_t)at * w->align)) return false;
@@ -408,6 +407,13 @@ static int sine_q15(unsigned phase) {
 	return value;
 }
 
+// Smoothstep at the sample rate (not in whole milliseconds): both the
+// amplitude and its slope are zero at each edge, so a note cannot click.
+static int ramp_q15(size_t frame, size_t duration) {
+	int64_t x = (int64_t)frame * 32768 / (int64_t)duration;
+	return (int)(x * x * (3 * 32768 - 2 * x) / (32768LL * 32768));
+}
+
 static bool builtin(powersound_choice_t choice, powersound_clip_t *out) {
 	static const struct { unsigned first, second, split, duration; } tunes[] = {
 		{660, 880, 180, 480}, {880, 660, 180, 480}, {740, 988, 220, 560}
@@ -416,18 +422,22 @@ static bool builtin(powersound_choice_t choice, powersound_clip_t *out) {
 	if (i >= sizeof(tunes) / sizeof(tunes[0])) return false;
 	sink_t s = {0};
 	size_t duration = (size_t)tunes[i].duration * POWERSOUND_RATE / 1000;
+	size_t split = (size_t)tunes[i].split * POWERSOUND_RATE / 1000;
+	const size_t attack = POWERSOUND_RATE * 25 / 1000, release = POWERSOUND_RATE * 80 / 1000;
 	if (!allocate(&s, duration)) return false;
 	for (size_t frame = 0; frame < duration; frame++) {
-		unsigned ms = (unsigned)(frame * 1000 / POWERSOUND_RATE);
-		unsigned note = ms < tunes[i].split ? 0 : 1;
-		unsigned start = note ? tunes[i].split : 0;
-		unsigned end = note ? tunes[i].duration : tunes[i].split;
+		unsigned note = frame >= split;
+		size_t start = note ? split : 0, end = note ? duration : split;
 		unsigned hz = note ? tunes[i].second : tunes[i].first;
-		unsigned local = ms - start, span = end - start;
+		size_t local = frame - start, span = end - start;
 		int env = 32768;
-		if (local < 18) env = (int)(local * 32768 / 18);
-		if (span - local < 65) env = (int)((span - local) * 32768 / 65);
-		unsigned phase = (unsigned)((uint64_t)frame * hz * 256 / POWERSOUND_RATE);
+		if (local < attack) env = ramp_q15(local, attack);
+		if (span - local <= release) {
+			int tail = ramp_q15(span - local - 1, release);
+			if (tail < env) env = tail;
+		}
+		// Each note starts at a zero crossing, not at the previous note's phase.
+		unsigned phase = (unsigned)((uint64_t)local * hz * 256 / POWERSOUND_RATE);
 		int value = (int)((int64_t)sine_q15(phase) * POWERSOUND_PEAK * env / (32767 * 32768));
 		if (!emit(&s, value, value)) { free(s.pcm); return false; }
 	}

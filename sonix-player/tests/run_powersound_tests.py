@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from media_fixtures import flac, mp3
+from media_fixtures import flac, mp3, mp3_xing
 
 root = Path(__file__).resolve().parents[2]
 source = root / "sonix-player/src"
@@ -30,12 +30,19 @@ for path in files:
             entries[key] = value
     assert used <= entries.keys(), (path.name, sorted(used - entries.keys()))
     assert not (entries.keys() - used), (path.name, sorted(entries.keys() - used))
+    for key in ("power_sound_note", "power_sound_invalid"):
+        assert "4" in entries[key] and "3" not in entries[key].replace("MP3", ""), (path.name, key)
 
 with tempfile.TemporaryDirectory(prefix="sonix-powersound-") as tmp:
     card = Path(tmp)
     (card / "short.flac").write_bytes(flac(count=6))
+    (card / "four.flac").write_bytes(flac(samples=44100 * 4))
+    (card / "over.flac").write_bytes(flac(samples=44100 * 4 + 1))
     (card / "long.flac").write_bytes(flac())
     (card / "short.mp3").write_bytes(mp3(frames=40))
+    (card / "near.mp3").write_bytes(mp3(frames=153))  # 3.997 s without gapless metadata
+    (card / "four.mp3").write_bytes(mp3_xing(frames=155, padding=1584))  # exact 4 s after LAME delay/padding
+    (card / "over.mp3").write_bytes(mp3_xing(frames=155, padding=1583))  # 4 s plus one sample
     (card / "long.mp3").write_bytes(mp3())
     subprocess.run([str(Path(sys.argv[1]).resolve()), tmp], check=True)
 

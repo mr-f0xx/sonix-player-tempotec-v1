@@ -6136,7 +6136,7 @@ bool audio_power_sound_play(const int16_t *pcm, size_t frames, bool shutdown) {
 		// A normal external chunk yields quickly. A preview already playing
 		// owns the same lock; shutdown waits for it rather than losing its own
 		// sound to a preview that happened to be running when power was pressed.
-		int limit = shutdown ? (atomic_load(&power_sound_active) ? 6500 : 2500) : 500;
+		int limit = shutdown ? (atomic_load(&power_sound_active) ? POWERSOUND_MAX_SECONDS * 1000 + 4000 : 2500) : 500;
 		if (waited >= limit) return false;
 		usleep(10 * 1000);
 	}
@@ -6173,6 +6173,10 @@ bool audio_power_sound_play(const int16_t *pcm, size_t frames, bool shutdown) {
 		if (!audio_suspend_freeze(1500)) goto done;
 	}
 
+	// A fresh PCM can power up the codec. Keep it muted across route/open,
+	// then restore the level while the stream is still prepared; the clip
+	// supplies 120 ms of silence before any audible sample reaches it.
+	alsa_track_mute();
 	auto_set_output();
 	pcm_forced_buffer_ms = 100;
 	pcm_power_sound = true;
@@ -6186,7 +6190,7 @@ bool audio_power_sound_play(const int16_t *pcm, size_t frames, bool shutdown) {
 	enum { chunk_frames = 480 }; // 10 ms
 	int16_t chunk[chunk_frames * 2];
 	size_t at = 0;
-	long deadline = log_ms() + 5000;
+	long deadline = log_ms() + (long)(frames * 1000 / POWERSOUND_RATE) + 3000;
 	int errors = 0;
 	while (at < frames && log_ms() < deadline) {
 		int count = frames - at > (size_t)chunk_frames ? chunk_frames : (int)(frames - at);

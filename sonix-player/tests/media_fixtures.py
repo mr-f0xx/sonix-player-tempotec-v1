@@ -25,29 +25,37 @@ def mp3(padding=0, frames=2000):
     return b"ID3\x04\x00\x00" + synchsafe + bytes(padding) + audio
 
 
-def mp3_xing():
-    # One metadata frame followed by 2000 audio frames. LAME delay/padding
-    # fields are 12-bit sample counts (576 and 1080 here).
+def mp3_xing(frames=2000, delay=576, padding=1080):
+    # One metadata frame followed by `frames` audio frames. LAME delay/padding
+    # are 12-bit sample counts (576 and 1080 by default).
     frame = bytearray(b"\xff\xfb\x90\x00" + bytes(413))
-    tag = b"Info" + struct.pack(">II", 1, 2000) + b"LAME3.100" + bytes(12)
-    tag += bytes([0x24, 0x04, 0x38]) + bytes(12)
+    tag = b"Info" + struct.pack(">II", 1, frames) + b"LAME3.100" + bytes(12)
+    tag += bytes([delay >> 4, ((delay & 15) << 4) | (padding >> 8), padding & 255]) + bytes(12)
     frame[36:36 + len(tag)] = tag
-    return bytes(frame) + mp3()
+    return bytes(frame) + mp3(frames=frames)
 
 
-def flac(padding=0, count=80):
+def flac(padding=0, count=80, samples=None):
     # 80 blocks * 4096 samples, 44.1 kHz, stereo, 16-bit by default. > 1 MiB
     # of encoded verbatim data exercises callback reads through ring wrap.
+    # An exact sample count is also useful for duration boundary tests.
     block = 4096
+    if samples is None:
+        samples = count * block
+    else:
+        count = (samples + block - 1) // block
+    assert 0 < samples and count <= 256
     frames = []
     for i in range(count):
-        header = b"\xff\xf8\x79\x18" + bytes([i]) + struct.pack(">H", block - 1)
+        frame_samples = min(block, samples - i * block)
+        header = b"\xff\xf8\x79\x18" + bytes([i]) + struct.pack(">H", frame_samples - 1)
         header += bytes([crc(header, 8, 0x07)])
-        frame = header + (b"\x02" + bytes(block * 2)) * 2
+        frame = header + (b"\x02" + bytes(frame_samples * 2)) * 2
         frames.append(frame + struct.pack(">H", crc(frame, 16, 0x8005)))
-    size = len(frames[0])
-    info = struct.pack(">HH", block, block) + size.to_bytes(3, "big") * 2
-    info += ((44100 << 44) | (1 << 41) | (15 << 36) | (count * block)).to_bytes(8, "big")
+    min_size, max_size = min(map(len, frames)), max(map(len, frames))
+    min_block = min(block, samples - (count - 1) * block)
+    info = struct.pack(">HH", min_block, block) + min_size.to_bytes(3, "big") + max_size.to_bytes(3, "big")
+    info += ((44100 << 44) | (1 << 41) | (15 << 36) | samples).to_bytes(8, "big")
     info += bytes(16)  # unspecified PCM MD5, legal for a live encoder
     metadata = (b"\x00" if padding else b"\x80") + b"\x00\x00\x22" + info
     if padding:

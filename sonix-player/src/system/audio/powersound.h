@@ -6,7 +6,8 @@
 #include <stdint.h>
 
 #define POWERSOUND_RATE 48000
-#define POWERSOUND_MAX_SECONDS 3
+#define POWERSOUND_MAX_SECONDS 4
+#define POWERSOUND_LEAD_FRAMES (POWERSOUND_RATE * 120 / 1000) // silence while the DAC/output settles
 #define POWERSOUND_PATH_SIZE 512
 #define POWERSOUND_PEAK 2048 // -24 dBFS; the current output volume still applies
 
