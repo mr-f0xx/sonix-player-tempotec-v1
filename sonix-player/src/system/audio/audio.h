@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
 	AUDIO_CMD_NONE,
@@ -60,6 +61,11 @@ bool audio_suspend_freeze(int timeout_ms);
 // external PCM streams, wait for playback teardown, then park the HBC3000 on
 // its unused socket. The playback position must be saved by the caller first.
 bool audio_prepare_poweroff(void);
+
+// Short, bounded power feedback: 48 kHz stereo S16_LE. Startup/preview leave
+// existing playback alone; shutdown takes back the output before playing. The
+// caller supplies silence-padded PCM; the output is drained before returning.
+bool audio_power_sound_play(const int16_t *pcm, size_t frames, bool shutdown);
 
 // True while play_file() is running, paused included; used by the test bench
 // and the logs.

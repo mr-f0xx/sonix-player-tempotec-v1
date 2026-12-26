@@ -138,7 +138,7 @@ static bool bt_tx, bt_rx, credible_vsync;
 static bool waveform_lit, led_dark;
 static bool saver_visible;
 static tape_rec_status_t tape_status;
-static unsigned tape_stops;
+static unsigned tape_stops, power_sound_calls;
 
 bool screensaver_is_visible(void) { return saver_visible; }
 static unsigned wake_kicks;
@@ -152,6 +152,7 @@ long config_get_int(const char *section, const char *key, long fallback) {
 }
 
 audio_status_t audio_get_status(void) { return bt_tx ? AUDIO_STATUS_PLAYING : AUDIO_STATUS_STOPPED; }
+powersound_result_t powersound_play(powersound_event_t event, bool shutdown) { (void)event; (void)shutdown; power_sound_calls++; return POWERSOUND_DISABLED; }
 bool audio_output_is_bluetooth(void) { return bt_tx; }
 bool btreceiver_is_streaming(void) { return bt_rx; }
 bool taperecorder_active(void) { return false; }
@@ -444,6 +445,7 @@ int main(void) {
 	test_screen_off_during_capture();
 	test_screensaver_idle_timeout();
 	test_charging_screen();
+	assert(power_sound_calls == 0); // screen, wake and charging transitions are not power events
 	lv_timer_delete(g_power_timer);
 	lv_display_delete(disp);
 	lv_deinit();
