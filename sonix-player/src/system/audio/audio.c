@@ -1190,6 +1190,44 @@ static void gapless_hold(snd_pcm_t *pcm, int channels, int rate, int bits, snd_p
 	fprintf(stderr, "audio[%ld]: gapless: holding the PCM (%d ch, %d Hz, %d bit)\n", log_ms(), channels, rate, bits);
 }
 
+// ---------------------------------------------------------------------------
+// The rate above which a stopped stream does not come back
+//
+// A hand-over with gapless on never closes the PCM. On a natural end nothing is
+// stopped at all -- the next track's first write is queued behind the last of
+// the old one, and the stream never notices. On a skip the queue is dropped and
+// the handle is prepared, and the next track's first write starts the stream
+// again in place.
+//
+// The second half of that works up to 88.2 kHz. From 96 kHz up the restarted
+// stream is born deaf: the writes are taken, the position runs, the buffer is
+// as full as ever, no underrun is ever reported -- and the first half-second or
+// so of the track is simply not heard. That is #620: a 24/96 FLAC picked or
+// skipped to after another one starts at "-was young" instead of "When I was
+// young". And it is a state rather than a moment, which is how it was found: it
+// outlives the track it started on, and a stream at 88.2 kHz or below -- or a
+// real close-and-open -- is what clears it.
+//
+// Which is also why pausing first hid it. A pause drops the stream and a skip
+// from a paused track closes the device (gapless_hold_after_skip() is skipped
+// while paused), so the next track opens a fresh stream, and a fresh open is
+// the one path that has always been clean at every rate. The first track of a
+// 96 kHz album is a fresh open for the same reason: nothing was held for it.
+//
+// So above this rate the player does deliberately what the pause did by
+// accident: the handle is closed and the next track opened from scratch. What
+// that costs is the device open and the route check -- most of the gap gapless
+// was written to save -- and only at rates where the hand-over was silent
+// anyway.
+#define PCM_RESTART_MAX_RATE 88200
+
+// Whether a stream that was stopped can be written to again on the card it was
+// opened on, or whether it has to be closed and opened for the sound to come
+// back. See above. A rate of zero -- a decoder that did not say -- counts as
+// one of the ordinary ones: the old behaviour is the one to keep when there is
+// nothing to decide it on.
+static bool pcm_restart_in_place(int rate) { return rate <= PCM_RESTART_MAX_RATE; }
+
 // A manual skip (next, previous, a track picked from a list) ends the track
 // early, and the old queue must not be heard. The card is still not closed for
 // it: the queue is dropped, the handle is prepared again and held, and the next
@@ -1197,9 +1235,20 @@ static void gapless_hold(snd_pcm_t *pcm, int channels, int rate, int bits, snd_p
 // saves is the device open and the route check, which is most of the gap. The
 // decode of the next track still comes first.
 //
-// Returns false with the handle untouched if the prepare fails; the caller
-// then closes it the usual way.
+// Returns false with the handle untouched if the prepare fails, or if the rate
+// is one this card will not restart a dropped stream at; the caller then closes
+// it the usual way, and the next track opens a fresh one.
 static bool gapless_hold_after_skip(snd_pcm_t *pcm, int channels, int rate, int bits, snd_pcm_uframes_t period) {
+	if (!pcm_restart_in_place(rate)) {
+		// Nothing is done to the handle here: an untouched one is dropped and
+		// closed by the caller exactly as it would be without gapless, and the
+		// next track opens a fresh stream. See PCM_RESTART_MAX_RATE for why a
+		// prepared one must not be fed at this rate.
+		fprintf(stderr, "audio[%ld]: gapless: a %d Hz stream does not come back from a prepared one, so the PCM "
+						"is closed rather than kept\n",
+				log_ms(), rate);
+		return false;
+	}
 	// The queue is dropped from a running stream, so the DAC is silenced and its
 	// ramp waited out first -- otherwise the DMA stopping under a live signal is
 	// the click heard at every skip. The mute is lifted by the next track's first
@@ -3401,19 +3450,34 @@ static bool xfade_commit_handoff(xfade_incoming_t *xf) {
 	return true;
 }
 
-// What a seek does to the queued audio.
+// What a seek does to the queued audio: it stops the stream and leaves it ready
+// for the first write at the new position. False means the device could not be
+// taken back and the caller has to stop the track.
 //
-// A card: dropped and prepared, so the new position is heard at once.
+// A card at PCM_RESTART_MAX_RATE and below: dropped and prepared, so the new
+// position is heard at once. No close, no open, no route, and the next write
+// lands in the same stream.
+//
+// A card above it: closed and opened instead. A prepared stream comes back deaf
+// at those rates (see PCM_RESTART_MAX_RATE), so a seek that kept it would let
+// the music after the jump go missing -- and leave the card in that state for
+// the tracks that follow. The seek is a jump anyway, so the open costs nothing
+// that was not already gone.
 //
 // bluealsa: left alone. A drop makes bluealsa release the A2DP transport, and
 // a prepare does not acquire it back -- the writes after it are accepted and
 // the headphones hear nothing, or a transport torn down and set up again
 // under a run of seeks. The queue (under 700 ms) plays out and the new
 // position follows it. `already_dropped`: the stream was dropped anyway (a
-// wait for a download), so it is prepared again as a card would be.
-static void seek_flush(snd_pcm_t *pcm, bool already_dropped) {
+// wait for a download), so it is carried on from here the way a card's would
+// be -- prepared below PCM_RESTART_MAX_RATE, opened again above it.
+static bool seek_flush(snd_pcm_t **handle, bool already_dropped, int channels, int rate, int bits) {
+	snd_pcm_t *pcm = handle ? *handle : NULL;
+	if (!pcm) {
+		return true; // the device was handed back during a pause: nothing to flush
+	}
 	if (pcm_is_bluetooth(pcm) && !already_dropped) {
-		return;
+		return true;
 	}
 	// A seek drops a running stream, so the DAC is silenced and its ramp waited
 	// out first -- the same move as every other stream drop, and for the same
@@ -3421,7 +3485,31 @@ static void seek_flush(snd_pcm_t *pcm, bool already_dropped) {
 	// at the new position (see alsa_track_unmute).
 	alsa_track_mute();
 	snd_pcm_drop(pcm);
-	snd_pcm_prepare(pcm);
+
+	if (pcm_restart_in_place(rate)) {
+		snd_pcm_prepare(pcm);
+		return true;
+	}
+
+	// The period of the reopened stream is deliberately not carried back to the
+	// caller: its buffers and its block size are its own, sized for one period
+	// of this track, and any write of that size is taken by a stream whose
+	// period settled elsewhere. Reallocating them mid-seek for nothing is how a
+	// seek would end up failing on an allocation instead.
+	fprintf(stderr, "audio[%ld]: a %d Hz stream does not come back from a prepared one; reopening for the seek\n",
+			log_ms(), rate);
+	snd_pcm_close(pcm);
+	*handle = NULL;
+	pcm_device_open = false;
+	usleep(150 * 1000); // as after every close on this driver: an open glued to a close comes back half-broken
+	auto_set_output();
+	snd_pcm_uframes_t period = 0;
+	*handle = open_pcm_device(channels, rate, bits, &period);
+	if (!*handle) {
+		fprintf(stderr, "audio[%ld]: the device did not come back after the seek\n", log_ms());
+		return false;
+	}
+	return true;
 }
 
 static void apply_track_replaygain_s16(short *frames, int frame_count, int channels, int carried_rg_q15, bool from_xfade) {
@@ -3602,7 +3690,15 @@ static void play_wav_file(const char *filepath) {
 			// already at the new position, the track stays paused, and the
 			// unpause opens a fresh stream from there.
 			if (pcm_handle) {
-				seek_flush(pcm_handle, false);
+				if (!seek_flush(&pcm_handle, false, info.channels, info.sample_rate, info.out_bits)) {
+					// No stream, no track: the alternative is writing into a
+					// device that has gone, which is how the audio thread aborts.
+					pthread_mutex_lock(&audio_mutex);
+					audio_command = AUDIO_CMD_STOP;
+					playback_status = AUDIO_STATUS_STOPPED;
+					pthread_mutex_unlock(&audio_mutex);
+					break;
+				}
 				is_paused = false;
 				bt_seek_probe_arm(pcm_handle);
 				// The seek muted the DAC for its drop; the first write at the new
@@ -4407,7 +4503,15 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			// As in the WAV loop above: no device means no stream to flush, and
 			// asking alsa to drop a null one aborts the audio thread.
 			if (pcm_handle) {
-				seek_flush(pcm_handle, dropped_while_waiting);
+				if (!seek_flush(&pcm_handle, dropped_while_waiting, channels, out_rate, out_bits)) {
+					// No stream, no track: the alternative is writing into a
+					// device that has gone, which is how the audio thread aborts.
+					pthread_mutex_lock(&audio_mutex);
+					audio_command = AUDIO_CMD_STOP;
+					playback_status = AUDIO_STATUS_STOPPED;
+					pthread_mutex_unlock(&audio_mutex);
+					break;
+				}
 				is_paused = false;
 				bt_seek_probe_arm(pcm_handle);
 				// The seek muted the DAC for its drop; the first write at the new
