@@ -138,6 +138,12 @@ void storage_release_for_shutdown(void);
 // until set.
 void input_set_key_lock(bool on);
 
+// "Lock previous/next while the screen is off": with it on, a button on the
+// case that means previous or next does nothing while the screen is off, tapped
+// or held. No gesture: it follows the screen. Volume, play and power keep
+// working, and so does the headphone remote. Off until set.
+void input_set_skip_lock(bool on);
+
 // "Hold power for the menu": with it on -- the default -- holding the power key
 // brings up the power menu, and switching off or rebooting takes a slide to
 // confirm on the screen. With it off the same hold switches the player off

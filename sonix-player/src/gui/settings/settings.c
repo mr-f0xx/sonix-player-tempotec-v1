@@ -698,6 +698,17 @@ static lv_obj_t *make_kbtype_pill(lv_obj_t *parent, const char *text, int t9) {
 	return btn;
 }
 
+// Flat, square edge-to-edge keyboard tiles instead of rounded floating cards.
+static lv_obj_t *kb_flat_switch;
+
+static void kb_flat_toggled_cb(lv_event_t *e) {
+	(void)e;
+	int flat = lv_obj_has_state(kb_flat_switch, LV_STATE_CHECKED) ? 1 : 0;
+	config_set_int("other", "keyboard_flat", flat);
+	config_save();
+	keyboard_refresh_style();
+}
+
 // Screenshots, on the keys shown under the switch.
 static lv_obj_t *screenshot_switch;
 
@@ -758,6 +769,11 @@ static void build_other_page(gui_config_t *cfg) {
 	kbtype_buttons[1] = make_kbtype_pill(kb_pills, "T9", 1);
 	refresh_kbtype_buttons();
 	theme_register_refresh(refresh_kbtype_buttons);
+
+	settingsrow_toggle(container, "settings_keyboard_flat", &kb_flat_switch, kb_flat_toggled_cb);
+	if (config_get_int("other", "keyboard_flat", 0) != 0) {
+		lv_obj_add_state(kb_flat_switch, LV_STATE_CHECKED);
+	}
 
 	// Screenshots: the option carries the key combination as a fixed subtitle.
 	// Without it the switch would enable something without saying how to use it.

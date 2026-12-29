@@ -1486,6 +1486,30 @@ static bool key_lock_gesture_armed(void) { return key_lock_when_off && !power_sc
 static bool keys_locked(void) { return key_lock_when_off && key_lock_engaged && !power_screen_is_on(); }
 
 // ---------------------------------------------------------------------------
+// Skip lock: previous and next only, with the screen off
+//
+// Taking the player out of a pocket presses buttons. A stray volume step or
+// pause is undone with one press; a stray skip loses the place in the track.
+// So this locks just those two, and needs no gesture: it holds whenever the
+// screen is off. Independent of the key lock above.
+// ---------------------------------------------------------------------------
+
+static volatile bool skip_lock_when_off;
+
+void input_set_skip_lock(bool on) { skip_lock_when_off = on; }
+
+// By what the button does, not by which one it is: remapped, the lock follows
+// the action. The saved mapping and not effective_action(), whose double-click
+// override outlives its press and is only cleared by one that gets through.
+static bool skip_locked(keymap_button_t button) {
+	if (!skip_lock_when_off || power_screen_is_on()) {
+		return false;
+	}
+	keymap_action_t action = keymap_get(button);
+	return action == KEYMAP_ACTION_PREV || action == KEYMAP_ACTION_NEXT;
+}
+
+// ---------------------------------------------------------------------------
 // What a held power key is: the menu, or the power-off itself
 //
 // The option in Power settings decides. With it on -- the default -- the hold
@@ -2144,11 +2168,13 @@ static void *input_thread_func(void *arg) {
 			continue;
 		}
 
-		// Keys locked by the gesture: the buttons on the case do nothing while
-		// the panel is dark. The power key is not one of them. A release still
-		// closes a press that went down before the lock. Volume down is still
-		// counted towards the combination, or the lock could not be undone.
-		if (!info->headset && keymap_button_for_code(ev.code) != KEYMAP_BTN_COUNT && keys_locked() &&
+		// Keys locked by the gesture, or previous/next by their own option: the
+		// buttons on the case do nothing while the panel is dark. The power key
+		// is not one of them. A release still closes a press that went down
+		// before the lock. Volume down is still counted towards the combination,
+		// or the lock could not be undone.
+		keymap_button_t case_button = info->headset ? KEYMAP_BTN_COUNT : keymap_button_for_code(ev.code);
+		if (case_button != KEYMAP_BTN_COUNT && (keys_locked() || skip_locked(case_button)) &&
 			(ev.value != 0 || ev.code != held)) {
 			if (ev.code == KEY_VOLUMEDOWN) {
 				if (ev.value == 1) {

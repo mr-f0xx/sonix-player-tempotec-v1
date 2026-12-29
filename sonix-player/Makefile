@@ -208,8 +208,8 @@ OPUSFILE_URL_MIRROR = https://ftp.osuosl.org/pub/xiph/releases/opus/$(OPUSFILE_T
 OPUSFILE_SRC = $(CURDIR)/opusfile-$(OPUSFILE_VER)
 OPUSFILE_LIB = $(AUDIO_PREFIX)/lib/libopusfile.a
 
-WAVPACK_VER = 5.6.0
-WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.bz2
+WAVPACK_VER = 5.9.0
+WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.xz
 WAVPACK_URL = https://www.wavpack.com/$(WAVPACK_TARBALL)
 WAVPACK_URL_MIRROR = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
 WAVPACK_SRC = $(CURDIR)/wavpack-$(WAVPACK_VER)

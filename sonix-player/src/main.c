@@ -7,6 +7,7 @@
 #include <poll.h>
 #include <sys/mman.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <linux/input.h>
 #include <signal.h>
 #include <stdint.h>
@@ -39,6 +40,7 @@
 #include "src/system/audio/usbhostmode.h"
 #include "src/system/audio/usbhostprobe.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/library/audiobookdb.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/btlog.h"
@@ -183,12 +185,43 @@ static bool restore_saved_track(void) {
 	return true;
 }
 
+static atomic_bool startup_sound_pending;
+
 static void restore_track_timer_cb(lv_timer_t *timer) {
+	if (atomic_load(&startup_sound_pending)) {
+		lv_timer_set_period(timer, 100);
+		return;
+	}
 	lv_timer_delete(timer);
-	restore_saved_track();
+	bool restored = restore_saved_track();
+	if (restored && config_get_bool("music", "nowplaying_at_boot", false)) player_sheet_open(false);
 	// Only now may automatic library work start: the restore timer and the
 	// old independent boot timer could otherwise become due in the wrong order.
 	libraryscan_boot_check_schedule();
+}
+
+static void startup_power_sound(void) {
+	powersound_result_t result = powersound_play(POWERSOUND_ON, false);
+	if (result == POWERSOUND_MISSING || result == POWERSOUND_INVALID) {
+		fprintf(stderr, "power sound: custom power-on file %s\n", result == POWERSOUND_MISSING ? "missing" : "invalid");
+	}
+	atomic_store(&startup_sound_pending, false);
+}
+
+static void *startup_power_sound_worker(void *arg) {
+	(void)arg;
+	startup_power_sound();
+	return NULL;
+}
+
+static void startup_power_sound_cb(lv_timer_t *timer) {
+	lv_timer_delete(timer);
+	if (language_needed()) { atomic_store(&startup_sound_pending, false); return; } // first-run setup
+	// Keep the interface responsive while a custom file decodes or drains. The
+	// restore timer waits for the flag, so it cannot steal the DAC from it.
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, startup_power_sound_worker, NULL) == 0) pthread_detach(thread);
+	else startup_power_sound();
 }
 
 static void sigint_handler(int sig) {
@@ -2683,14 +2716,24 @@ int main(int argc, char **argv) {
 		set_volume_percent(level);
 	}
 
+	// Optional feedback runs after the first frame and saved volume, before a
+	// restored (paused) track can claim the DAC. The ordinary boot path is
+	// unchanged when the feature is off.
+	bool startup_sound = powersound_enabled() && powersound_choice(POWERSOUND_ON) != POWERSOUND_NONE;
+	if (startup_sound) {
+		atomic_store(&startup_sound_pending, true);
+		lv_timer_create(startup_power_sound_cb, 250, NULL);
+	}
+
 	// "Remember track", once the first frames are on screen (see the timer).
 	//
 	// Except with "Show Now Playing at startup" (Music > Display options): then
 	// the first frame is the now-playing page, so the track is put back here,
 	// before it, and the page opened over the home screen without the slide.
-	// The artwork still arrives from its worker a moment later.
+	// With feedback enabled, defer that restore until the sound has released
+	// the DAC so it cannot silently claim a paused track's PCM.
 	if (config_get_int("player", "remember_track", 0)) {
-		if (config_get_bool("music", "nowplaying_at_boot", false)) {
+		if (config_get_bool("music", "nowplaying_at_boot", false) && !startup_sound) {
 			if (restore_saved_track()) {
 				player_sheet_open(false);
 			}

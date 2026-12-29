@@ -20,6 +20,7 @@
 #include "src/system/device/clock.h"
 #include "src/system/device/led.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/powersound.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/power.h"
@@ -129,8 +130,12 @@ static void do_reboot(void) {
 	device_state_remember_flush();
 	browser_state_flush();
 	power_screen_off();
-	// The status LED, faded out like the power-off path: the screen is already
-	// dark, so this is the last thing the device says before it restarts.
+	// The screen is dark; audible feedback starts before the LED fade or the
+	// terminal DAC mute, just as on the power-off path.
+	powersound_result_t sound = powersound_play(POWERSOUND_OFF, true);
+	if (sound == POWERSOUND_MISSING || sound == POWERSOUND_INVALID) {
+		fprintf(stderr, "power sound: custom power-off file %s\n", sound == POWERSOUND_MISSING ? "missing" : "invalid");
+	}
 	led_shutdown();
 	if (!audio_prepare_poweroff()) {
 		fprintf(stderr, "power: audio did not quiesce completely before reboot\n");

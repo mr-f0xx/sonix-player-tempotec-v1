@@ -620,6 +620,12 @@ a self-signed certificate), and HLS.
   lives in a pocket, where the hand holding it wants to know the music has
   stopped without looking at it. The menu is the only place the interface offers
   a reboot, so that comes back with the option.
+- **Power → Lock previous/next with screen off** (off by default) - with the
+  screen off, the buttons that mean previous and next do nothing, tapped or
+  held, so taking the player out of a pocket does not change the track. Volume,
+  play and power keep working, and so does a headphone remote. It needs no
+  gesture, and it follows **Remap buttons**: what is locked is the action, not
+  the button.
 - **LED effects** - the status light is driven
   directly rather than through the firmware's preset patterns: it fades in on
   power-on, cross-fades between colours, breathes red while charging, turns
