@@ -1007,7 +1007,7 @@ and the distinction from the separate battery-drain report are in `PATCHES.md`.
 sounds: independent saved choices, click-free chime edges and DAC lead-in,
 WAV/FLAC/MP3 decoding through four seconds (including exact and over-limit
 fixtures), custom paths and symlink refusal, the 240×320 selectors and SD
-picker, preview errors and all 12 shipped languages. The sink is a recorder;
+picker, preview errors and all 13 shipped languages. The sink is a recorder;
 physical jack and Bluetooth routing still need an on-device check.
 
 ## Volume as voltage
