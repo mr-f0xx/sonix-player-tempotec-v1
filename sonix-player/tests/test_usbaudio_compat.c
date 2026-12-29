@@ -30,6 +30,8 @@
 // writes, which is the whole subject.
 // ---------------------------------------------------------------------------
 
+#include "../src/system/audio/alsa-controls.h"
+
 #define SOUND_CLASS "/nonexistent/sound"
 #define USB_AUDIO_BUS "/nonexistent/usb"
 #define TYPEC_PORT_TYPE "/nonexistent/typec"
@@ -105,6 +107,7 @@ void swvolume_set_index(int percent) { (void)percent; }
 
 bool usb_vbus_present(void) { return false; }
 bool usb_dac_mode(void) { return false; }
+void volume_profile_set_output(volume_output_t out) { (void)out; }
 bool usbhostprobe_active(void) { return false; }
 void usbhostprobe_recover(void) {}
 bool bluetooth_audio_active(void) { return false; }

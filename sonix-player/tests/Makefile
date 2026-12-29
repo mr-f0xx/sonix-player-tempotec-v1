@@ -310,7 +310,7 @@ $(BUILD)/test_crossfade: $(XFADE_SRC) $(ROOT)/src/system/audio/crossfade.h $(ROO
 # The explicit V1 external-DAC host trial against a private fake sysfs tree.
 # Exercises the real role writes, bounded wait, rollback and crash recovery.
 .PHONY: usbhost
-usbhost: $(BUILD)/test_usbhostprobe $(BUILD)/test_usbhost_reset $(BUILD)/test_usb_ownership $(BUILD)/test_usbexport $(BUILD)/test_usb_storage $(BUILD)/test_usbaudio_arbitration $(BUILD)/test_usbaudio_volume $(BUILD)/test_usbaudio_compat $(BUILD)/test_usbhostmode $(BUILD)/test_card_release $(BUILD)/test_usbdac_gadget
+usbhost: $(BUILD)/test_usbhostprobe $(BUILD)/test_usbhost_reset $(BUILD)/test_usb_ownership $(BUILD)/test_usbexport $(BUILD)/test_usb_storage $(BUILD)/test_usbaudio_arbitration $(BUILD)/test_usbaudio_volume $(BUILD)/test_usbaudio_compat $(BUILD)/test_usbaudio_takeover $(BUILD)/test_usbhostmode $(BUILD)/test_card_release $(BUILD)/test_usbdac_gadget
 	$(BUILD)/test_usbhostprobe
 	$(BUILD)/test_usbhost_reset
 	$(BUILD)/test_usb_ownership
@@ -319,6 +319,7 @@ usbhost: $(BUILD)/test_usbhostprobe $(BUILD)/test_usbhost_reset $(BUILD)/test_us
 	$(BUILD)/test_usbaudio_arbitration
 	$(BUILD)/test_usbaudio_volume
 	$(BUILD)/test_usbaudio_compat
+	$(BUILD)/test_usbaudio_takeover
 	$(BUILD)/test_usbhostmode
 	$(BUILD)/test_card_release
 	$(BUILD)/test_usbdac_gadget
@@ -357,6 +358,13 @@ $(BUILD)/test_usbaudio_compat: test_usbaudio_compat.c $(ROOT)/src/system/audio/u
                                $(ROOT)/src/system/audio/usbaudio.h stubs/lvgl/lvgl.h stubs/alsa/asoundlib.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) -Istubs $(CFLAGS) -o $@ test_usbaudio_compat.c $(LDFLAGS) $(LDLIBS)
+
+# A card is asked what it is on a thread of its own: a device that does not
+# answer must not hold the poll, which runs on the GUI thread.
+$(BUILD)/test_usbaudio_takeover: test_usbaudio_takeover.c $(ROOT)/src/system/audio/usbaudio.c \
+                                 $(ROOT)/src/system/audio/usbaudio.h stubs/lvgl/lvgl.h stubs/alsa/asoundlib.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) -Istubs $(CFLAGS) -o $@ test_usbaudio_takeover.c $(LDFLAGS) $(LDLIBS)
 
 # Where the level physically happens on a USB DAC: the device's own control by
 # default, the samples the remainder, and the samples the whole of it when the

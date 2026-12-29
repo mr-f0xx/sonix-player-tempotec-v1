@@ -281,6 +281,7 @@ static long sw_gain_db100;
 static bool sw_mute;
 static bool sw_cleared;
 
+#include "../src/system/audio/alsa-controls.h"
 #include "../src/system/audio/swvolume.h"
 void swvolume_set_usb_gain(long db100, bool mute) {
 	sw_gain_db100 = db100;
@@ -311,6 +312,7 @@ const char *config_get(const char *section, const char *key, const char *fallbac
 
 bool usb_vbus_present(void) { return false; }
 bool usb_dac_mode(void) { return false; }
+void volume_profile_set_output(volume_output_t out) { (void)out; }
 bool usbhostprobe_active(void) { return false; }
 void usbhostprobe_recover(void) {}
 bool bluetooth_audio_active(void) { return false; }
