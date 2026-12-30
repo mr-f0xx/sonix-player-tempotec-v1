@@ -5441,3 +5441,82 @@ download-path acceptance; LED telemetry checks the white DSD indication. The
 USB-DAC test also confirms DoP marker recognition and DSP bypass. Physical
 V1/HiFier and Navidrome testing is still needed to confirm behavior on the
 reported setup.
+
+## A hi-res FLAC that starts on its second word (issue #620)
+
+Play a 24-bit/96 kHz FLAC and it plays from the first note. Skip to another one,
+or to the same one again, and its opening half-second is not there: the Nothing
+track in the log begins with "When I was young…" on its first play and
+"-was young…" on every play after a skip. 24-bit/88.2 kHz and below never show
+it, a 88.2 kHz track in between clears it, and pausing before the skip avoids it
+altogether.
+
+The log rules out everything on the playback side that would normally be blamed
+for a quiet start. The 96 kHz stream is `RUNNING` with about 32 500 of its
+32 768 frames queued, the thread is at 5-12 % of the core, `0 write recoveries`,
+no underrun anywhere, and the position advances at the right speed from the
+first second. The DAC level is restored 73 ms after the hand-over, exactly as on
+the 44.1 kHz hand-overs that are fine. So the card is being fed, is consuming,
+and is not muted by anything the player can see: the sound it is being fed is
+what does not come out.
+
+What separates the working starts from the broken ones is how the PCM is
+obtained, not what is written into it:
+
+* a fresh `snd_pcm_open()` + `snd_pcm_hw_params()` — the first track of the
+  album, or any track started after a pause (a pause closes the device and the
+  skip then opens a fresh stream) — is clean at every rate;
+* a handle that was `snd_pcm_drop()`ped and `snd_pcm_prepare()`d and then fed
+  again — which is what `gapless_hold_after_skip()` hands the next track —
+  is deaf from 96 kHz up. Up to 88.2 kHz the same hand-over is fine, which is
+  why the fault had gone unnoticed since gapless was written;
+* a natural end, where nothing is stopped at all and the next track is written
+  behind the tail of the old one, is unaffected even at 96 kHz.
+
+The project already knew this card does not take a prepared-again stream well:
+the unpause path reopens the device from scratch, and says why — "drop-at-pause
+plus prepare-at-resume leaves this driver's stream in a bad state". A seek does
+the same drop-and-prepare, so a seek at 96 kHz was losing the same half-second
+after every jump; nobody notices a hole in a jump, which is why only the track
+changes were reported.
+
+The fix is to stop asking for it above that rate. `PCM_RESTART_MAX_RATE`
+(88.2 kHz) is the line, and `pcm_restart_in_place()` is the question asked at
+both places that restart a stream:
+
+* `gapless_hold_after_skip()` refuses to keep the PCM above it and leaves the
+  handle untouched, so the caller drops and closes it exactly as it does with
+  gapless off, and the next track opens a fresh stream. What that costs is the
+  device open and the route check — most of the gap gapless saves — at rates
+  where the hand-over was silent anyway. Nothing changes at or below 88.2 kHz,
+  and a natural-end hand-over is untouched at any rate, because it stops
+  nothing.
+* `seek_flush()` closes and reopens instead of preparing above it, for the same
+  reason and because a seek that leaves the card in the deaf state hands it on
+  to the tracks that follow. A seek is a jump, so the open costs nothing that
+  was not already gone. Its failure path stops the track rather than writing
+  into a device that has gone, which is what would abort the audio thread.
+
+The exact reason the card will not take a prepared 96 kHz stream back is on the
+driver's side of the line, which the player does not have: what is fixed here is
+the player's choice of how to hand a stream over, and the reason it now chooses
+the one path every working start in the log takes.
+
+What the next log should show at a hi-res track change:
+
+* `gapless: a 96000 Hz stream does not come back from a prepared one, so the
+  PCM is closed rather than kept`, then `'…' ended (replaced by a new track)`,
+  then a `PCM open on 'default': 96000 Hz S24_LE 2 ch` for the new track — a
+  fresh open per track instead of `gapless: reusing the open PCM`;
+* at a seek: `a 96000 Hz stream does not come back from a prepared one;
+  reopening for the seek`, then the same `PCM open` line;
+* at or below 88.2 kHz nothing new at all: the same `gapless: reusing the open
+  PCM` as before.
+
+`make -C sonix-player/tests crossfade` and `gbdb` pass. `audio.c` is in no
+suite — it needs the target's alsa-lib, not the fake one under `webemu`, and the
+LVGL tree the suites link against is not in the checkout this was written in —
+so what was checked here is that it still compiles clean with `-Wall -Wextra`
+against the web emulator's ALSA header. Physical V1 testing is what will confirm
+it: the opening audible after a skip and after a seek at 96 kHz and above, and
+gapless at 44.1/48 kHz behaving exactly as before.
