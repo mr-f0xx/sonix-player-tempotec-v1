@@ -6,6 +6,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/decode/decode.h"
 #include "src/system/decode/growfile.h"
+#include "src/system/streaming/audiobookshelfstream.h"
 #include "src/system/streaming/subsonicstream.h"
 #include "src/system/decode/sndfile.h"
 #include "src/system/audio/replaygain.h"
@@ -4212,7 +4213,7 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 			xfade_close(&xfade_carry);
 		}
 		dec = decoder_open(filepath, format);
-		if (!dec && !subsonicstream_owns(filepath)) {
+		if (!dec && !subsonicstream_owns(filepath) && !absstream_owns(filepath)) {
 			// A busy card (a cover decoding, the library scanning) can make the
 			// first open fail transiently; one more try costs nothing and saves
 			// the track.
@@ -5302,8 +5303,13 @@ int audio_init(void) {
 }
 
 int audio_play(const char *filepath) {
+	// Playing something else abandons any fetch the other service still has
+	// in flight; playing one of its own queue entries leaves it alone.
 	if (!subsonicstream_owns(filepath)) {
 		subsonicstream_cancel();
+	}
+	if (!absstream_owns(filepath)) {
+		absstream_cancel();
 	}
 	fprintf(stderr, "audio[%ld]: play requested '%s'\n", log_ms(), filepath);
 
@@ -5637,6 +5643,7 @@ void audio_stop(void) {
 	pthread_cond_broadcast(&audio_cond);
 	pthread_mutex_unlock(&audio_mutex);
 	subsonicstream_cancel();
+	absstream_cancel();
 }
 
 void audio_stop_and_wait(int timeout_ms) {

@@ -17,7 +17,7 @@ the section heading on the Plugins page.
 
 | Section | Module (id) | What switching it off removes |
 | --- | --- | --- |
-| Streaming services | `tidal`, `qobuz`, `podcasts`, `podcastcatcher`, `radio`, `soundcloud`, `subsonic`, `jellyfin` | The service's pages and its Streaming tile or list row. (`tidal` and `qobuz` also require API keys, which can be extracted on-device via **Set up from stock firmware**; see [qobuz-stock-firmware.md](qobuz-stock-firmware.md). See [soundcloud.md](soundcloud.md) for SoundCloud setup and [jellyfin.md](jellyfin.md) for Jellyfin setup.) |
+| Streaming services | `tidal`, `qobuz`, `podcasts`, `podcastcatcher`, `radio`, `soundcloud`, `subsonic`, `jellyfin`, `audiobookshelf` | The service's pages and its Streaming tile or list row. (`tidal` and `qobuz` also require API keys, which can be extracted on-device via **Set up from stock firmware**; see [qobuz-stock-firmware.md](qobuz-stock-firmware.md). See [soundcloud.md](soundcloud.md) for SoundCloud setup, [jellyfin.md](jellyfin.md) for Jellyfin and [audiobookshelf.md](audiobookshelf.md) for Audiobookshelf setup.) |
 | Earbuds | `airpods` | The AirPods worker and its page. |
 | Library | `ebook` | The Books shelf and the EPUB reader (home Books tile). |
 | Player | `coverflow` | The album carousel and its larger cover cache. |
@@ -78,7 +78,7 @@ Seeding happens once, at start-up, in `addons_seed()`:
 
 - **Fresh install** (no language chosen yet): the lean set applies. The DSP
   modules the player has always run (`eq`, `peq`, `mseb`, `mono`, `soundfield`,
-  `crossfeed`, `channel_balance`, `volume_limit`) and `subsonic` start on.
+  `crossfeed`, `channel_balance`, `volume_limit`), `subsonic`, `jellyfin` and `audiobookshelf` start on.
   Everything else starts off. The first-run hint is shown once.
 - **Existing device** (updated firmware): every module stays on, so nothing
   disappears after an update. No hint is shown.

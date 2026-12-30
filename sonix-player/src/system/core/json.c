@@ -650,3 +650,7 @@ long long json_obj_llong(const json_doc_t *doc, int obj, const char *key, long l
 bool json_obj_bool(const json_doc_t *doc, int obj, const char *key, bool fallback) {
 	return json_bool(doc, json_get(doc, obj, key), fallback);
 }
+
+double json_obj_double(const json_doc_t *doc, int obj, const char *key, double fallback) {
+	return json_double(doc, json_get(doc, obj, key), fallback);
+}

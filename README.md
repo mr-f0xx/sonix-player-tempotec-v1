@@ -241,6 +241,7 @@ Showcase of **OLED** appearance: true black backgrounds with white as the accent
 - [SoundCloud](#soundcloud)
 - [Subsonic / Gonic](#subsonic--gonic)
 - [Jellyfin](#jellyfin)
+- [Audiobookshelf](#audiobookshelf)
 - [Build from source](#build-from-source)
 - [Project files and documentation](#project-files-and-documentation)
 - [Collecting logs for a bug report](docs/collecting-logs.md)
@@ -299,6 +300,7 @@ This fork builds on the upstream [Sonix Player](https://github.com/Jepl4r/sonix-
 - 🅴 **Explicit tag** - M4A files with the iTunes advisory tag set to explicit carry a marker beside the title and the album name in lists and on the Now Playing screen. See [FEATURES.md](FEATURES.md#library).
 - 🏠 **Subsonic / Gonic** - stream from [your own server](#subsonic--gonic), or [save tracks and albums](docs/subsonic.md#saving-music-to-the-sd-card) to `Music/Subsonic Downloads` for offline listening.
 - 🪼 **Jellyfin** - stream from your own Jellyfin music server with **Quick Connect** (6-digit code + QR) or username/password (token-only `0600` persistence), **Direct Play** original files or server-side MP3/Opus transcoding, browsing across Folders, Playlists, Artists, Albums (A–Z / Recently added), Genres, Favourites and Search, extendable microSD playback cache with lookahead prefetch, offline saves (`Music/Jellyfin`), live favourite sync, and Jellyfin playback reporting. See [Jellyfin](#jellyfin) and [docs/jellyfin.md](docs/jellyfin.md).
+- 📚 **Audiobookshelf** - your own audiobook server as a Streaming destination: browse the book libraries, play a book over Wi-Fi through the same bounded RAM transport Subsonic uses, keep the listening position in step with every other device signed into the account (a sync every 30 s, a final sync when playback stops), and download a whole book to `Music/Audiobookshelf` for offline listening. See [Audiobookshelf](#audiobookshelf) and [docs/audiobookshelf.md](docs/audiobookshelf.md).
 - ☁️ **SoundCloud** - native SoundCloud streaming across anonymous, Free, Go and Go+ tiers: search and play public tracks out of the box without API keys (automatic web `client_id` discovery and rotation), browse Likes, Reposts and Playlists by profile URL / username or `oauth_token`, and stream **Opus 64k**, **MP3 128k** or **Go+ AAC 256k** with an extendable microSD cache (**512 MB** default, up to **1 GB**, **2 GB**, **4 GB**, **8 GB**, or **Unlimited** directly in-app), lookahead prefetch, discreet non-blocking loading spinners, and Now Playing **Like** / **Keep** support. See [SoundCloud](#soundcloud) and [docs/soundcloud.md](docs/soundcloud.md).
 - 🌊 **One-tap Tidal & Qobuz setup + streaming upgrades** - extract the official V1 stock credentials directly on the player over Wi-Fi or from the microSD card (no PC, developer keys or restart needed). Includes V1-adapted **Tidal** with offline downloads (`Music/Tidal/<artist>/<album>`), a configurable SD playback cache (512 MB, 1/2/4/8 GB or unlimited), cached lists, favourite playlists, search history, configurable home rows and bulk selection; **Qobuz** up to 24-bit/192 kHz FLAC with full JWT session persistence, plus offline track and album downloads to `Music/Qobuz Downloads`; **FLAC internet radio** with a V1-sized page and Flylo's curated chill-hop picks; and upgraded **Podcasts** (keyless Apple directory with RSS fallback for long shows, heard/unheard tracking, episode ordering and regional charts). See [Streaming: Tidal, Qobuz and credentials](#streaming-tidal-qobuz-and-credentials).
 - 🧩 **Plugins (`Settings → Plugins`)** - switch optional modules (including Tidal, Qobuz, SoundCloud, Podcasts, Radio, tools and games) on or off so unused pages are never built and RAM stays free. See [docs/ADDONS.md](docs/ADDONS.md).
@@ -482,7 +484,7 @@ Only attempt this on a TempoTec Variations V1. Read the warning above before pro
 
 ## Streaming: Tidal, Qobuz and credentials
 
-> **Fresh installs — enable streaming apps first:** On a clean install, optional streaming modules (**Tidal**, **Qobuz**, **SoundCloud**, **Podcasts** and **Radio**) start switched **off** under **Settings → Plugins** so unused pages do not take up RAM (**Subsonic** and **Jellyfin** start on; updating an existing Sonix install keeps all modules enabled). Open **Settings → Plugins**, toggle the services you want **on**, and **restart** the player for them to appear under **Streaming**.
+> **Fresh installs — enable streaming apps first:** On a clean install, optional streaming modules (**Tidal**, **Qobuz**, **SoundCloud**, **Podcasts** and **Radio**) start switched **off** under **Settings → Plugins** so unused pages do not take up RAM (**Subsonic**, **Jellyfin** and **Audiobookshelf** start on; updating an existing Sonix install keeps all modules enabled). Open **Settings → Plugins**, toggle the services you want **on**, and **restart** the player for them to appear under **Streaming**.
 
 ### Tidal and Qobuz
 
@@ -501,7 +503,7 @@ Instead, Sonix speaks the exact same authentication flows as the stock TempoTec 
 
 ### SoundCloud, Podcasts, Last.fm, ListenBrainz and Radio
 
-- **SoundCloud**, **Internet Radio**, **Subsonic / Gonic**, **Jellyfin** and **Podcasts** require no API keys.
+- **SoundCloud**, **Internet Radio**, **Subsonic / Gonic**, **Jellyfin**, **Audiobookshelf** and **Podcasts** require no API keys.
 - **SoundCloud** searches and streams public tracks out of the box (automatically discovering and rotating a public web `client_id`), and optionally accepts a profile URL / `username` or session `oauth_token` on-device or under `[soundcloud]` in `streaming-keys.ini` — see [SoundCloud](#soundcloud).
 - **Podcasts** search, chart, play and download from Apple's public podcast directory, which asks for nothing: no signup, no key, no account. It works out of the box on any install, including a published image that ships without keys. Podcast Index remains available for anyone who has a pair -- see below.
 - **Podcast catcher** (opt-in under **Settings → Plugins**) reads `feeds.txt` on the card whenever Wi-Fi connects, downloads new episodes into the `Podcast` folder, and bookmarks each one as it plays -- see [Offline podcast catcher](#offline-podcast-catcher).
@@ -663,6 +665,18 @@ Browse **Folders**, **Playlists**, **Artists**, **Albums** (A–Z or Recently ad
 
 See [setup, security, quality and validation notes](docs/jellyfin.md).
 
+## Audiobookshelf
+
+**Streaming → Audiobookshelf → Server settings** connects to your own self-hosted [Audiobookshelf](https://www.audiobookshelf.org/) server, with no third-party API keys. Enter the server's base URL and your account, then **Connect / save**: the password buys a revocable API token once, and only that token is written atomically (`0600`) to `/usr/data/audiobookshelf-credentials.json`, isolated to the configured server's origin. **Accept self-signed certificates** covers the usual home-server certificate, as on the other self-hosted services.
+
+Browse **Continue listening**, a library's books a page of 50 at a time, or **Search** inside a library. A book page shows narrator, series, duration, description and the resume point, and **Play** becomes **Resume** when the server holds a position.
+
+A book streams direct-play from the server through two fixed **1 MiB RAM** slots with a **512 KiB** pre-cache of the next part, so the decoder never reads a socket. MP3, FLAC, Opus, DSF and DFF stream natively; M4B/M4A and WAV are downloaded instead. The listening position is reported every 30 seconds (`/api/session/<id>/sync`) and once more when playback stops (`/close`), which is what makes **Resume** work on every other device signed into the account.
+
+**Download book** saves the whole book under `Music/Audiobookshelf/<Author>/<Title>/` with the server's filenames, the artwork as `cover.jpg`, tag sidecars the player already reads, and a marker so the **Saved** page can list and delete it. Downloads are ordinary local files: they scan, browse, play gaplessly and resume like any other book.
+
+See [setup, transport, sync and limits](docs/audiobookshelf.md).
+
 ## Project files and documentation
 
 - `sonix-player/` — player sources, LVGL configuration, launcher and build system.
@@ -676,6 +690,7 @@ See [setup, security, quality and validation notes](docs/jellyfin.md).
 - `docs/jellyfin.md` — Jellyfin setup, Quick Connect, token-only auth, Direct Play/transcoding, playback reporting and SD cache.
 - `docs/soundcloud.md` — SoundCloud setup, anonymous/profile/OAuth modes, quality tiers, HLS/fMP4 pipeline and SD cache.
 - `docs/subsonic.md` — Subsonic/Gonic setup, RAM transport and hardware validation.
+- `docs/audiobookshelf.md` — Audiobookshelf setup, token-only auth, book playback, progress sync and offline downloads.
 - `docs/sgm31324-led-control.md` — Smart LED, Stealth mode, and RGB control over I²C.
 - `sonix-player/tools/sonix-bugreport.sh` — one-file diagnostic bundle, run on the device over ADB.
 - `FEATURES.md` — detailed feature notes.
