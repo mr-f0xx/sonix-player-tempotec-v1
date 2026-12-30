@@ -116,5 +116,6 @@ bool json_obj_str(const json_doc_t *doc, int obj, const char *key, char *out, si
 long json_obj_long(const json_doc_t *doc, int obj, const char *key, long fallback);
 long long json_obj_llong(const json_doc_t *doc, int obj, const char *key, long long fallback);
 bool json_obj_bool(const json_doc_t *doc, int obj, const char *key, bool fallback);
+double json_obj_double(const json_doc_t *doc, int obj, const char *key, double fallback);
 
 #endif /* JSON_H */

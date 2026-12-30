@@ -66,6 +66,28 @@ $(BUILD)/test_gbdb: test_gbdb.c $(ROOT)/src/system/gearboy/gbdb.c $(ROOT)/src/sy
 .PHONY: subsonic-all
 subsonic-all: test subsonicdl subsonic-ui
 
+# Everything Audiobookshelf: the REST client and its canned transport, the
+# download worker against a real temporary card, the RAM queue, and the home
+# page drawn with LVGL in every language and theme.
+.PHONY: audiobookshelf audiobookshelf-ui audiobookshelf-all
+audiobookshelf-all: audiobookshelf audiobookshelf-ui
+
+AUDIOBOOKSHELF_CORE = $(ROOT)/src/system/streaming/audiobookshelf.c \
+                      $(ROOT)/src/system/streaming/audiobookshelfstream.c \
+                      $(ROOT)/src/system/streaming/audiobookshelfdl.c \
+                      $(ROOT)/src/system/streaming/streambridge.c \
+                      $(ROOT)/src/system/core/json.c \
+                      $(ROOT)/src/system/core/config.c
+
+audiobookshelf: $(BUILD)/test_audiobookshelf
+	$(BUILD)/test_audiobookshelf ../../sonix-packer/assets/V1/usr/resource/sonix/language
+
+$(BUILD)/test_audiobookshelf: test_audiobookshelf.c $(AUDIOBOOKSHELF_CORE) \
+                             $(ROOT)/src/system/streaming/audiobookshelf.h $(ROOT)/src/system/streaming/audiobookshelfdl.h \
+                             $(ROOT)/src/system/streaming/audiobookshelfstream.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DHOST_BUILD -o $@ test_audiobookshelf.c $(AUDIOBOOKSHELF_CORE) $(LDFLAGS) $(LDLIBS)
+
 # Pseudo-files (procfs/configfs) can have zero size or reject seeking.
 .PHONY: readfile
 readfile: $(BUILD)/test_read_file_content
@@ -146,7 +168,7 @@ $(BUILD)/test_subsonic: test_subsonic.c support.c $(CORE) $(shell find $(ROOT)/s
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_subsonic.c support.c $(CORE) $(LDFLAGS) $(LDLIBS)
 
 sanitize:
-	$(MAKE) BUILD=.build/sanitize CFLAGS='-O1 -g -std=gnu11 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 -ffunction-sections -fdata-sections -fno-omit-frame-pointer -fsanitize=address,undefined' LDFLAGS='-Wl,--gc-sections -fsanitize=address,undefined' test soundcloud jellyfin tapedeck sdbench vault
+	$(MAKE) BUILD=.build/sanitize CFLAGS='-O1 -g -std=gnu11 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 -ffunction-sections -fdata-sections -fno-omit-frame-pointer -fsanitize=address,undefined' LDFLAGS='-Wl,--gc-sections -fsanitize=address,undefined' test soundcloud jellyfin audiobookshelf tapedeck sdbench vault
 
 # The battery guard: when the player warns at five percent, when it switches
 # itself off at one, and which readings leave standby alone. The rule is its own
@@ -704,6 +726,7 @@ TAGS_DECODE_SRC = $(ROOT)/src/system/decode/decode.c \
                   $(ROOT)/src/system/decode/growfile.c \
                   $(ROOT)/src/system/streaming/streambridge.c
 TAGS_SRC = test_tags.c \
+           $(ROOT)/tests/absstream_stubs.c \
            $(ROOT)/src/system/tagmanager/tagwrite.c \
            $(ROOT)/src/system/library/metadata.c \
            $(ROOT)/src/system/library/jisx0208.c \
@@ -2042,7 +2065,8 @@ SOUNDCLOUD_CORE = $(ROOT)/src/system/streaming/soundcloud.c \
                   $(ROOT)/src/system/library/tagdate.c \
                   $(ROOT)/src/system/library/cue.c
 
-SOUNDCLOUD_DECODE = $(ROOT)/src/system/decode/decode.c \
+SOUNDCLOUD_DECODE = $(ROOT)/tests/absstream_stubs.c \
+                    $(ROOT)/src/system/decode/decode.c \
                     $(ROOT)/src/system/decode/sndfile.c \
                     $(ROOT)/src/system/decode/stb_vorbis.c \
                     $(ROOT)/src/system/decode/mp4.c \
@@ -2120,6 +2144,34 @@ subsonic-ui: $(BUILD)/test_subsonic_pages
 $(BUILD)/test_subsonic_pages: $(SUBSONICPAGE_OBJ)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 -include $(SUBSONICPAGE_OBJ:.o=.d)
+
+# The Audiobookshelf home page: four cards, two by two, in every language and
+# every theme, with the Saved page it leads to.
+AUDIOBOOKSHELFPAGE_SRC = $(ROOT)/tests/ui/test_audiobookshelf_pages.c \
+                     $(ROOT)/src/gui/streaming/audiobookshelfpage.c \
+                     $(ROOT)/src/gui/streaming/soundcloud_icon.c \
+                     $(ROOT)/src/gui/streaming/jellyfin_icon.c \
+                     $(ROOT)/src/gui/shell/settingsrow.c \
+                     $(ROOT)/src/gui/shell/gridpage.c $(ROOT)/src/gui/shell/glassicons.c \
+                     $(ROOT)/src/gui/shell/keyboard.c \
+                     $(ROOT)/src/gui/shell/popover.c \
+                     $(ROOT)/src/gui/shell/spinner.c \
+                     $(ROOT)/src/gui/shell/theme.c \
+                     $(ROOT)/src/gui/shell/icons.c \
+                     $(ROOT)/src/gui/board_profile.c \
+                     $(ROOT)/src/system/input/kblayout.c \
+                     $(ROOT)/src/system/core/config.c \
+                     $(ROOT)/src/system/core/lang.c \
+                     $(ROOT)/src/system/core/utils.c $(ROOT)/tests/ui/glassbg_stub.c
+AUDIOBOOKSHELFPAGE_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(AUDIOBOOKSHELFPAGE_SRC)) \
+                     $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
+
+audiobookshelf-ui: $(BUILD)/test_audiobookshelf_pages
+	$(BUILD)/test_audiobookshelf_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
+
+$(BUILD)/test_audiobookshelf_pages: $(AUDIOBOOKSHELFPAGE_OBJ)
+	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+-include $(AUDIOBOOKSHELFPAGE_OBJ:.o=.d)
 
 # The Radio home page, the same tiled grid again: Language, Country, Genre and
 # Flylo's favs, in every language and every theme.

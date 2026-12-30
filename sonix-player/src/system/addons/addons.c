@@ -27,6 +27,9 @@ static const addon_t ADDONS[] = {
 	{"radio", "radio", "addon_radio_note", "plugins_section_services"},
 	{"subsonic", "subsonic", "addon_subsonic_note", "plugins_section_services"},
 	{"jellyfin", "jellyfin", "addon_jellyfin_note", "plugins_section_services"},
+	// Books from an Audiobookshelf server: browse, stream and download them,
+	// and keep the listening position in step with every other device.
+	{"audiobookshelf", "audiobookshelf", "addon_audiobookshelf_note", "plugins_section_services"},
 	{"soundcloud", "soundcloud", "addon_soundcloud_note", "plugins_section_services"},
 	// What talks to a pair of earbuds over the Bluetooth link: the AirPods'
 	// battery and noise control through Apple's own protocol. Off means the
@@ -109,6 +112,7 @@ static bool addon_is_default_on(const char *id) {
 	}
 	if (strcmp(id, "subsonic") == 0) return true;
 	if (strcmp(id, "jellyfin") == 0) return true;
+	if (strcmp(id, "audiobookshelf") == 0) return true;
 	if (strcmp(id, "soundcloud") == 0) return true;
 	if (strcmp(id, "ytmusic") == 0) return true;
 	if (strcmp(id, "eq") == 0) return true;

@@ -1,3 +1,4 @@
+#include "src/system/streaming/audiobookshelfstream.h"
 #include "src/system/streaming/subsonicstream.h"
 #include "metadata.h"
 
@@ -2486,6 +2487,11 @@ static void clean_fields(song_metadata_t *out) {
 
 void metadata_read(const char *filepath, song_metadata_t *out) {
 	if (subsonicstream_metadata(filepath, out)) {
+		return;
+	}
+	// A queued Audiobookshelf file is not on the card: its title, author and
+	// artwork were handed to the stream module when the queue was built.
+	if (absstream_metadata(filepath, out)) {
 		return;
 	}
 	memset(out, 0, sizeof(*out));

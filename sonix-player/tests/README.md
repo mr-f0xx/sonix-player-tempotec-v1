@@ -58,6 +58,7 @@ make -C sonix-player/tests tidal
 make -C sonix-player/tests tidal-ui
 make -C sonix-player/tests subsonicdl
 make -C sonix-player/tests subsonic-all
+make -C sonix-player/tests audiobookshelf-all
 ```
 
 The non-UI suites require only a C compiler, Make and Python 3 (plus standard pthread/dl/math libraries). The `hiresbadge-ui`, `peq-ui`, `quickpanel-layout`, `btreceiver-session`, `power-display`, `powersound-ui`, `batteryprofile-ui`, `sdhealth-ui`, `corners`, `playbutton`, `musicsettings-rows`, `volume-overlay`, `playerdeck`, `vinylayout`, `waveform-overlay`, `edge-lock`, `home-swipe`, `switcher-scroll`, `tidal-ui` and aggregate `ui` targets also need the LVGL 9.6.0 checkout described below. None requires ALSA, SDL, a MIPS toolchain, a music server, a real account, or downloaded audio.
@@ -74,6 +75,21 @@ and nothing else. Link it against `subsonicdl.c` and stubs only — it needs no
 LVGL and no `support.c`. `subsonic-all` runs it together with the bridge
 integration suite and the Subsonic page UI suite, which links the real
 downloads page and opens it from the home page's corner arrow.
+
+The `audiobookshelf` suites cover the Audiobookshelf client and the page built
+on it. `test_audiobookshelf` replaces `http_request()` and
+`http_stream_open_ex()` with a table of canned responses, so no server and no
+socket are involved: it checks the server-URL rules, that a password buys a
+token and only the token reaches a `0600` file that survives a restart, that
+the auth header stays on the configured origin, the library/continue/search
+parsing, the book page, the playback session's tracks and chapters, the numbers
+a sync and a close actually send, a whole book downloaded to a real temporary
+card (files, cover, sidecars, marker, history, delete) and a queue entry read
+back out of the RAM ring. It also asserts, against
+`sonix-packer/assets/V1/usr/resource/sonix/language`, that every key the pages
+ask for exists and is not empty in all twelve languages. `audiobookshelf-ui`
+links the real page into LVGL and sweeps twelve languages times five themes for
+raw keys and overlapping cards. `audiobookshelf-all` runs both.
 
 The `tapedeck` tests run the recording worker against a fake ALSA capture PCM
 and a temporary card: playback-only hardware is rejected, metering does not

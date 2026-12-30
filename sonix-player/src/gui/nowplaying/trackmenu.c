@@ -41,6 +41,7 @@
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/soundcloudcache.h"
 #include "src/system/streaming/streamkeep.h"
+#include "src/system/streaming/audiobookshelfstream.h"
 #include "src/system/streaming/subsonicstream.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/library/library.h"
@@ -1201,7 +1202,7 @@ static bool trackmenu_delete_path_allowed(const char *path) {
 	// downloads. Their own pages know when a cached file can be removed.
 	if (qobuzcache_owns(path) || tidalcache_owns(path) || jellyfincache_owns(path) ||
 		podcastcache_owns(path) || podcastcache_is_episode(path) || soundcloudcache_is_soundcloud_path(path) ||
-		subsonicstream_owns(path) || dlna_owns_path(path) || dlna_owns_playback()) {
+		subsonicstream_owns(path) || absstream_owns(path) || dlna_owns_path(path) || dlna_owns_playback()) {
 		return false;
 	}
 	airplay_state_t airplay;
