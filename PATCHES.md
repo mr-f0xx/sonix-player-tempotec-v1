@@ -5520,3 +5520,75 @@ so what was checked here is that it still compiles clean with `-Wall -Wextra`
 against the web emulator's ALSA header. Physical V1 testing is what will confirm
 it: the opening audible after a skip and after a seek at 96 kHz and above, and
 gapless at 44.1/48 kHz behaving exactly as before.
+
+## LDAC with background noise, aptX and SBC fine (issue #623)
+
+The report is one paragraph: LDAC has background noise, aptX and SBC are okay,
+and the reporter does not know whether it is a bug or the hardware. It does not
+say which direction the link runs, what the other device is, which LDAC quality
+the player was set to, or whether the noise is a steady hiss or dropouts -- and
+without those the cause cannot be picked from a list that already holds one
+measured answer the other way round: in receiver mode the Fold 8's LDAC at
+96 kHz ran dry 0.19 times a minute over 3.6 hours while its aptX was the noisy
+codec (the open RX regression), and in transmit mode LDAC 96 kHz was the codec
+the logs call clean. So "LDAC is noisy, the rest is fine" is not the shape the
+recorded logs put LDAC in, and the first thing to find is what on this
+reporter's link is different.
+
+One difference the code could explain is now fixed. The LDAC encoder's bit rate
+is not part of what SelectCodec asks for -- the D-Bus call carries the codec
+name and nothing else -- so what the encoder runs at is whatever the daemon was
+told once, at its start: the `--ldac-abr` / `--ldac-quality=` option, and the
+`ldac_eqmid` line of `/usr/data/alsa.conf`, the file the patched bluealsa reads
+its LDAC and UAT settings from. The player's per-device rewrite kept only the
+address in that file in step. A file the *stock* player had written -- and the
+template survives exactly so a user-edited one is not lost -- can still say a
+fixed `LDAC_990` or `LDAC_660` against this player's default of adaptive, and
+nothing corrected it: the codec page says one thing, the encoder does another,
+and fixed 990 is precisely the mode that needs the most radio margin, on a link
+that aptX and SBC fit into easily. That is the one software path that produces
+the report's pattern, and it is invisible: no log said which quality was in
+force.
+
+Three changes, all in `bluetooth.c`:
+
+* `rewrite_alsa_conf_file()` (the per-device rewrite, renamed for the extra
+  argument) writes `ldac_eqmid "LDAC_ABR"` over a line that says otherwise
+  while the saved quality is adaptive -- quoting tolerated, indentation kept,
+  UAT left alone, and a file already in step left byte for byte alone. What it
+  corrected is said once in the log: `bluetooth: alsa.conf said ldac_eqmid
+  "LDAC_990"; written back to "LDAC_ABR" for the saved quality`. A *fixed*
+  choice is deliberately not written into the file: what spelling the fixed
+  modes want there is not known, a guessed one could stop the daemon reading
+  the setting at all, and the daemon option carries them.
+* `JOB_LDAC_QUALITY` rewrites the file before restarting the daemon, so a
+  quality change made in the codec page is in the file the restarted daemon
+  reads. Before, only the daemon option was refreshed; the file followed at
+  the next connection at the earliest.
+* The log names the quality in force. At a connection that landed on LDAC:
+  `bluetooth: LDAC quality abr: adaptive, the encoder follows the link` (or
+  990/660/330 kbps fixed). At a daemon start where nothing about LDAC could be
+  passed -- neither option supported by that build, which is possible --
+  `the encoder's own default applies` instead of the silence there was before.
+  The codec page's adaptive row is labelled `LDAC Auto` so the default reads
+  as a choice rather than an absence.
+
+What this cannot do is pick between the causes the report's own words leave
+open: a steady hiss under LDAC music is also what a link running at 990 on
+marginal RF sounds like regardless of file contents, and dropouts are what ABR
+flooring out is. The log lines above are what answer it: they say which mode
+was running and whether the file had been pinning a fixed rate. What to ask
+the reporter for: TX (headphones) or RX (phone as source), the other device,
+the codec page's LDAC row in force, hiss or dropouts, and whether Wi-Fi being
+off changes it. If it is RX, the encoder is the sender's and nothing here
+applies -- the measured record there is that LDAC was the *clean* codec.
+
+`make -C sonix-player/tests bluetooth` gains `test_ldac_quality()`: the save
+and the one queued restart, the idempotence of the same mode and of an unknown
+one, and the rewrite against a stock-written file -- the stale 990 corrected
+under adaptive, untouched under a fixed choice, byte-identical when already in
+step, quoted and unquoted values both, UAT preserved -- plus the ASan/UBSan
+build of the suite. **Hardware validation pending**: a file the stock player
+wrote with a fixed eqmid, then the patched player set to LDAC Auto, needs a
+real link to confirm the correction reaches the encoder -- the log line above
+is the check, and the listening test is whether the noise follows the mode.

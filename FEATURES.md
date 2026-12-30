@@ -224,6 +224,10 @@ a self-signed certificate), and HLS.
 - **Bluetooth out** - the whole stack is brought up by the player rather than by
   the firmware's scripts. Pair, connect, forget; the codec list comes from what
   the connected device announces and the best is chosen at each connection.
+  When LDAC is offered, **LDAC Auto** selects adaptive bitrate (rather than the
+  fixed 990 or 660); the encoder adjusts to the link, which is also the mode to
+  try first if LDAC sounds noisy. Changing the LDAC mode restarts the Bluetooth
+  audio service and briefly interrupts playback.
   Paired devices can be renamed locally or restored to their original name; the
   remote device itself is not changed. Search runs for up to 30 seconds using
   classic Bluetooth inquiry, without hiding devices that have not announced

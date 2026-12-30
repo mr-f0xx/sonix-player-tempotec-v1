@@ -1741,6 +1741,14 @@ static bool ensure_bluealsa(void) {
 		}
 		if (ldac[0]) {
 			fprintf(stderr, "bluetooth: LDAC %s\n", ldac);
+		} else if (strcmp(quality, "abr") == 0) {
+			// Nothing was said about LDAC's bit rate at all. Silent here means
+			// the encoder runs at whatever this build defaults to, which is
+			// exactly what a "LDAC is noisy" report needs to see first (issue
+			// 623): adaptive, 990 or 660 fixed -- the log has to say which.
+			fprintf(stderr, "bluetooth: LDAC quality: no --ldac-abr and no --ldac-quality on this build; the encoder's own default applies\n");
+		} else {
+			fprintf(stderr, "bluetooth: LDAC quality %s: this bluealsa has no --ldac-quality; the encoder's own default applies\n", quality);
 		}
 
 		char codecs[BT_MAX_CODECS][BT_CODEC_MAX];
@@ -2016,21 +2024,66 @@ static bool ensure_alsa_conf_template(const char *path) {
 	return true;
 }
 
-static void rewrite_alsa_conf(const char *mac) {
+// Rewrites the template's device address, and one thing more: when the
+// player's saved LDAC quality is adaptive, a `ldac_eqmid` line that says
+// otherwise is written back to LDAC_ABR. The file is what the patched
+// bluealsa reads its LDAC and UAT settings from, and a file left behind by
+// the stock player may still say a fixed 990 or 660 against this player's
+// default of adaptive -- which pins the encoder at that rate however the
+// link fares, the one software way to get "LDAC noisy, aptX/SBC fine"
+// (issue 623). A fixed choice stays with the daemon option alone: what
+// spelling a fixed mode wants in this file is not known, and a guessed one
+// could stop the daemon reading the setting at all.
+static void rewrite_alsa_conf_file(const char *path, const char *mac, const char *quality) {
 	char before[4096];
-	if (!ensure_alsa_conf_template(BT_ALSA_CONF) || !slurp(BT_ALSA_CONF, before, sizeof(before))) {
+	if (!ensure_alsa_conf_template(path) || !slurp(path, before, sizeof(before))) {
+		return;
+	}
+	if (strlen(before) == sizeof(before) - 1) {
+		// slurp took the first 4095 bytes of a longer file: not all of it is
+		// here, and writing back would throw the tail away. Leave it alone.
 		return;
 	}
 
 	char after[4096];
 	size_t used = 0;
 	char *save = NULL;
+	bool adaptive = strcmp(quality, "abr") == 0;
 
 	for (char *line = strtok_r(before, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
 		char rewritten[256];
 		const char *emit = line;
 
-		if (strncmp(line, "pcm.", 4) == 0) {
+		// The key with only whitespace in front of it: a line that merely
+		// mentions ldac_eqmid later on is not the setting.
+		const char *key = line;
+		while (*key == ' ' || *key == '\t') {
+			key++;
+		}
+		size_t indent = (size_t)(key - line);
+		if (adaptive && strncmp(key, "ldac_eqmid", 10) == 0 && (key[10] == ' ' || key[10] == '\t')) {
+			const char *value = key + 10;
+			while (*value == ' ' || *value == '\t') {
+				value++;
+			}
+			char word[32] = {0};
+			size_t length = 0;
+			while (value[length] && value[length] != ' ' && value[length] != '\t' && length < sizeof(word) - 1) {
+				length++;
+			}
+			memcpy(word, value, length);
+			// The template writes the value quoted ("LDAC_ABR"); an unquoted
+			// one is taken as it stands.
+			if (word[0] == '"' && length >= 2 && word[length - 1] == '"') {
+				word[length - 1] = '\0';
+				memmove(word, word + 1, length - 1);
+			}
+			if (strcasecmp(word, "LDAC_ABR") != 0) {
+				snprintf(rewritten, sizeof(rewritten), "%.*sldac_eqmid \"LDAC_ABR\"", (int)indent, line);
+				emit = rewritten;
+				fprintf(stderr, "bluetooth: alsa.conf said ldac_eqmid %s; written back to \"LDAC_ABR\" for the saved quality\n", word);
+			}
+		} else if (strncmp(line, "pcm.", 4) == 0) {
 			snprintf(rewritten, sizeof(rewritten), "pcm.bluealsa:DEV=%s {", mac);
 			emit = rewritten;
 		} else {
@@ -2049,12 +2102,32 @@ static void rewrite_alsa_conf(const char *mac) {
 		used += (size_t)written;
 	}
 
-	FILE *f = fopen(BT_ALSA_CONF, "w");
+	FILE *f = fopen(path, "w");
 	if (!f) {
 		return;
 	}
 	fwrite(after, 1, used, f);
 	fclose(f);
+}
+
+static void rewrite_alsa_conf(const char *mac) {
+	rewrite_alsa_conf_file(BT_ALSA_CONF, mac, bluetooth_ldac_quality());
+}
+
+// One line on what the saved LDAC quality asks of the encoder: the fixed
+// modes by their bit rate, adaptive by what it does. For the log, which has
+// to be able to show which of them a noisy LDAC link was running (issue 623).
+static const char *ldac_quality_blurb(const char *quality) {
+	if (strcmp(quality, "high") == 0) {
+		return "990 kbps fixed";
+	}
+	if (strcmp(quality, "standard") == 0) {
+		return "660 kbps fixed";
+	}
+	if (strcmp(quality, "mobile") == 0) {
+		return "330 kbps fixed";
+	}
+	return "adaptive, the encoder follows the link";
 }
 
 // The bluealsa PCM object is the truth for "is there anything to write to", and
@@ -2162,6 +2235,15 @@ static void refresh_audio_state(void) {
 					"bluetooth: note: AAC at %u Hz. Phones send AAC at 44.1 or 48 kHz only, and two cars accepted "
 					"this rate and stayed silent. If %s plays nothing, set [bluetooth] car_mode = on\n",
 					stream.rate, mac);
+		}
+		// And, for LDAC, which bit rate the encoder is set to run at. SelectCodec
+		// carries no quality -- the encoder's setting is whatever the daemon was
+		// told at its start and reads out of alsa.conf -- so this line is the one
+		// place a "LDAC has background noise" report shows the mode in force
+		// (issue 623).
+		if (strcasecmp(stream.codec, "LDAC") == 0) {
+			const char *quality = bluetooth_ldac_quality();
+			fprintf(stderr, "bluetooth: LDAC quality %s: %s\n", quality, ldac_quality_blurb(quality));
 		}
 
 		// The headphones' rate, before the output is pointed at them. The
@@ -4918,6 +5000,14 @@ static void *bluetooth_worker(void *arg) {
 				break;
 
 			case JOB_LDAC_QUALITY:
+				// The daemon reads alsa.conf when it starts, and this job is
+				// what that start follows: the saved quality has to be in the
+				// file first, or the restart re-reads what was there. The
+				// rewrite is also where a stale fixed mode is corrected --
+				// see rewrite_alsa_conf_file().
+				if (connected_mac(job.mac, sizeof(job.mac))) {
+					rewrite_alsa_conf(job.mac);
+				}
 				if (process_running("bluealsa")) {
 					char why[48];
 					snprintf(why, sizeof(why), "LDAC %s", bluetooth_ldac_quality());
