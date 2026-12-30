@@ -2675,6 +2675,7 @@ int main(int argc, char **argv) {
 	// lands on it rather than on a CS43198 nobody is listening to.
 	usbaudio_init();
 	usbaudio_poll();
+	usbaudio_settle(500);
 	// What the external USB DAC setting was left as, in the log's own words:
 	// whether the port is held as host is the first thing to check in a bug
 	// report about a dongle that did or did not play.

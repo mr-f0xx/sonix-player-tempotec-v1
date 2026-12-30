@@ -27,6 +27,7 @@ static time_t fake_time(time_t *out) { if (out) *out = fake_now; return fake_now
 
 bool usb_vbus_present(void) { return fake_vbus; }
 bool usb_dac_mode(void) { return fake_dac; }
+void volume_profile_set_output(volume_output_t out) { (void)out; }
 bool usbhostprobe_active(void) { return fake_probe; }
 void usbhostprobe_recover(void) {}
 

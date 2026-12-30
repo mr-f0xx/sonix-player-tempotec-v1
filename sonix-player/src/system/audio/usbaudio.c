@@ -13,7 +13,9 @@
 
 #include <alsa/asoundlib.h>
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -735,7 +737,22 @@ static long usb_ctl_floor_db = LONG_MIN;
 #define USB_CTL_PROBE_STEPS 256
 #define USB_CTL_PROBE_MISSES 3
 
+// And how long the walk may take in all. A healthy device answers in a
+// millisecond or two; one that takes fifty is asked for a guess instead of being
+// kept off the output for a quarter of a minute.
+#define USB_CTL_PROBE_MAX_MS 1500
+
 static long control_share_db(void);
+
+static long monotonic_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long)(ts.tv_sec * 1000LL + ts.tv_nsec / 1000000);
+}
+
+// Set by the walk when a transfer timed out: the device is on the bus and says
+// nothing. A DAC that is switched off, or has an empty battery, does this.
+static bool device_silent;
 
 // Walks the control down from its 0 dB step and reports where it stops
 // following: the value read back either stops changing or jumps to the bottom
@@ -753,9 +770,11 @@ static long control_share_db(void);
 // of it is usable.
 static void probe_control_floor(int card) {
 	usb_ctl_floor_db = LONG_MIN;
+	device_silent = false;
 	if (!volume_control[0] || !volume_has_db || volume_max <= volume_min) {
 		return;
 	}
+	const long began = monotonic_ms();
 
 	snd_ctl_t *ctl;
 	char name[32];
@@ -782,6 +801,10 @@ static void probe_control_floor(int card) {
 
 	// Down the range a decibel at a time, and no further than the range goes.
 	for (int step = 1; step <= USB_CTL_PROBE_STEPS; step++) {
+		if (monotonic_ms() - began > USB_CTL_PROBE_MAX_MS) {
+			fprintf(stderr, "usbaudio: '%s' answers too slowly to be measured\n", volume_control);
+			break; // floor_db is still "not measured"
+		}
 		long db = -(long)step * USB_CTL_PROBE_STEP_DB;
 		long value = top;
 		if (snd_tlv_convert_from_dB(volume_tlv, volume_min, volume_max, db, &value, 1) < 0) {
@@ -799,7 +822,9 @@ static void probe_control_floor(int card) {
 		for (unsigned int c = 0; c < volume_count; c++) {
 			snd_ctl_elem_value_set_integer(elem, c, value);
 		}
-		if (snd_ctl_elem_write(ctl, elem) < 0) {
+		int wrote = snd_ctl_elem_write(ctl, elem);
+		if (wrote < 0) {
+			device_silent = wrote == -ETIMEDOUT;
 			break;
 		}
 
@@ -828,6 +853,15 @@ static void probe_control_floor(int card) {
 			}
 			break;
 		}
+	}
+
+	if (device_silent) {
+		// Every further question would wait out the kernel's timeout as well, and
+		// the later ones are asked on the GUI thread. The samples take the level.
+		snd_ctl_close(ctl);
+		fprintf(stderr, "usbaudio: the device does not answer; '%s' is left alone\n", volume_control);
+		volume_control[0] = '\0';
+		return;
 	}
 
 	// Put it back before anything is played through it.
@@ -1266,6 +1300,74 @@ static void arbitrate_port(bool audio_present) {
 static void announce_card(bool compat);
 static void announce_card_gone(void);
 
+// ---------------------------------------------------------------------------
+// Taking a card over
+//
+// Before a card gets the sound it is asked what it is: which volume control it
+// has, what range, and where that control really ends. Up to a few hundred USB
+// transfers, each of which the kernel gives a second to be answered. That used to
+// run on the GUI thread, and a DAC that is on the bus but switched off stopped
+// the whole interface for as long as it kept silent -- at boot, before the first
+// picture.
+//
+// So a thread asks, and the poll comes back for the answer. While it runs
+// active_card is -1, which keeps everything else off the volume_* variables: they
+// are the thread's until it says TAKEOVER_DONE. The sound stays where it was.
+// ---------------------------------------------------------------------------
+
+enum { TAKEOVER_IDLE, TAKEOVER_RUNNING, TAKEOVER_DONE };
+static atomic_int takeover_state = TAKEOVER_IDLE;
+static int takeover_card = -1;
+static char takeover_bus[32];
+static bool takeover_stale; // that card has gone since; its answers are nobody's
+static bool takeover_quiet; // it was there when the player started: no notice
+
+static void *takeover_main(void *arg) {
+	(void)arg;
+	find_volume_control(takeover_card);
+	probe_control_floor(takeover_card);
+	atomic_store(&takeover_state, TAKEOVER_DONE);
+	return NULL;
+}
+
+// Whether the questions to `card` have been answered. Starts asking if they have
+// not been.
+static bool takeover_ready(int card, const char *bus, bool quiet) {
+	int state = atomic_load(&takeover_state);
+	if (state == TAKEOVER_RUNNING) {
+		return false;
+	}
+	if (state == TAKEOVER_DONE) {
+		atomic_store(&takeover_state, TAKEOVER_IDLE);
+		if (!takeover_stale && takeover_card == card && strcmp(takeover_bus, bus) == 0) {
+			return true;
+		}
+	}
+	takeover_card = card;
+	snprintf(takeover_bus, sizeof(takeover_bus), "%s", bus);
+	takeover_stale = false;
+	takeover_quiet = quiet;
+	atomic_store(&takeover_state, TAKEOVER_RUNNING);
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, takeover_main, NULL) == 0) {
+		pthread_detach(thread);
+		return false;
+	}
+	takeover_main(NULL);
+	atomic_store(&takeover_state, TAKEOVER_IDLE);
+	return true;
+}
+
+void usbaudio_settle(int ms) {
+	for (int waited = 0; waited < ms && atomic_load(&takeover_state) == TAKEOVER_RUNNING; waited += 10) {
+		usleep(10 * 1000);
+	}
+	if (atomic_load(&takeover_state) == TAKEOVER_DONE) {
+		usbaudio_poll();
+	}
+}
+
 void usbaudio_poll(void) {
 	// A compatibility change made from the playback thread (audio.c's fallback)
 	// is written to the config and its file here, on the thread they belong to.
@@ -1340,7 +1442,10 @@ void usbaudio_poll(void) {
 	// otherwise the second dongle is driven through the first one's device
 	// name, level and control, which is a stream that opens and plays to
 	// something that is no longer there.
-	char bus[32];
+	char bus[32] = "";
+	if (card < 0) {
+		takeover_stale = true;
+	}
 	if (card >= 0) {
 		read_card_bus(card, bus, sizeof(bus));
 		if (usb_bus[0] && bus[0] && strcmp(bus, usb_bus) != 0) {
@@ -1365,6 +1470,16 @@ void usbaudio_poll(void) {
 		return;
 	}
 
+	if (card >= 0) {
+		if (active_card >= 0) {
+			// The card has a new number: the old one's answers are not its.
+			active_card = -1;
+		}
+		if (!takeover_ready(card, bus, initial)) {
+			return;
+		}
+	}
+
 	active_card = card;
 	if (card >= 0) {
 		char pcm[64];
@@ -1382,13 +1497,13 @@ void usbaudio_poll(void) {
 		// the bus sits at whatever its own default is -- which for a dongle is
 		// the top of its range. The other order puts a full-scale burst into a
 		// pair of headphones somebody is wearing.
-		find_volume_control(card);
-		// And where that control gives up, before anything is asked of it:
-		// its declared range is the descriptor's opinion, and a dongle's
-		// analogue output commonly goes mute well above the bottom of it. Done
-		// here, on the way in, so the answer is in hand for every volume change
-		// afterwards.
-		probe_control_floor(card);
+		// The USB-C level, and not the one the jack was left at: the routing watch
+		// changes the profile too, but up to a second after the sound has moved.
+		//
+		// Where the control ends was found by takeover_main(); its declared range
+		// is the descriptor's opinion, and a dongle's analogue output commonly
+		// goes mute well above the bottom of it.
+		volume_profile_set_output(VOLUME_OUTPUT_USB);
 		usbaudio_apply_volume(get_volume_percent());
 		audio_set_output_device(pcm);
 
@@ -1396,7 +1511,10 @@ void usbaudio_poll(void) {
 		// notices are the probe's own and are already on this branch above;
 		// this one is the ordinary dual-role attach, which had none. Not for a
 		// card that was already there when the player started.
-		if (!initial) {
+		if (device_silent) {
+			// The one thing worth knowing, and worth it at start-up too.
+			gui_notify_popup_long("usbaudio_silent");
+		} else if (!takeover_quiet) {
 			announce_card(usbaudio_compat_mode());
 		}
 	} else {

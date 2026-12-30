@@ -28,7 +28,15 @@ bool usbaudio_ensure_dual(void);
 // when it goes. Cheap: one readdir of /sys/class/sound, and it only acts when
 // what it finds has changed. Called from the same once-a-second poll that
 // watches the headphone jacks.
+//
+// A card that has just appeared is asked about its volume control on a thread of
+// its own first, so it becomes the output a poll or two later.
 void usbaudio_poll(void);
+
+// At start-up: gives a card that is already there up to `ms` to become the
+// output, so the first sound goes to it. One that does not answer is left to the
+// poll.
+void usbaudio_settle(int ms);
 
 // Whether something has just attached to the port and has not yet turned into a
 // sound card or been given up on. Anything else about to write the port's role
