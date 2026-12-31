@@ -827,6 +827,19 @@ $(BUILD)/test_http_stream: test_http_stream.c $(ROOT)/src/system/net/http.c \
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_http_stream.c $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/tls.c $(ROOT)/src/system/core/config.c $(LDFLAGS) $(LDLIBS)
 
+# Podcast enclosure URLs pass through long chains of analytics redirects
+# (podtrac, pdst.fm, mgln.ai, pscrb.fm, megaphone), well past the old cap of
+# five. Plain C, loopback only.
+.PHONY: http-redirects
+http-redirects: $(BUILD)/test_http_redirects
+	$(BUILD)/test_http_redirects
+
+$(BUILD)/test_http_redirects: test_http_redirects.c $(ROOT)/src/system/net/http.c \
+                              $(ROOT)/src/system/net/http.h $(ROOT)/src/system/net/tls.c \
+                              $(ROOT)/src/system/image/png_scaled.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_http_redirects.c $(ROOT)/src/system/net/http.c $(ROOT)/src/system/net/tls.c $(ROOT)/src/system/image/png_scaled.c $(ROOT)/src/system/core/config.c $(LDFLAGS) $(LDLIBS)
+
 # The playback LED's stock PCM sample-rate bands and their color/pattern map.
 .PHONY: led-rate
 led-rate: $(BUILD)/test_led_rate
