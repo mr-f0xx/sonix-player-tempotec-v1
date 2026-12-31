@@ -21,6 +21,14 @@ void config_set_int(const char *section, const char *key, long value) {
 static const char *fake_car_mode;
 static const char *fake_car_codec;
 
+// The saved [wireless] bt_ldac_quality, unset unless a case stores one, and
+// how many times a case made the player write the config out. bluetooth_set_
+// ldac_quality() has to save exactly when the mode is new and known: the LDAC
+// quality is the one setting applied by restarting the daemon, so a stray
+// write costs a restart of the audio.
+static char saved_quality[32];
+static int config_saves;
+
 const char *config_get(const char *section, const char *key, const char *fallback) {
 	if (strcmp(section, "bluetooth") == 0 && strcmp(key, "car_mode") == 0 && fake_car_mode) {
 		return fake_car_mode;
@@ -28,16 +36,19 @@ const char *config_get(const char *section, const char *key, const char *fallbac
 	if (strcmp(section, "bluetooth") == 0 && strcmp(key, "car_codec") == 0 && fake_car_codec) {
 		return fake_car_codec;
 	}
+	if (strcmp(section, "wireless") == 0 && strcmp(key, "bt_ldac_quality") == 0 && saved_quality[0]) {
+		return saved_quality;
+	}
 	return fallback;
 }
 
 void config_set(const char *section, const char *key, const char *value) {
-	(void)section;
-	(void)key;
-	(void)value;
+	if (strcmp(section, "wireless") == 0 && strcmp(key, "bt_ldac_quality") == 0) {
+		snprintf(saved_quality, sizeof(saved_quality), "%s", value);
+	}
 }
 
-bool config_save(void) { return true; }
+bool config_save(void) { config_saves++; return true; }
 
 // Reachable now that car mode can restart bluealsa: the restart is a pointer
 // whose default is the real one, so what the real one calls has to link. No
@@ -285,6 +296,80 @@ static void test_alsa_template(void) {
 	assert(unlink(path) == 0);
 	assert(rmdir(dir) == 0);
 	assert(!ensure_alsa_conf_template(path)); /* missing parent is a failure */
+}
+
+// The LDAC quality is the one setting applied by restarting the daemon, and
+// the one whose value a file the stock player wrote can contradict -- the
+// software half of the noisy-LDAC report (issue 623). What reaches the
+// encoder has to be what the codec page chose.
+static void test_ldac_quality(void) {
+	/* The built-in default is adaptive, and an unknown saved value reads as it. */
+	assert(strcmp(bluetooth_ldac_quality(), "abr") == 0);
+	snprintf(saved_quality, sizeof(saved_quality), "990");
+	assert(strcmp(bluetooth_ldac_quality(), "abr") == 0);
+
+	/* A new known mode saves and queues the restart; the same mode again, or
+	 * a mode the player does not know, does neither. */
+	snprintf(saved_quality, sizeof(saved_quality), "standard");
+	queue_head = queue_count = 0;
+	config_saves = 0;
+	bluetooth_set_ldac_quality("abr");
+	assert(strcmp(bluetooth_ldac_quality(), "abr") == 0 && config_saves == 1);
+	assert(queue_count == 1 && queue[queue_head].type == JOB_LDAC_QUALITY);
+	bluetooth_set_ldac_quality("abr");
+	bluetooth_set_ldac_quality("990");
+	assert(queue_count == 1 && config_saves == 1);
+	queue_head = queue_count = 0;
+
+	/* A file the stock player wrote, with the link pinned at 990: the
+	 * adaptive choice corrects it while the address is rewritten, and the
+	 * UAT setting the stock player owns is left as it stands. */
+	char dir[] = "/tmp/sonix-bt-ldac-XXXXXX";
+	assert(mkdtemp(dir));
+	char path[128], text[4096];
+	snprintf(path, sizeof(path), "%s/alsa.conf", dir);
+	FILE *f = fopen(path, "w");
+	assert(f && fputs("pcm.bt_alsa_sink {\n"
+					  "    device AA:BB:CC:DD:EE:FF\n"
+					  "    codec \"ldac\"\n"
+					  "    ldac_eqmid \"LDAC_990\"\n"
+					  "        uat_eqmid \"UAT_600\"\n"
+					  "}\n",
+					  f) >= 0 && fclose(f) == 0);
+
+	saved_quality[0] = '\0'; /* the player's default: adaptive */
+	rewrite_alsa_conf_file(path, "11:22:33:44:55:66", "abr");
+	assert(slurp(path, text, sizeof(text)));
+	assert(strstr(text, "pcm.bluealsa:DEV=11:22:33:44:55:66 {"));
+	assert(strstr(text, "device 11:22:33:44:55:66"));
+	assert(strstr(text, "ldac_eqmid \"LDAC_ABR\"") && !strstr(text, "LDAC_990"));
+	assert(strstr(text, "uat_eqmid \"UAT_600\""));
+
+	/* A fixed choice stays with the daemon option: the file keeps whatever
+	 * adaptive value the rewrite left, and nothing else about it changes. */
+	rewrite_alsa_conf_file(path, "11:22:33:44:55:66", "standard");
+	assert(slurp(path, text, sizeof(text)) && strstr(text, "ldac_eqmid \"LDAC_ABR\""));
+
+	/* Already in step with the saved quality: byte for byte alone. */
+	char before[4096];
+	assert(slurp(path, before, sizeof(before)));
+	rewrite_alsa_conf_file(path, "11:22:33:44:55:66", "abr");
+	assert(slurp(path, text, sizeof(text)) && strcmp(text, before) == 0);
+
+	/* An unquoted value already in step is left alone too. */
+	f = fopen(path, "w");
+	assert(f && fputs("pcm.bluealsa:DEV=11:22:33:44:55:66 {\n"
+					  "    ldac_eqmid LDAC_ABR\n"
+					  "    device 11:22:33:44:55:66\n"
+					  "}\n",
+					  f) >= 0 && fclose(f) == 0);
+	assert(slurp(path, before, sizeof(before)));
+	rewrite_alsa_conf_file(path, "11:22:33:44:55:66", "abr");
+	assert(slurp(path, text, sizeof(text)) && strcmp(text, before) == 0);
+
+	assert(unlink(path) == 0 && rmdir(dir) == 0);
+	saved_quality[0] = '\0';
+	config_saves = 0;
 }
 
 static void make_rfkill(const char *root, const char *entry, const char *name) {
@@ -1717,6 +1802,7 @@ int main(void) {
 	test_startup_waits();
 	test_process_matching();
 	test_alsa_template();
+	test_ldac_quality();
 	test_rfkill_lookup();
 	test_boot_cleanup_queue();
 	test_rx_discoverability_and_phone_pairing();

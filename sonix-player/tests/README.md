@@ -157,8 +157,13 @@ hardware. The Bluetooth test compiles the production decisions with fake
 process/controller state: it checks both A2DP directions, stock-init wait and
 cancellation, shell-invoked init detection, refusal to duplicate a live UART
 transport, and the serialized cleanup/switch-on queue. It also checks that a
-missing ALSA template is created without replacing an existing one (the separate
-per-device rewrite still runs when a sink connects). The real
+missing ALSA template is created without replacing an existing one, and the
+per-device rewrite's LDAC half (issue #623): a stock-written fixed
+`ldac_eqmid` is corrected to LDAC_ABR while the saved quality is adaptive and
+left alone under a fixed choice or when already in step, with UAT preserved
+and a save of a new quality queueing exactly one daemon restart. The encoder's
+quality itself, and whether the correction reaches it, is firmware's and
+hardware's to answer. The real
 D-Bus signal cache is driven with a late simulated signal to check that a close
 clears incoming and outgoing PCMs, transport state and media state.
 
