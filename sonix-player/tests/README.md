@@ -49,6 +49,7 @@ make -C sonix-player/tests playback-state
 make -C sonix-player/tests podcastplayed
 make -C sonix-player/tests podcastdir
 make -C sonix-player/tests podcastrss
+make -C sonix-player/tests http-redirects
 make -C sonix-player/tests radio-store
 make -C sonix-player/tests led-rate
 make -C sonix-player/tests aamlayout
