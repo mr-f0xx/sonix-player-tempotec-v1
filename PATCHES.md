@@ -5723,6 +5723,12 @@ AAM builds around its rail — and the slider fills that block with transparent
 parts: scrub from the thumb's room around the dots, and the dots themselves
 are still drawn down the middle. The A-B ticks travel with the bar into the
 host and are drawn there from the layout's own numbers, in the page's ink.
+(On device this showed one thing more: the deck's own track — a translucent
+white wash the standard arrangements read as their bar — sat behind the dots
+as a grey band, written back by `paint_progress_tint()` and the theme's
+repaint after `lcd_put()` had made the parts transparent. Both now skip the
+slider's MAIN part while LCD is the arrangement in force, so nothing draws
+under the dots.)
 
 **A double tap on the sleeve is play/pause.** LCD shared AAM's sleeve gesture
 (prev | nothing | next by thirds); on a readout the useful press is the one

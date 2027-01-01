@@ -1709,7 +1709,10 @@ static void paint_progress_tint(void) {
 	lv_color_t tint = progress_tint();
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_KNOB);
-	if (!layout_aam_now && !layout_wave_now) {
+	// LCD keeps the slider's own parts transparent -- its dots are the bar --
+	// and the deck's translucent white track here is what put a grey band
+	// behind them.
+	if (!layout_aam_now && !layout_wave_now && !layout_lcd_now) {
 		bool tinted_rest = cover_tint && album_tone;
 		lv_color_t rest = tinted_rest ? tint
 			: theme_is_monochrome()
@@ -5685,9 +5688,13 @@ static void player_refresh_theme(void) {
 	// The backdrop over a loaded cover is always the dark treatment -- same
 	// look in both themes; only the no-cover panel follows the theme.
 	cover_set_backdrop_light(false);
-	lv_obj_set_style_bg_color(progress_slider, progress_rest, LV_PART_MAIN);
-	if (!layout_wave_now) {
-		lv_obj_set_style_bg_opa(progress_slider, mono ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+	// LCD draws no track under its dots: the slider's own parts stay as the
+	// arrangement's lcd_put() left them, transparent.
+	if (!layout_lcd_now) {
+		lv_obj_set_style_bg_color(progress_slider, progress_rest, LV_PART_MAIN);
+		if (!layout_wave_now) {
+			lv_obj_set_style_bg_opa(progress_slider, mono ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+		}
 	}
 	paint_progress_tint(); // the theme's colour, or the sleeve's while the tint is on
 	// Album Art Max's band is not the deck's bar: it keeps its own shape and
