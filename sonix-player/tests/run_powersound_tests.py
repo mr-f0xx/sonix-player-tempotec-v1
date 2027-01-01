@@ -17,7 +17,7 @@ for path in [source / "gui/settings/powersettings.c", source / "gui/settings/pow
 # The selector labels are data, not literal tr() calls at their use sites.
 used.update({"power_sound_none", "power_sound_chime1", "power_sound_chime2", "power_sound_chime3", "power_sound_custom"})
 files = sorted((root / "sonix-packer/assets/V1/usr/resource/sonix/language").glob("*.ini"))
-assert len(files) == 12, files
+assert len(files) == 13, files
 for path in files:
     entries = {}
     for line in path.read_text(encoding="utf-8").splitlines():

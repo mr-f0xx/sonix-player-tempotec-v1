@@ -1433,6 +1433,12 @@ int main(int argc, char **argv) {
 	check_grid(grid, true);
 	assert(strcmp(tr("music"), "음악") == 0);
 	assert(strcmp(lv_label_get_text(music_label), tr("music")) == 0);
+	lang_display_name("Vietnamese", display_name, sizeof(display_name));
+	assert(strcmp(display_name, "Tiếng Việt") == 0);
+	assert(lang_set("Vietnamese"));
+	check_grid(grid, true);
+	assert(strcmp(tr("music"), "Nhạc") == 0);
+	assert(strcmp(lv_label_get_text(music_label), tr("music")) == 0);
 	lang_display_name("Russian", display_name, sizeof(display_name));
 	assert(strcmp(display_name, "Русский") == 0);
 	assert(lang_set("Russian"));

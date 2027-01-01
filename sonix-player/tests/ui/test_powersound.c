@@ -254,10 +254,10 @@ int main(int argc, char **argv) {
 	assert(powersound_custom_path(POWERSOUND_OFF, saved, sizeof(saved)) && !strcmp(saved, "Sounds/Power/off.wav"));
 	lv_obj_send_event(powersettings_screen, LV_EVENT_SCREEN_LOADED, NULL); assert_value(browse_on, "power_sound_default");
 
-	for (const char *const *lang = (const char *const[]){"Deutsch", "Español", "Français", "Italiano", "Japanese", "Korean", "Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "English", NULL}; *lang; lang++) {
+	for (const char *const *lang = (const char *const[]){"Deutsch", "Español", "Français", "Italiano", "Japanese", "Korean", "Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Vietnamese", "English", NULL}; *lang; lang++) {
 		assert(lang_set(*lang)); lv_obj_send_event(powersettings_screen, LV_EVENT_SCREEN_LOADED, NULL);
 		assert_value(on, "power_sound_custom"); assert_value(off, "power_sound_custom"); assert_geometry(on); assert_geometry(off);
 	}
-	puts("PASS power sound UI: independent selectors, picker, previews and 12 languages");
+	puts("PASS power sound UI: independent selectors, picker, previews and 13 languages");
 	return 0;
 }
