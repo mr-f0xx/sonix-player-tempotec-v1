@@ -1707,12 +1707,16 @@ static void paint_progress_tint(void) {
 		return;
 	}
 	lv_color_t tint = progress_tint();
+	// LCD paints no bar of its own: the dots are the bar, the slider's parts
+	// stay as lcd_put() left them -- transparent -- and the deck's colours
+	// have nothing to say here. Writing them back was what put a band of the
+	// deck behind the dots.
+	if (layout_lcd_now) {
+		return;
+	}
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_KNOB);
-	// LCD keeps the slider's own parts transparent -- its dots are the bar --
-	// and the deck's translucent white track here is what put a grey band
-	// behind them.
-	if (!layout_aam_now && !layout_wave_now && !layout_lcd_now) {
+	if (!layout_aam_now && !layout_wave_now) {
 		bool tinted_rest = cover_tint && album_tone;
 		lv_color_t rest = tinted_rest ? tint
 			: theme_is_monochrome()
@@ -5019,6 +5023,10 @@ static void apply_layout(void) {
 		// the star's own stroke keeps from the edge, and the way back mirrors it.
 		back_btn_player_ink_inset(layout_aam_now ? AAM_HEAD_END_PAD : 0);
 		back_btn_player_mode(true);
+		// The LCD page has no corner for the chevron -- it would sit on the
+		// sleeve of a readout drawn to its own margins -- so there it is not
+		// drawn at all. The sheet is still dragged shut from anywhere.
+		back_btn_player_chevron_hidden(layout_lcd_now);
 		if (lyrics_progress > 0) { lyrics_overlay_geometry(); lyrics_header_sync(lyrics_progress == LYRICS_FULL); }
 	}
 }
@@ -6243,6 +6251,7 @@ static player_layout_t hires_current_layout(void) {
 	if (layout_poster_now) return PLAYER_LAYOUT_POSTER;
 	if (layout_vinyl_now) return PLAYER_LAYOUT_VINYL;
 	if (layout_sticker_now) return PLAYER_LAYOUT_STICKER;
+	if (layout_lcd_now) return PLAYER_LAYOUT_LCD;
 	if (layout_wave_now) return PLAYER_LAYOUT_ALTERNATIVE;
 	return PLAYER_LAYOUT_STANDARD;
 }
@@ -7505,11 +7514,13 @@ void player_lcd_colors_set(player_lcd_colors_t mode) {
 
 	// Repaint the page in place: the palette lives in the colour helpers the
 	// drawn pieces re-read at draw time, so an invalidate is the whole of it
-	// -- and the bar follows through its own ground and ink.
+	// -- the ground and the page under it included -- and the bar follows
+	// through its own ground and ink.
 	if (layout_lcd_now) {
 		player_status_background_apply();
 		player_status_color_apply();
 		lcd_paint();
+		lv_obj_invalidate(player_screen);
 	}
 }
 
@@ -7807,6 +7818,7 @@ void player_sheet_open(bool animate) {
 	}
 	sheet_open = true;
 	back_btn_player_mode(true);
+	back_btn_player_chevron_hidden(layout_lcd_now);
 
 	// Explicitly the bottom-most thing on the top layer: it covers the page it
 	// slides over, while the status bar and the floating back button stay drawn
@@ -7830,6 +7842,7 @@ void player_sheet_open(bool animate) {
 	back_btn_player_top_inset(layout_aam_now ? aam_chevron_inset() : player_content_top());
 	back_btn_player_ink_inset(layout_aam_now ? AAM_HEAD_END_PAD : 0);
 	back_btn_player_mode(true);
+	back_btn_player_chevron_hidden(layout_lcd_now);
 	if (lyrics_progress > 0) { lyrics_overlay_geometry(); lyrics_header_sync(lyrics_progress == LYRICS_FULL); }
 
 	sheet_move_to(0, animate);
@@ -7853,6 +7866,7 @@ void player_sheet_close(bool animate) {
 	player_status_background_apply();
 	player_status_color_apply();
 	back_btn_player_ink_inset(0); // the chevron back in the middle of its slot
+	back_btn_player_chevron_hidden(false); // the arrangement's hide goes with the sheet
 	back_btn_player_mode(false);
 	topbar_set_hidden(false);
 	// The tab does not travel with the page: coming back to a player with a
@@ -8570,6 +8584,7 @@ static bool sticker_take_back(void) {
 #define LCD_NIGHT_INK_HEX 0xebebeb
 
 static lv_obj_t *lcd_bar_rule;   // the hairline under the shell's bar
+static lv_obj_t *lcd_ground_obj; // the page's own ground, on the fixed palettes
 static lv_obj_t *lcd_clock_l;    // elapsed, drawn as segments
 static lv_obj_t *lcd_clock_r;    // remaining, drawn as segments
 static lv_obj_t *lcd_dots;       // the progress bar, and the seek slider's host
@@ -8766,6 +8781,15 @@ static void lcd_rule_paint(lv_event_t *e) {
 // the page's own; the names are the deck's, reparented in and out like AAM's
 // strip does.
 static void lcd_build(void) {
+	lcd_ground_obj = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_ground_obj);
+	lv_obj_set_size(lcd_ground_obj, bp_screen_w(), bp_screen_h());
+	lv_obj_set_pos(lcd_ground_obj, 0, 0);
+	lv_obj_set_scrollable(lcd_ground_obj, false);
+	lv_obj_set_clickable(lcd_ground_obj, false);
+	lv_obj_set_hidden(lcd_ground_obj, true);
+	lv_obj_move_background(lcd_ground_obj);
+
 	lcd_bar_rule = lv_obj_create(player_screen);
 	lv_obj_remove_style_all(lcd_bar_rule);
 	lv_obj_set_size(lcd_bar_rule, bp_screen_w(), LCD_HAIRLINE_H);
@@ -8830,6 +8854,18 @@ static void lcd_build(void) {
 static void lcd_paint(void) {
 	if (!lcd_up) {
 		return;
+	}
+	// Paper and Night paint their own page: without this the ink is drawn on
+	// the theme's screen background, and dark-on-dark was the "paper" the
+	// device showed. Theme mode keeps the theme's own ground and glass.
+	if (lcd_ground_obj) {
+		bool own = lcd_colors != PLAYER_LCD_COLORS_THEME;
+		lv_obj_set_style_bg_color(lcd_ground_obj, lcd_ground(), 0);
+		lv_obj_set_style_bg_opa(lcd_ground_obj, LV_OPA_COVER, 0);
+		lv_obj_set_hidden(lcd_ground_obj, !own);
+		if (own) {
+			lv_obj_move_background(lcd_ground_obj);
+		}
 	}
 	if (lcd_bar_rule) {
 		lv_obj_set_style_bg_color(lcd_bar_rule, lcd_hairline(), 0);
@@ -9053,6 +9089,17 @@ static void lcd_put(void) {
 	}
 	lcd_up = true;
 
+	// The deck is this page's ground, not a panel: nothing of the deck's own
+	// look -- the theme's panel wash, or the blurred copy of the sleeve it
+	// wears behind its rows -- may show behind the drawn bands. The deck
+	// spans exactly the clock row down, so its wash was the band behind the
+	// dots. The page's own ground (lcd_paint) shows through instead, and the
+	// two properties are given back on the way out.
+	if (player_menu) {
+		lv_obj_set_style_bg_opa(player_menu, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_image_opa(player_menu, LV_OPA_TRANSP, 0);
+	}
+
 	// The names: the arrangement's own faces, cap-aligned in their column.
 	if (song_title_label) {
 		lv_obj_set_parent(song_title_label, player_screen);
@@ -9144,6 +9191,16 @@ static bool lcd_take_back(void) {
 		return false;
 	}
 	lcd_up = false;
+
+	// The deck's own look comes back: the theme's panel, and the blurred
+	// sleeve behind its rows where the arrangement on show wants it.
+	if (player_menu) {
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_OPA, 0);
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
+	}
+	if (lcd_ground_obj) {
+		lv_obj_set_hidden(lcd_ground_obj, true);
+	}
 
 	if (song_title_label) {
 		lv_obj_set_ignore_layout(song_title_label, false);

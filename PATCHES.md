@@ -5750,3 +5750,49 @@ headers. On-device smoke: pick Paper on a dark theme and check the bar (words,
 volume, battery) go dark-ink on grey; scrub by touching beside the dots;
 double-tap the sleeve to pause and resume; run a station and confirm the
 double tap stops and reconnects it.
+
+## LCD on device: the paper page, the band behind the dots, the chevron, the badge (V1)
+
+First on-device run of the arrangement, four things the photos showed:
+
+**Paper was not white — it was the theme's dark screen with dark ink on it.**
+The page painted no ground of its own: the drawn pieces (segments, dots,
+rule) sit on transparent hosts directly over `player_screen`'s theme
+background, so on the concept's paper palette the near-black ink landed on
+the active theme's dark ground and read as nothing. The page now has its own
+ground — one full-screen object at the back (`lcd_ground_obj`), painted
+`lcd_ground()` and shown only for the two fixed palettes (Theme mode keeps
+the theme's own ground and glass, unchanged) — and switching palettes
+invalidates the whole page, so every piece repaints in the palette in force.
+The status bar already followed; now the page follows with it, and Paper
+looks like the concept: grey ground, near-black ink, the greys mixed against
+the paper.
+
+**A band of the deck showed behind the dot bar** (grey on one sleeve, the
+blur of a blue one on another). The deck — `player_menu` — spans exactly the
+clock row down on this page, and it kept its own look: the theme's panel
+wash and the blurred copy of the artwork it wears behind its rows for the
+other arrangements. `lcd_put()` now makes the deck fully transparent (its
+ground and its background image both) and `lcd_take_back()` gives both
+back; `paint_progress_tint()` returns before touching the slider at all
+under LCD, so nothing writes a track, an indicator or a knob colour there.
+What is behind the dots is the page's ground, whatever palette is in force —
+flat, in Dark mode too.
+
+**The chevron sat on the sleeve.** A readout drawn to its own margins has no
+corner for it, so the arrangement now hides it: a new player-scoped
+`back_btn_player_chevron_hidden()` in the switcher, consulted by
+`back_btn_sync_visibility()` and `back_btn_player_mode()`, set from the
+player's three open paths and `apply_layout()`, and cleared when the sheet
+closes. The sheet itself is still dragged shut from anywhere on the page,
+and the pull-down strip at the top still opens it.
+
+**The quality badge showed anyway** — `hires_current_layout()` did not know
+LCD and answered STANDARD, so the `layout != PLAYER_LAYOUT_LCD` gate never
+fired. It answers LCD now, and the badge stays off on this page.
+
+What ran here: the host syntax pass of `player.c` and `switcher.c` against
+LVGL 9.6 headers and the `lcdlayout` suite. On-device check: Paper renders
+white end to end (page, greys, bar); Dark shows a flat field behind the dots;
+no chevron on the sleeve; no Hi-Res badge; every other arrangement unchanged
+(deck wash and blur back on the way out).

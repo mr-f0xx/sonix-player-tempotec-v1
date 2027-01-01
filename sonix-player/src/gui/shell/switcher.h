@@ -71,6 +71,12 @@ void back_btn_player_right_set(bool right);
 // always-dark artwork backdrop, so it goes white regardless of the theme.
 void back_btn_over_cover(bool over_cover);
 
+// Hide the chevron while the player is open, for an arrangement that has no
+// corner for it (the LCD page draws its sleeve to the top-left margin). The
+// sheet itself is still dragged shut from anywhere on the page. Player-scoped:
+// closing the sheet clears it, as player_sheet_close does.
+void back_btn_player_chevron_hidden(bool hidden);
+
 // The player's optional cover tint also owns the chevron. `enabled` is false
 // when there is no artwork or the option is off, which restores the ordinary
 // player/theme colour rules above.
