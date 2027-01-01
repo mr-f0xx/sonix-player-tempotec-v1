@@ -684,6 +684,20 @@ $(BUILD)/test_aamlayout: $(AAM_SRC) $(ROOT)/src/gui/nowplaying/aamlayout.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(AAM_SRC) $(LDFLAGS) $(LDLIBS)
 
+# The bands of the LCD arrangement: the sleeve and the names, the two segment
+# clocks, the dot bar, the rule and the foot. The deck is drawn segments, not
+# type, so the fit of the clock row and the rhythm of the bands are plain C,
+# which is what this checks -- on the V1's own 240 x 296 page, and on a panel
+# too small to hold it all.
+LCD_SRC = test_lcdlayout.c $(ROOT)/src/gui/nowplaying/lcdlayout.c
+.PHONY: lcdlayout
+lcdlayout: $(BUILD)/test_lcdlayout
+	$(BUILD)/test_lcdlayout
+
+$(BUILD)/test_lcdlayout: $(LCD_SRC) $(ROOT)/src/gui/nowplaying/lcdlayout.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(LCD_SRC) $(LDFLAGS) $(LDLIBS)
+
 # The dates tags carry: every shape the taggers write, the precision they
 # keep, and the moment they resolve to. The podcast lists order episodes and
 # write "12 March 2026" from this, so a misread date is a row in the wrong

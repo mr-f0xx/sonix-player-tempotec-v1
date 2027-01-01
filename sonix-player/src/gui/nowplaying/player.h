@@ -52,6 +52,17 @@ bool player_queue_position(int *position, int *count);
 // record peek out below it. The compact deck keeps the names, seek bar and
 // transport, but omits the clock row to reserve room for the record.
 //
+// Sticker frames the sleeve in neon with corner badges and tilted tape strips.
+//
+// LCD is the mono/LCD concept: the shell's status bar over a flat page, the
+// sleeve at the left margin with the track's three names pitched down its
+// right edge, two 7-segment clocks drawn flush to the two margins, a bar of
+// progress dots (which is also the seek bar, the knob transparent), a dotted
+// rule, and a foot carrying the next track and the format line. The transport
+// is not on the page; the physical keys are the transport, and a double tap on
+// the sleeve's halves steps as it does in Album Art Max. Measured for the
+// 240x320 V1 panel and only offered on it, like AAM.
+//
 // Album Art Max -- AAM -- trades the media controls for the artwork, which is
 // the whole of it: the sleeve at the width of the screen, the format and the
 // three buttons in a row under the status bar, the artist and the album in the
@@ -89,6 +100,7 @@ typedef enum {
 	PLAYER_LAYOUT_ALBUM_ART_MAX = 5, // the sleeve over the screen, the media controls traded for it
 	PLAYER_LAYOUT_VINYL = 6, // rounded sleeve over a static record, compact deck below
 	PLAYER_LAYOUT_STICKER = 7, // neon-framed sleeve with corner badges and tilted tape strips
+	PLAYER_LAYOUT_LCD = 8, // the mono/LCD concept: sleeve and names, segment clocks, a bar of dots
 } player_layout_t;
 
 // In custom layouts, replace the format line with the tagged recording year
@@ -123,6 +135,18 @@ void player_status_color_set(bool enabled);
 // Whether Album Art Max shows its blurred artwork behind the uncovered bands.
 bool player_aam_blur_get(void);
 void player_aam_blur_set(bool enabled);
+
+// The palette the LCD arrangement draws itself in, whatever the theme is.
+// THEME is the active theme's own ground and ink; PAPER is the concept's
+// light readout (grey ground, near-black ink); NIGHT is the same inverted.
+// Off -- THEME -- the page follows the theme like every other arrangement.
+typedef enum {
+	PLAYER_LCD_COLORS_THEME = 0,
+	PLAYER_LCD_COLORS_PAPER = 1,
+	PLAYER_LCD_COLORS_NIGHT = 2,
+} player_lcd_colors_t;
+player_lcd_colors_t player_lcd_colors_get(void);
+void player_lcd_colors_set(player_lcd_colors_t mode);
 
 // Whether the play/pause glyph and the played part of the progress bar take
 // the playing sleeve's main colour instead of the theme's accent, in every

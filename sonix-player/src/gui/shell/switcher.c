@@ -32,6 +32,7 @@ static lv_obj_t *back_btn_icon;
 static bool chevron_in_player;
 static bool chevron_over_cover;
 static bool chevron_cover_tint;
+static bool chevron_player_hidden;
 static lv_color_t chevron_tint_color;
 
 // How much of the chevron shows over the player's artwork (LV_OPA_COVER = all).
@@ -897,7 +898,10 @@ void back_btn_sync_visibility(void) {
 		return;
 	}
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, false);
+		// An arrangement may want the corner for itself: the LCD page's
+		// chevron would sit on the sleeve of a readout that has no room for
+		// it, and the sheet is still dragged shut from anywhere.
+		lv_obj_set_hidden(back_btn, chevron_player_hidden);
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -921,13 +925,25 @@ void back_btn_player_mode(bool in_player) {
 	if (chevron_forced_hidden) {
 		lv_obj_set_hidden(back_btn, true);
 	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, chevron_player_hidden);
 	} else if (page_has_no_chevron(lv_screen_active())) {
 		lv_obj_set_hidden(back_btn, true);
 	}
 	chevron_in_player = in_player;
 	chevron_apply_color();
 	place_back_btn(!in_player);
+}
+
+// One arrangement's answer to "where is the way back": the LCD page has no
+// corner for the chevron -- it would sit on the sleeve of a readout drawn to
+// its own margins -- so it is not drawn there at all. Player-scoped, like the
+// colour flags above: leaving the player clears it.
+void back_btn_player_chevron_hidden(bool hidden) {
+	if (chevron_player_hidden == hidden) {
+		return;
+	}
+	chevron_player_hidden = hidden;
+	back_btn_sync_visibility();
 }
 
 // The chevron lives on the top layer, so one button serves every page.

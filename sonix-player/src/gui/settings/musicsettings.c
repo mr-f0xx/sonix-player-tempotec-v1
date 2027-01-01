@@ -1895,7 +1895,11 @@ static lv_obj_t *hires_card;
 static void hires_refresh(void) {
 	player_layout_t layout = player_layout_get();
 	if (hires_card)
-		lv_obj_set_hidden(hires_card, layout == PLAYER_LAYOUT_ALBUM_ART_MAX || layout == PLAYER_LAYOUT_STICKER);
+		// AAM, Sticker and LCD have no corner for the badge: the first carries
+		// text in both, the second has its own discs, and the third draws the
+		// sleeve as a plain square of the readout.
+		lv_obj_set_hidden(hires_card, layout == PLAYER_LAYOUT_ALBUM_ART_MAX || layout == PLAYER_LAYOUT_STICKER ||
+						  layout == PLAYER_LAYOUT_LCD);
 	player_hires_position_t pos = player_hires_position_get(layout);
 	for (int i = 0; i < 3; i++) {
 		if (hires_pills[i]) settingsrow_pill_active(hires_pills[i], pos == (player_hires_position_t)i);
@@ -1925,11 +1929,17 @@ static lv_obj_t *layout_immersive_pill;
 static lv_obj_t *layout_poster_pill;
 static lv_obj_t *layout_vinyl_pill;
 static lv_obj_t *layout_sticker_pill;
+static lv_obj_t *layout_lcd_pill;  // like AAM's, only built on the V1 it is measured for
 static lv_obj_t *layout_aam_pill; // only built on the V1, the panel it is measured for
 // Album Art Max's own row: the band along the foot of the sleeve or up its left
 // edge. Shown only while that arrangement is the chosen one, and only where it
 // is offered at all -- it says nothing about the other five.
 static lv_obj_t *aam_leftie_row, *aam_leftie_note;
+// LCD's own row: the palette the readout draws itself in -- the theme's own,
+// the concept's paper, or the dark of it. Shown only while LCD is the chosen
+// arrangement, on the same answer the pills above are drawn from.
+static lv_obj_t *lcd_colors_card, *lcd_colors_note;
+static lv_obj_t *lcd_colors_pills[3];
 
 // The row belongs to the arrangement, so it appears with it, on the same
 // answer the pills are drawn from rather than on a second reading of the
@@ -1944,6 +1954,8 @@ static void aam_leftie_show(void) {
 	}
 }
 
+static void lcd_colors_show(void);
+
 static void layout_refresh(void) {
 	if (!layout_standard_pill) {
 		return;
@@ -1956,10 +1968,12 @@ static void layout_refresh(void) {
 	settingsrow_pill_active(layout_poster_pill, chosen == PLAYER_LAYOUT_POSTER);
 	if (layout_vinyl_pill) settingsrow_pill_active(layout_vinyl_pill, chosen == PLAYER_LAYOUT_VINYL);
 	if (layout_sticker_pill) settingsrow_pill_active(layout_sticker_pill, chosen == PLAYER_LAYOUT_STICKER);
+	if (layout_lcd_pill) settingsrow_pill_active(layout_lcd_pill, chosen == PLAYER_LAYOUT_LCD);
 	if (layout_aam_pill) {
 		settingsrow_pill_active(layout_aam_pill, chosen == PLAYER_LAYOUT_ALBUM_ART_MAX);
 	}
 	aam_leftie_show();
+	lcd_colors_show();
 	hires_refresh();
 }
 
@@ -2010,6 +2024,28 @@ static lv_obj_t *aam_leftie_switch;
 
 static void aam_leftie_cb(lv_event_t *e) {
 	player_aam_leftie_set(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+// Which palette the LCD arrangement draws itself in. The pills are the three
+// answers; the row appears with the arrangement it belongs to, as Leftie does.
+static void lcd_colors_pick_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) return;
+	player_lcd_colors_set((player_lcd_colors_t)(intptr_t)lv_event_get_user_data(e));
+	for (int i = 0; i < 3; i++) {
+		if (lcd_colors_pills[i]) {
+			settingsrow_pill_active(lcd_colors_pills[i], player_lcd_colors_get() == (player_lcd_colors_t)i);
+		}
+	}
+}
+
+static void lcd_colors_show(void) {
+	bool on = lcd_colors_card && player_layout_get() == PLAYER_LAYOUT_LCD;
+	if (lcd_colors_card) {
+		lv_obj_set_hidden(lcd_colors_card, !on);
+	}
+	if (lcd_colors_note) {
+		lv_obj_set_hidden(lcd_colors_note, !on);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -2632,11 +2668,13 @@ static void build_display_page(gui_config_t *cfg) {
 	// broken page, not as a limitation.
 	if (bp_is_tempotec_v1()) {
 		layout_vinyl_pill = settingsrow_pill(layout_pills, "musicsettings_layout_vinyl",
-											 PLAYER_LAYOUT_VINYL, layout_pick_cb);
+							PLAYER_LAYOUT_VINYL, layout_pick_cb);
 		layout_sticker_pill = settingsrow_pill(layout_pills, "musicsettings_layout_sticker",
-											   PLAYER_LAYOUT_STICKER, layout_pick_cb);
+							PLAYER_LAYOUT_STICKER, layout_pick_cb);
+		layout_lcd_pill = settingsrow_pill(layout_pills, "musicsettings_layout_lcd",
+						   PLAYER_LAYOUT_LCD, layout_pick_cb);
 		layout_aam_pill = settingsrow_pill(layout_pills, "musicsettings_layout_aam",
-										   PLAYER_LAYOUT_ALBUM_ART_MAX, layout_pick_cb);
+						   PLAYER_LAYOUT_ALBUM_ART_MAX, layout_pick_cb);
 	}
 
 	layout_refresh();
@@ -2699,6 +2737,28 @@ static void build_display_page(gui_config_t *cfg) {
 		aam_leftie_note = option_note(container, "musicsettings_aam_leftie_note");
 		lv_obj_set_state(aam_leftie_switch, LV_STATE_CHECKED, player_aam_leftie_get());
 		aam_leftie_show(); // the row was not there when layout_refresh() last ran
+
+		// LCD's palette, on the same terms: the row belongs to the one
+		// arrangement, is offered only where the arrangement is, and shows up
+		// only while it is the one chosen.
+		lv_obj_t *lcd_colors_group = NULL;
+		lcd_colors_card = settingsrow_pills(container, "musicsettings_lcd_colors", &lcd_colors_group);
+		lcd_colors_pills[PLAYER_LCD_COLORS_THEME] =
+			settingsrow_pill(lcd_colors_group, "musicsettings_lcd_colors_theme", PLAYER_LCD_COLORS_THEME,
+					 lcd_colors_pick_cb);
+		lcd_colors_pills[PLAYER_LCD_COLORS_PAPER] =
+			settingsrow_pill(lcd_colors_group, "musicsettings_lcd_colors_paper", PLAYER_LCD_COLORS_PAPER,
+					 lcd_colors_pick_cb);
+		lcd_colors_pills[PLAYER_LCD_COLORS_NIGHT] =
+			settingsrow_pill(lcd_colors_group, "musicsettings_lcd_colors_night", PLAYER_LCD_COLORS_NIGHT,
+					 lcd_colors_pick_cb);
+		lcd_colors_note = option_note(lcd_colors_card, "musicsettings_lcd_colors_note");
+		for (int i = 0; i < 3; i++) {
+			if (lcd_colors_pills[i]) {
+				settingsrow_pill_active(lcd_colors_pills[i], player_lcd_colors_get() == (player_lcd_colors_t)i);
+			}
+		}
+		lcd_colors_show();
 	}
 
 	// Said here rather than left to be discovered: the Waveform arrangement is

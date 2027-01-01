@@ -12,6 +12,7 @@
 #include "src/gui/library/explicitmark.h"
 #include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/aamlayout.h"
+#include "src/gui/nowplaying/lcdlayout.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/hiresbadge.h"
 #include "src/gui/nowplaying/hiresbadgeview.h"
@@ -133,6 +134,26 @@ static bool sticker_take_back(void);
 static void sticker_pills_sync(void);
 static void sticker_seek_fit(void);
 static void sticker_album_sync(const device_state_t *state);
+static void lcd_put(void);
+static bool lcd_take_back(void);
+static void lcd_refit(void);
+static void lcd_next_sync(void);
+static void lcd_foot_fit(void);
+// Reached from the poll, the drag and the theme's repaint, all of which run
+// long before the arrangement's own section is reached.
+static bool lcd_up;
+static int lcd_colors; // player_lcd_colors_t: the theme's own, paper, or night
+static lv_color_t lcd_ink(void);
+static lv_color_t lcd_ground(void);
+static lv_color_t lcd_accent(void);
+static void lcd_paint(void);
+static void lcd_clock_update(void);
+static void lcd_progress_apply(int value);
+static void lcd_album_sync(const device_state_t *state);
+// How far past the dot band a thumb may land and still be a drag on the bar:
+// the way to an object is through its parent (see aam_place), so the band's
+// host stands this much taller than the band itself.
+#define LCD_DOTS_REACH 12
 static lv_obj_t *progress_slider;
 // The A-B loop points as ticks on the progress bar: a thin line at each
 // point, the point's letter above it. Drawing over the bar, not part of it,
@@ -446,10 +467,21 @@ static int player_screen_height, player_status_height;
 static bool player_status_bar;
 static bool player_status_color;
 static bool player_aam_blur;
-static bool layout_aam_now;		  // and for the sixth: the sleeve over the page, the media controls traded for it
+static bool layout_aam_now;	  // and for the sixth: the sleeve over the page, the media controls traded for it
 static bool layout_sticker_now;
+static bool layout_lcd_now;	  // and for the eighth: the mono/LCD readout, the shell's bar over it
+// The LCD page keeps the shell's bar above it, as Album Art Max does: the
+// bar's play/pause mark says which way the hardware key will go on a page
+// that carries no transport of its own, and the mock's own band is the bar's
+// own 24 px.
 static int player_content_top(void) {
-	return player_status_bar && !layout_aam_now ? player_status_height : 0;
+	if (layout_aam_now) {
+		return 0;
+	}
+	if (layout_lcd_now) {
+		return player_status_height;
+	}
+	return player_status_bar ? player_status_height : 0;
 }
 // Re-evaluate the shared bar whenever its player background changes.
 static void player_status_background_apply(void);
@@ -496,8 +528,8 @@ static uint32_t album_tone; // the sleeve's colour, 0 when there is no sleeve
 // Only the status icons take this colour. A missing cover must not keep
 // the colour belonging to the last track.
 static void player_status_color_apply(void) {
-	bool show = sheet_open && !layout_sticker_now && (player_status_bar || layout_aam_now) &&
-		player_status_color && current_cover.pixels && album_tone;
+	bool show = sheet_open && !layout_sticker_now && !layout_lcd_now &&
+		(player_status_bar || layout_aam_now) && player_status_color && current_cover.pixels && album_tone;
 	topbar_set_player_color(show, lv_color_hex(album_tone));
 }
 
@@ -579,6 +611,7 @@ static bool cover_shape_poster;
 static bool cover_shape_aam;
 static bool cover_shape_vinyl;
 static bool cover_shape_sticker;
+static bool cover_shape_lcd;
 
 // Immersive asks for the blurred copy as the FOOT of the photograph, at the
 // size of the deck, rather than as the whole screen: it reflects the visible
@@ -589,8 +622,9 @@ static bool backdrop_is_band;
 // Poster keeps the deck on its own opaque ground rather than showing the
 // blurred sleeve through it, so on this board the screen-sized blur is not
 // wanted while Poster is in force: the sleeve itself covers everything above
-// the deck, and the deck covers the rest.
-static bool backdrop_fills_screen(void) { return layout_studio_now || (backdrop_full && !layout_poster_now && !layout_vinyl_now && !layout_sticker_now); }
+// the deck, and the deck covers the rest. LCD stands on the theme's own flat
+// ground for the same reason, and Vinyl and Sticker on grounds of their own.
+static bool backdrop_fills_screen(void) { return layout_studio_now || (backdrop_full && !layout_poster_now && !layout_vinyl_now && !layout_sticker_now && !layout_lcd_now); }
 
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
 static char progress_label_text[32];
@@ -1222,6 +1256,13 @@ static void set_progress_label(double current_secs, double total_secs) {
 	// and on every track change, which is exactly when the answer can move.
 	update_queue_position();
 	sticker_seek_fit();
+
+	// The LCD page redraws the same answer as segments and dots: the clocks
+	// say what the labels say, the dots say where the bar stands.
+	if (layout_lcd_now && lcd_up) {
+		lcd_clock_update();
+		lcd_progress_apply(lv_slider_get_value(progress_slider));
+	}
 }
 
 // The A-B loop points on the progress bar, drawn over it rather than as part
@@ -1251,6 +1292,40 @@ static void update_ab_markers(void) {
 	int bar_w = s.x2 - s.x1 + 1;
 	int bar_h = s.y2 - s.y1 + 1;
 	int label_h = (int)lv_font_get_line_height(bp_format_label_font());
+
+	// On the LCD page the ticks are drawn from the layout's own numbers
+	// rather than from the slider's rect: the slider is the host whole, its
+	// band down the middle, and the letter stands in the thumb's room above
+	// it. Their colour is the page's, not the deck's.
+	if (layout_lcd_now && lcd_up) {
+		int band_w = (int)lv_obj_get_width(player_screen) - 2 * LCD_MARGIN;
+		for (int i = 0; i < 2; i++) {
+			lv_obj_t *line = i == 0 ? ab_marker_a_line : ab_marker_b_line;
+			lv_obj_t *label = i == 0 ? ab_marker_a_label : ab_marker_b_label;
+			double p = i == 0 ? a : b;
+			double frac = (p - view_start) / view_length;
+			if (frac < 0.0) {
+				frac = 0.0;
+			}
+			if (frac > 1.0) {
+				frac = 1.0;
+			}
+			int x = LCD_MARGIN + (int)(frac * (double)band_w);
+			if (line) {
+				lv_obj_set_size(line, 3, LCD_DOT);
+				lv_obj_set_pos(line, x - 1, LCD_DOTS_REACH);
+				lv_obj_set_style_bg_color(line, lcd_accent(), 0);
+				lv_obj_set_hidden(line, false);
+			}
+			if (label) {
+				lv_obj_set_size(label, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+				lv_obj_set_pos(label, x - 8, LCD_DOTS_REACH - label_h - 2);
+				lv_obj_set_style_text_color(label, lcd_accent(), 0);
+				lv_obj_set_hidden(label, false);
+			}
+		}
+		return;
+	}
 
 	for (int i = 0; i < 2; i++) {
 		lv_obj_t *line = i == 0 ? ab_marker_a_line : ab_marker_b_line;
@@ -1632,6 +1707,13 @@ static void paint_progress_tint(void) {
 		return;
 	}
 	lv_color_t tint = progress_tint();
+	// LCD paints no bar of its own: the dots are the bar, the slider's parts
+	// stay as lcd_put() left them -- transparent -- and the deck's colours
+	// have nothing to say here. Writing them back was what put a band of the
+	// deck behind the dots.
+	if (layout_lcd_now) {
+		return;
+	}
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, tint, LV_PART_KNOB);
 	if (!layout_aam_now && !layout_wave_now) {
@@ -1935,19 +2017,28 @@ static bool backdrop_blur_wanted(void) { return !theme_is_oled(); }
 // The bar follows the ground of the chosen player layout independently of
 // whether album-colored icons are enabled.
 static void player_status_background_apply(void) {
-	bool visible = sheet_open && (player_status_bar || layout_aam_now);
+	bool visible = sheet_open && (player_status_bar || layout_aam_now || layout_lcd_now);
 	bool layout_blur = visible && (layout_aam_now
 		? statusbarlayout_aam_uses_blur(player_aam_blur, backdrop_is_full)
 		: statusbarlayout_uses_blur(
 			layout_poster_now, layout_vinyl_now, layout_sticker_now,
 			layout_studio_now, layout_immersive_now,
-			theme_is_oled(), backdrop_is_full, backdrop_is_band));
+			theme_is_oled(), backdrop_is_full, backdrop_is_band, layout_lcd_now));
 	bool use_blur = current_backdrop.pixels && layout_blur;
 	// Vinyl's page is deliberately solid black, independently of the theme;
-	// Sticker uses its deep violet-black ground; Poster and the missing-art
-	// fallback use the theme's panel style.
-	lv_color_t solid = layout_sticker_now ? lv_color_hex(STICKER_BG_HEX) : lv_color_black();
-	topbar_set_player_ground(visible && (layout_vinyl_now || layout_sticker_now), solid);
+	// Sticker uses its deep violet-black ground; LCD's page is its palette's
+	// own ground -- the theme's, or the concept's paper and night -- and the
+	// bar is part of that page, so on the two fixed palettes the bar's words
+	// and glyphs take the palette's ink as well (a light ground under dark
+	// ink is the one reading neither the ground luminance nor the white-text
+	// palette can express); Poster and the missing-art fallback use the
+	// theme's panel style.
+	lv_color_t solid = layout_sticker_now ? lv_color_hex(STICKER_BG_HEX)
+				  : layout_lcd_now ? lcd_ground()
+						   : lv_color_black();
+	topbar_set_player_ground(visible && (layout_vinyl_now || layout_sticker_now || layout_lcd_now), solid);
+	topbar_set_player_ink(visible && layout_lcd_now && lcd_colors != PLAYER_LCD_COLORS_THEME, lcd_ink(),
+			      lcd_accent());
 	topbar_set_player_palette(visible && layout_sticker_now, lv_color_hex(STICKER_CYAN_HEX));
 	topbar_set_player_frost(use_blur ? &current_backdrop.dsc : NULL);
 }
@@ -2529,7 +2620,7 @@ static void lyrics_progress_apply(int32_t progress) {
 		// sleeve, so opening or dismissing the overlay changes neither it
 		// nor the chevron's place under it; only the column's geometry is
 		// re-measured in case the chevron moved for another reason.
-		topbar_set_hidden(!(layout_aam_now || player_status_bar));
+		topbar_set_hidden(!(layout_aam_now || layout_lcd_now || player_status_bar));
 		back_btn_player_top_inset(layout_aam_now ? aam_chevron_inset() : player_content_top());
 		lyrics_overlay_geometry();
 	}
@@ -4750,7 +4841,9 @@ static void apply_art_shape(void) {
 		sticker_paint();
 		return;
 	}
-	bool edge = layout_immersive_now || layout_poster_now || layout_aam_now;
+	// Edge-to-edge arrangements deliberately keep square corners. The waveform
+	// overlays sit outside a circular image rather than being clipped by it.
+	bool edge = layout_immersive_now || layout_poster_now || layout_aam_now || layout_lcd_now;
 	if (cover_art_group) {
 		lv_obj_set_style_radius(cover_art_group, edge ? 0 : radius, 0);
 		// Do not clip Waveform's pills at the edge of a circular sleeve.
@@ -4775,6 +4868,7 @@ static void apply_layout(void) {
 	bool was_aam = aam_take_back();
 	bool was_vinyl = vinyl_take_back();
 	bool was_sticker = sticker_take_back();
+	bool was_lcd = lcd_take_back();
 
 	// The panel split follows the arrangement (the alternative one leaves the
 	// names on the sleeve, so its deck is shorter and the sleeve taller).
@@ -4786,7 +4880,7 @@ static void apply_layout(void) {
 	lv_obj_set_height(player_screen, player_screen_height - content_top);
 	lv_obj_set_y(player_screen, content_top);
 	lv_obj_update_layout(player_screen);
-	player_apply_geometry(resized || was_immersive || was_poster || was_aam || was_vinyl || was_sticker);
+	player_apply_geometry(resized || was_immersive || was_poster || was_aam || was_vinyl || was_sticker || was_lcd);
 	player_deck_show_info(song_info_obj, layout_alt_now);
 	if (bp_is_tempotec_v1()) {
 		lv_obj_set_style_pad_top(player_menu, layout_alt_now ? COMPACT_WAVE_DECK_PAD_TOP : COMPACT_DECK_PAD_TOP, 0);
@@ -4885,6 +4979,8 @@ static void apply_layout(void) {
 		// blur the standard arrangement stands the sleeve on, with the sleeve
 		// covering all but the two rows this arrangement leaves around it.
 		full_backdrop_apply();
+	} else if (layout_lcd_now) {
+		lcd_put(); // which places the words' page with it
 	} else if (layout_immersive_now) {
 		immersive_put(); // which places the words' page with it
 	} else if (layout_studio_now) {
@@ -4917,7 +5013,7 @@ static void apply_layout(void) {
 	// Only while the sheet is actually up: the setting can be changed from a
 	// page the player is not on.
 	if (sheet_open) {
-		topbar_set_hidden(!(layout_aam_now || player_status_bar));
+		topbar_set_hidden(!(layout_aam_now || layout_lcd_now || player_status_bar));
 		player_status_background_apply();
 		player_status_color_apply();
 		back_btn_player_top_inset(layout_aam_now ? aam_chevron_inset() : player_content_top());
@@ -4927,6 +5023,10 @@ static void apply_layout(void) {
 		// the star's own stroke keeps from the edge, and the way back mirrors it.
 		back_btn_player_ink_inset(layout_aam_now ? AAM_HEAD_END_PAD : 0);
 		back_btn_player_mode(true);
+		// The LCD page has no corner for the chevron -- it would sit on the
+		// sleeve of a readout drawn to its own margins -- so there it is not
+		// drawn at all. The sheet is still dragged shut from anywhere.
+		back_btn_player_chevron_hidden(layout_lcd_now);
 		if (lyrics_progress > 0) { lyrics_overlay_geometry(); lyrics_header_sync(lyrics_progress == LYRICS_FULL); }
 	}
 }
@@ -4956,12 +5056,15 @@ static void update_layout(const device_state_t *state) {
 	// the page keeps the standard arrangement -- the same way Waveform falls
 	// back for a source with no file to draw.
 	bool aam = layout_choice == PLAYER_LAYOUT_ALBUM_ART_MAX && bp_is_tempotec_v1();
+	// LCD is measured for the same panel and offered on it alone.
+	bool lcd = layout_choice == PLAYER_LAYOUT_LCD && bp_is_tempotec_v1();
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
 	bool alt_changed = alt != layout_alt_now;
 
 	if (studio == layout_studio_now && immersive == layout_immersive_now && poster == layout_poster_now &&
 		aam == layout_aam_now && vinyl == layout_vinyl_now && sticker == layout_sticker_now &&
+		lcd == layout_lcd_now &&
 		alt == layout_alt_now && wave == layout_wave_now &&
 		lyrics == lyrics_allowed && alt_title_pill) {
 		return;
@@ -4972,6 +5075,7 @@ static void update_layout(const device_state_t *state) {
 	layout_aam_now = aam;
 	layout_vinyl_now = vinyl;
 	layout_sticker_now = sticker;
+	layout_lcd_now = lcd;
 	layout_alt_now = alt;
 	layout_wave_now = wave;
 	lyrics_allowed = addons_enabled("lyrics") && lyrics;
@@ -4992,7 +5096,8 @@ static void update_layout(const device_state_t *state) {
 	// wrong shape and the picture is asked for again. Only on a change of
 	// arrangement, which is a setting the user has just touched.
 	if ((studio != backdrop_is_studio || immersive != cover_shape_immersive || poster != cover_shape_poster ||
-		 aam != cover_shape_aam || vinyl != cover_shape_vinyl || sticker != cover_shape_sticker || alt_changed) &&
+		aam != cover_shape_aam || vinyl != cover_shape_vinyl || sticker != cover_shape_sticker ||
+		lcd != cover_shape_lcd || alt_changed) &&
 		cover_shown_path[0]) {
 		reload_cover(cover_shown_path);
 	}
@@ -5167,6 +5272,11 @@ static void wave_refresh(const char *path, double position) {
 static void cover_request_size(int *w, int *h) {
 	*w = layout_studio_now ? studio_cover_geometry(NULL) : cover_art_w;
 	*h = layout_studio_now ? *w : cover_art_h;
+	if (layout_lcd_now) {
+		// The sleeve is its own 88 px square; its hairline is drawn inside
+		// the box, not at the picture's cost.
+		return;
+	}
 	if (layout_vinyl_now || layout_sticker_now) {
 		int border = layout_sticker_now ? STICKER_ART_BORDER : VINYL_ART_BORDER;
 		*w -= 2 * border;
@@ -5257,6 +5367,7 @@ static void reload_cover(const char *filepath) {
 		cover_shape_aam = layout_aam_now;
 		cover_shape_vinyl = layout_vinyl_now;
 		cover_shape_sticker = layout_sticker_now;
+		cover_shape_lcd = layout_lcd_now;
 		// The reflected band is cut from the foot of the visible crop.
 		// Full-screen backgrounds in other layouts remain upright.
 		cover_set_backdrop_upright(backdrop_is_full || backdrop_is_band);
@@ -5585,9 +5696,13 @@ static void player_refresh_theme(void) {
 	// The backdrop over a loaded cover is always the dark treatment -- same
 	// look in both themes; only the no-cover panel follows the theme.
 	cover_set_backdrop_light(false);
-	lv_obj_set_style_bg_color(progress_slider, progress_rest, LV_PART_MAIN);
-	if (!layout_wave_now) {
-		lv_obj_set_style_bg_opa(progress_slider, mono ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+	// LCD draws no track under its dots: the slider's own parts stay as the
+	// arrangement's lcd_put() left them, transparent.
+	if (!layout_lcd_now) {
+		lv_obj_set_style_bg_color(progress_slider, progress_rest, LV_PART_MAIN);
+		if (!layout_wave_now) {
+			lv_obj_set_style_bg_opa(progress_slider, mono ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+		}
 	}
 	paint_progress_tint(); // the theme's colour, or the sleeve's while the tint is on
 	// Album Art Max's band is not the deck's bar: it keeps its own shape and
@@ -5597,6 +5712,7 @@ static void player_refresh_theme(void) {
 		aam_slider_style(true);
 	}
 	set_over_cover(chrome_over_cover); // recolours the player chrome for the new palette
+	lcd_paint(); // after it: the readout's own ink, on the theme now in force
 	update_fav_button();
 	paint_overflow_tint(); // the muted menu grey, or the sleeve's with the tint on
 	update_repeat_button();
@@ -5658,6 +5774,8 @@ static void refresh_now_playing(void) {
 		scrolltext_set(song_title_label, shown);
 		scrolltext_set(song_artist_label, state.metadata.artist);
 		sticker_album_sync(&state);
+		lcd_album_sync(&state);
+		lcd_next_sync();
 		lyrics_head_sync();
 		alt_pills_sync();
 
@@ -5712,6 +5830,8 @@ static void refresh_now_playing(void) {
 	const char *artist = podcast_artist[0] ? podcast_artist : metadata_shown_artist(&state.metadata);
 	scrolltext_set(song_artist_label, artist);
 	sticker_album_sync(&state);
+	lcd_album_sync(&state);
+	lcd_next_sync();
 	lyrics_head_sync();
 	alt_pills_sync();
 
@@ -5736,6 +5856,7 @@ static void refresh_live_texts(const device_state_t *state) {
 	scrolltext_set(song_title_label, shown);
 	scrolltext_set(song_artist_label, state->metadata.artist);
 	sticker_album_sync(state);
+	lcd_album_sync(state);
 	lyrics_head_sync();
 	alt_pills_sync();
 	update_fav_button();
@@ -6130,6 +6251,7 @@ static player_layout_t hires_current_layout(void) {
 	if (layout_poster_now) return PLAYER_LAYOUT_POSTER;
 	if (layout_vinyl_now) return PLAYER_LAYOUT_VINYL;
 	if (layout_sticker_now) return PLAYER_LAYOUT_STICKER;
+	if (layout_lcd_now) return PLAYER_LAYOUT_LCD;
 	if (layout_wave_now) return PLAYER_LAYOUT_ALTERNATIVE;
 	return PLAYER_LAYOUT_STANDARD;
 }
@@ -6166,7 +6288,8 @@ static void update_hires_badge(const device_state_t *state) {
 				lv_obj_align(marks[i], LV_ALIGN_TOP_RIGHT, -BADGE_INSET, y);
 		}
 	}
-	bool show = hi && pos != PLAYER_HIRES_OFF && layout != PLAYER_LAYOUT_ALBUM_ART_MAX && layout != PLAYER_LAYOUT_STICKER;
+	bool show = hi && pos != PLAYER_HIRES_OFF && layout != PLAYER_LAYOUT_ALBUM_ART_MAX &&
+		layout != PLAYER_LAYOUT_STICKER && layout != PLAYER_LAYOUT_LCD;
 	// Vinyl art uses the saved corner in the header instead of on the sleeve.
 	bool use_header = show && art_shape == PLAYER_ART_VINYL &&
 		(layout == PLAYER_LAYOUT_STANDARD || layout == PLAYER_LAYOUT_ALTERNATIVE ||
@@ -6191,13 +6314,21 @@ static void update_hires_badge(const device_state_t *state) {
 }
 
 // The format line, the way the stock player writes it: "16/44.1 FLAC".
+// Every writer of the format line ends here: the sticker's pills take their
+// text from it, and the LCD page's foot stands where its own words put it.
+static void format_label_synced(void) {
+	sticker_pills_sync();
+	lcd_foot_fit();
+}
+
 static void update_format_label(const device_state_t *state) {
 	update_hires_badge(state);
 	// The mark beside it in Studio, which is the same question asked of the
 	// stream rather than of the library. Here because this is where the format
 	// line is worked out, and the two say one thing between them.
 	bool year_visible = show_recording_year && layout_choice != PLAYER_LAYOUT_STANDARD &&
-		(layout_wave_now || layout_studio_now || layout_immersive_now || layout_poster_now || layout_aam_now) &&
+		(layout_wave_now || layout_studio_now || layout_immersive_now || layout_poster_now ||
+		 layout_aam_now || layout_lcd_now) &&
 		!state->live && state->metadata.year > 0 && state->current_file[0] &&
 		!podcastcache_is_episode(state->current_file);
 	if (layout_studio_now && studio_quality_icon) {
@@ -6215,7 +6346,7 @@ static void update_format_label(const device_state_t *state) {
 	}
 	if (year_visible) {
 		lv_label_set_text_fmt(format_label, "%d", state->metadata.year);
-		sticker_pills_sync();
+		format_label_synced();
 		return;
 	}
 
@@ -6237,13 +6368,13 @@ static void update_format_label(const device_state_t *state) {
 		} else {
 			lv_label_set_text(format_label, "");
 		}
-		sticker_pills_sync();
+		format_label_synced();
 		return;
 	}
 
 	if (state->stream_sample_rate <= 0 || !state->current_file[0]) {
 		lv_label_set_text(format_label, "");
-		sticker_pills_sync();
+		format_label_synced();
 		return;
 	}
 
@@ -6268,7 +6399,7 @@ static void update_format_label(const device_state_t *state) {
 	int dsd = audio_get_dsd_multiple();
 	if (dsd > 0) {
 		lv_label_set_text_fmt(format_label, "DSD%d", dsd);
-		sticker_pills_sync();
+		format_label_synced();
 		return;
 	}
 
@@ -6303,19 +6434,19 @@ static void update_format_label(const device_state_t *state) {
 
 		if (kbps > 0) {
 			lv_label_set_text_fmt(format_label, "%d kbps %s", kbps, name);
-			sticker_pills_sync();
+			format_label_synced();
 			return;
 		}
 		// Neither one: the format name alone beats quoting a bit depth the
 		// file does not have.
 		lv_label_set_text(format_label, name);
-		sticker_pills_sync();
+		format_label_synced();
 		return;
 	}
 
 	int bits = audio_get_stream_bits();
 	lv_label_set_text_fmt(format_label, "%d/%g %s", bits > 0 ? bits : 16, state->stream_sample_rate / 1000.0, name);
-	sticker_pills_sync();
+	format_label_synced();
 }
 
 // The speed setting of what is playing: an episode has its own, apart from the
@@ -6794,6 +6925,27 @@ static void next_btn_event_cb(lv_event_t *e) {
 
 static void aam_sleeve_tap_cb(lv_event_t *e) {
 	(void)e;
+	// LCD shares the gesture, but not the answer: its page has no transport
+	// either, and on a readout a double tap is play/pause -- the one press
+	// that needs no look at the page -- rather than a step along the queue.
+	if (layout_lcd_now) {
+		if (!cover_art_group || player_sheet_drag_active()) {
+			return;
+		}
+		lv_indev_t *indev = lv_indev_active();
+		if (!indev) {
+			return;
+		}
+		lv_point_t at;
+		lv_indev_get_point(indev, &at);
+		lv_area_t sleeve;
+		lv_obj_get_coords(cover_art_group, &sleeve);
+		if (at.x < sleeve.x1 || at.x > sleeve.x2 || at.y < sleeve.y1 || at.y > sleeve.y2) {
+			return; // not on the picture
+		}
+		play_btn_event_cb(NULL); // the play button's own answer, radio included
+		return;
+	}
 	if (!layout_aam_now || !cover_art_group || player_sheet_drag_active()) {
 		return;
 	}
@@ -7203,6 +7355,12 @@ static void progress_slider_event_cb(lv_event_t *e) {
 		if (layout_aam_now && aam_scrub_shown) {
 			aam_time_update();
 		}
+		// The LCD page has no knob to look at while dragging: the dots take
+		// its place, moved by the same value the preview seeks to.
+		if (layout_lcd_now) {
+			lcd_clock_update();
+			lcd_progress_apply(value);
+		}
 
 		// And so does the waveform, when that is what is being dragged. The
 		// poll is paused for the duration of the press, so without this the
@@ -7285,7 +7443,7 @@ void player_play_file(const char *filepath) {
 // because half a second of a pause button over a paused track reads as a
 // control that did not take.
 player_hires_position_t player_hires_position_get(player_layout_t layout) {
-	if (layout < PLAYER_LAYOUT_STANDARD || layout > PLAYER_LAYOUT_STICKER) return PLAYER_HIRES_OFF;
+	if (layout < PLAYER_LAYOUT_STANDARD || layout > PLAYER_LAYOUT_LCD) return PLAYER_HIRES_OFF;
 	char key[32];
 	snprintf(key, sizeof(key), "player_hires_%d", (int)layout);
 	int position = (int)config_get_int("screen", key, PLAYER_HIRES_OFF);
@@ -7294,7 +7452,7 @@ player_hires_position_t player_hires_position_get(player_layout_t layout) {
 }
 
 void player_hires_position_set(player_layout_t layout, player_hires_position_t position) {
-	if (layout < PLAYER_LAYOUT_STANDARD || layout > PLAYER_LAYOUT_STICKER ||
+	if (layout < PLAYER_LAYOUT_STANDARD || layout > PLAYER_LAYOUT_LCD ||
 		position < PLAYER_HIRES_OFF || position > PLAYER_HIRES_LEFT) return;
 	char key[32];
 	snprintf(key, sizeof(key), "player_hires_%d", (int)layout);
@@ -7341,6 +7499,29 @@ void player_aam_blur_set(bool enabled) {
 	config_save();
 	full_backdrop_apply();
 	player_status_background_apply();
+}
+
+player_lcd_colors_t player_lcd_colors_get(void) { return (player_lcd_colors_t)lcd_colors; }
+
+void player_lcd_colors_set(player_lcd_colors_t mode) {
+	if (!bp_is_tempotec_v1() || mode < PLAYER_LCD_COLORS_THEME || mode > PLAYER_LCD_COLORS_NIGHT ||
+	    mode == (player_lcd_colors_t)lcd_colors) {
+		return;
+	}
+	lcd_colors = (int)mode;
+	config_set_int("screen", "player_lcd_colors", (int)mode);
+	config_save();
+
+	// Repaint the page in place: the palette lives in the colour helpers the
+	// drawn pieces re-read at draw time, so an invalidate is the whole of it
+	// -- the ground and the page under it included -- and the bar follows
+	// through its own ground and ink.
+	if (layout_lcd_now) {
+		player_status_background_apply();
+		player_status_color_apply();
+		lcd_paint();
+		lv_obj_invalidate(player_screen);
+	}
 }
 
 bool player_status_bar_get(void) { return player_status_bar; }
@@ -7637,6 +7818,7 @@ void player_sheet_open(bool animate) {
 	}
 	sheet_open = true;
 	back_btn_player_mode(true);
+	back_btn_player_chevron_hidden(layout_lcd_now);
 
 	// Explicitly the bottom-most thing on the top layer: it covers the page it
 	// slides over, while the status bar and the floating back button stay drawn
@@ -7654,12 +7836,13 @@ void player_sheet_open(bool animate) {
 	// chevron and the format line are aligned from. The chevron moves under
 	// it for the same reason (see apply_layout). The words follow the same
 	// setting as the sleeve, so they change nothing here either.
-	topbar_set_hidden(!(layout_aam_now || player_status_bar));
+	topbar_set_hidden(!(layout_aam_now || layout_lcd_now || player_status_bar));
 	player_status_background_apply();
 	player_status_color_apply();
 	back_btn_player_top_inset(layout_aam_now ? aam_chevron_inset() : player_content_top());
 	back_btn_player_ink_inset(layout_aam_now ? AAM_HEAD_END_PAD : 0);
 	back_btn_player_mode(true);
+	back_btn_player_chevron_hidden(layout_lcd_now);
 	if (lyrics_progress > 0) { lyrics_overlay_geometry(); lyrics_header_sync(lyrics_progress == LYRICS_FULL); }
 
 	sheet_move_to(0, animate);
@@ -7683,6 +7866,7 @@ void player_sheet_close(bool animate) {
 	player_status_background_apply();
 	player_status_color_apply();
 	back_btn_player_ink_inset(0); // the chevron back in the middle of its slot
+	back_btn_player_chevron_hidden(false); // the arrangement's hide goes with the sheet
 	back_btn_player_mode(false);
 	topbar_set_hidden(false);
 	// The tab does not travel with the page: coming back to a player with a
@@ -8363,6 +8547,747 @@ static bool sticker_take_back(void) {
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// LCD: the mono/LCD readout.
+//
+// One set of margins and one rhythm (see docs/previews/now-playing-portrait-grid.png):
+// the shell's status bar, a hairline under it, the sleeve at the left margin
+// with the track's three names pitched down its right edge, two 7-segment
+// clocks flush to the two margins, a bar of progress dots, a dotted rule, and
+// a foot carrying the next track and the format line. The transport is not on
+// the page: the physical keys are the transport, and a double tap on the
+// sleeve's halves steps as it does in Album Art Max.
+//
+// The clocks, the dot bar and the rule are drawn rather than built out of
+// objects: the segments relight on every tick of the clock, and one object
+// repainting itself in its own DRAW_MAIN pass -- the screensaver's tape deck
+// draws its plate the same way -- is cheaper than a hundred children laid out
+// again. The colours are read at draw time, so a new palette repaints them
+// through the invalidate that follows it.
+// ---------------------------------------------------------------------------
+
+// The unlit segments are a 17% mix of the ink into the ground, hairlines a
+// 45% one, the sleeve's own line 35%: the mock's greys, on the theme in force.
+#define LCD_DIM_OPA 43
+#define LCD_HAIRLINE_OPA 115
+#define LCD_SLEEVE_LINE_OPA 89
+// How far into the ground the empty sleeve's square is tinted, so a track
+// with no artwork still reads as a frame of the palette in force.
+#define LCD_EMPTY_SLEEVE_OPA 24
+
+// The concept's own readout, and its dark: the paper the mock drew on, and
+// the same contrast the other way round. These are the palette the
+// "paper"/"night" answer draws with, independently of the theme.
+#define LCD_PAPER_BG_HEX 0xcbcbcb
+#define LCD_PAPER_INK_HEX 0x101010
+#define LCD_NIGHT_BG_HEX 0x141414
+#define LCD_NIGHT_INK_HEX 0xebebeb
+
+static lv_obj_t *lcd_bar_rule;   // the hairline under the shell's bar
+static lv_obj_t *lcd_ground_obj; // the page's own ground, on the fixed palettes
+static lv_obj_t *lcd_clock_l;    // elapsed, drawn as segments
+static lv_obj_t *lcd_clock_r;    // remaining, drawn as segments
+static lv_obj_t *lcd_dots;       // the progress bar, and the seek slider's host
+static lv_obj_t *lcd_rule;       // the dotted rule
+static lv_obj_t *lcd_next_tag;   // NEXT, in its fixed column
+static lv_obj_t *lcd_next;       // the next track's name, scrolled when long
+static lv_obj_t *lcd_album;      // the album, the third name
+static int lcd_dots_filled = -1; // where the playhead was last drawn, in dots
+static int lcd_slider_index;     // the bar's place in the deck, for the way back
+static char lcd_clock_text[2][16];
+static int lcd_clock_h[2];       // the height each clock is drawn at
+
+// The palette in force: the theme's own, or the concept's paper and night.
+// The greys -- unlit segments, hairlines, the sleeve's line -- are mixes of
+// these two, so one answer each drives the whole page.
+static lv_color_t lcd_ink(void) {
+	if (lcd_colors == PLAYER_LCD_COLORS_PAPER) {
+		return lv_color_hex(LCD_PAPER_INK_HEX);
+	}
+	if (lcd_colors == PLAYER_LCD_COLORS_NIGHT) {
+		return lv_color_hex(LCD_NIGHT_INK_HEX);
+	}
+	return theme()->text_primary;
+}
+static lv_color_t lcd_ground(void) {
+	if (lcd_colors == PLAYER_LCD_COLORS_PAPER) {
+		return lv_color_hex(LCD_PAPER_BG_HEX);
+	}
+	if (lcd_colors == PLAYER_LCD_COLORS_NIGHT) {
+		return lv_color_hex(LCD_NIGHT_BG_HEX);
+	}
+	return theme()->screen_bg;
+}
+// The played dots' colour: the theme's accent while the page follows the
+// theme, the ink itself on the concept's paper and night (the mock drew them
+// in one colour).
+static lv_color_t lcd_accent(void) { return lcd_colors == PLAYER_LCD_COLORS_THEME ? theme()->accent : lcd_ink(); }
+static lv_color_t lcd_dim(void) { return lv_color_mix(lcd_ink(), lcd_ground(), LCD_DIM_OPA); }
+static lv_color_t lcd_hairline(void) { return lv_color_mix(lcd_ink(), lcd_ground(), LCD_HAIRLINE_OPA); }
+
+// How far a glyph's cap top sits under its line's top: the labels stand on
+// cap tops, so that a change of face cannot float them off the band they
+// belong to.
+static int lcd_cap_top(const lv_font_t *font) {
+	if (!font) {
+		return 0;
+	}
+	int line = lv_font_get_line_height(font);
+	lv_font_glyph_dsc_t g;
+	if (lv_font_get_glyph_dsc(font, &g, 'H', 0) && g.box_h > 0) {
+		return line - font->base_line - (int)g.box_h - (int)g.ofs_y;
+	}
+	return 0;
+}
+
+static int lcd_cap_height(const lv_font_t *font) {
+	lv_font_glyph_dsc_t g;
+	if (font && lv_font_get_glyph_dsc(font, &g, 'H', 0) && g.box_h > 0) {
+		return (int)g.box_h;
+	}
+	return font ? lv_font_get_line_height(font) / 2 : 8;
+}
+
+// The page's bands, at the faces in force.
+static lcd_box_t lcd_box(void) {
+	int screen_w = player_screen ? (int)lv_obj_get_width(player_screen) : 0;
+	int screen_h = player_screen ? (int)lv_obj_get_height(player_screen) : 0;
+	if (screen_w <= 0) {
+		screen_w = bp_screen_w();
+	}
+	if (screen_h <= 0) {
+		screen_h = bp_screen_h();
+	}
+	return lcd_layout_box(screen_w, screen_h, lcd_cap_height(&font_ui_16), lcd_cap_height(&font_ui_14));
+}
+
+static void lcd_rect(lv_layer_t *layer, lv_draw_rect_dsc_t *dsc, int x, int y, int w, int h) {
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+	lv_area_t r = {x, y, x + w - 1, y + h - 1};
+	lv_draw_rect(layer, dsc, &r);
+}
+
+// One digit of the deck, all seven cells drawn: a segment is its unlit parts
+// as much as its lit ones, which is what makes it read as a deck rather than
+// as seven bars.
+static void lcd_digit_paint(lv_layer_t *layer, lv_draw_rect_dsc_t *dsc, int x, int y, int h, char ch,
+			    const lcd_seg_metrics_t *m) {
+	static const char *SEGS[10] = {"abcdef", "bc", "abged", "abgcd", "fgbc",
+				       "afgcd", "afgedc", "abc", "abcdefg", "abcdfg"
+				      };
+	if (ch < '0' || ch > '9') {
+		return;
+	}
+	const char *lit = SEGS[ch - '0'];
+	int t = m->stroke, w = m->cell, g = m->air;
+	int ya = y, yg = y + (h - t) / 2, yd = y + h - t;
+	const struct {
+		char key;
+		int x, y, w, h;
+	} cells[7] = {
+		{'a', x, ya, w, t},           {'g', x, yg, w, t},           {'d', x, yd, w, t},
+		{'f', x, ya + t + g, t, yg - g - ya - t - g}, {'b', x + w - t, ya + t + g, t, yg - g - ya - t - g},
+		{'e', x, yg + t + g, t, yd - g - yg - t - g}, {'c', x + w - t, yg + t + g, t, yd - g - yg - t - g},
+	};
+	for (int i = 0; i < 7; i++) {
+		dsc->bg_color = strchr(lit, cells[i].key) ? lcd_ink() : lcd_dim();
+		lcd_rect(layer, dsc, cells[i].x, cells[i].y, cells[i].w, cells[i].h);
+	}
+}
+
+static void lcd_clock_paint(lv_event_t *e) {
+	lv_obj_t *obj = lv_event_get_target_obj(e);
+	if (!lcd_up || (obj != lcd_clock_l && obj != lcd_clock_r)) {
+		return;
+	}
+	int which = obj == lcd_clock_r ? 1 : 0;
+	const char *text = lcd_clock_text[which];
+	int h = lcd_clock_h[which];
+	if (!text[0] || h < 1) {
+		return;
+	}
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t a;
+	lv_obj_get_coords(obj, &a);
+	lcd_seg_metrics_t m = lcd_seg_metrics(h);
+	lv_draw_rect_dsc_t dsc;
+	lv_draw_rect_dsc_init(&dsc);
+	dsc.bg_opa = LV_OPA_COVER;
+	dsc.border_width = 0;
+	dsc.shadow_width = 0;
+
+	int x = a.x1, y = a.y1;
+	for (const char *c = text; *c; c++) {
+		if (*c == ':') {
+			dsc.bg_color = lcd_ink();
+			lcd_rect(layer, &dsc, x, y + h / 3 - m.stroke / 2, m.colon, m.stroke);
+			lcd_rect(layer, &dsc, x, y + 2 * h / 3 - m.stroke / 2, m.colon, m.stroke);
+			x += m.colon + m.cell_gap;
+		} else if (*c == '-') {
+			dsc.bg_color = lcd_ink();
+			lcd_rect(layer, &dsc, x, y + h / 2 - m.stroke / 2, m.minus, m.stroke);
+			x += m.minus + m.cell_gap;
+		} else {
+			lcd_digit_paint(layer, &dsc, x, y, h, *c, &m);
+			x += m.cell + m.cell_gap;
+		}
+	}
+}
+
+static void lcd_dots_paint(lv_event_t *e) {
+	if (!lcd_up) {
+		return;
+	}
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t a;
+	lv_obj_get_coords(lv_event_get_target_obj(e), &a);
+	int screen_w = (int)lv_obj_get_width(player_screen);
+	lv_draw_rect_dsc_t dsc;
+	lv_draw_rect_dsc_init(&dsc);
+	dsc.bg_opa = LV_OPA_COVER;
+	dsc.border_width = 0;
+	dsc.shadow_width = 0;
+	// The host stands LCD_DOTS_REACH taller than the band on each side -- the
+	// thumb's room -- so the dots themselves are drawn down its middle.
+	for (int i = 0; i < LCD_DOTS; i++) {
+		dsc.bg_color = i < lcd_dots_filled ? lcd_accent() : lcd_dim();
+		int x = lcd_dot_x(screen_w, i);
+		lcd_rect(layer, &dsc, a.x1 + x, a.y1 + LCD_DOTS_REACH, LCD_DOT, LCD_DOT);
+	}
+}
+
+static void lcd_rule_paint(lv_event_t *e) {
+	if (!lcd_up) {
+		return;
+	}
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t a;
+	lv_obj_get_coords(lv_event_get_target_obj(e), &a);
+	lv_draw_rect_dsc_t dsc;
+	lv_draw_rect_dsc_init(&dsc);
+	dsc.bg_opa = LV_OPA_COVER;
+	dsc.border_width = 0;
+	dsc.shadow_width = 0;
+	dsc.bg_color = lcd_hairline();
+	for (int x = a.x1; x <= a.x2; x += 2) {
+		lcd_rect(layer, &dsc, x, a.y1, 1, 1);
+	}
+}
+
+// One object per role, built once and hidden in every other arrangement, as
+// AAM's header row and Studio's panel are. The labels that carry live text are
+// the page's own; the names are the deck's, reparented in and out like AAM's
+// strip does.
+static void lcd_build(void) {
+	lcd_ground_obj = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_ground_obj);
+	lv_obj_set_size(lcd_ground_obj, bp_screen_w(), bp_screen_h());
+	lv_obj_set_pos(lcd_ground_obj, 0, 0);
+	lv_obj_set_scrollable(lcd_ground_obj, false);
+	lv_obj_set_clickable(lcd_ground_obj, false);
+	lv_obj_set_hidden(lcd_ground_obj, true);
+	lv_obj_move_background(lcd_ground_obj);
+
+	lcd_bar_rule = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_bar_rule);
+	lv_obj_set_size(lcd_bar_rule, bp_screen_w(), LCD_HAIRLINE_H);
+	lv_obj_set_pos(lcd_bar_rule, 0, 0);
+	lv_obj_set_clickable(lcd_bar_rule, false);
+	lv_obj_set_scrollable(lcd_bar_rule, false);
+	lv_obj_set_hidden(lcd_bar_rule, true);
+
+	lcd_clock_l = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_clock_l);
+	lv_obj_set_scrollable(lcd_clock_l, false);
+	lv_obj_set_clickable(lcd_clock_l, false);
+	lv_obj_set_hidden(lcd_clock_l, true);
+	lv_obj_add_event_cb(lcd_clock_l, lcd_clock_paint, LV_EVENT_DRAW_MAIN, NULL);
+
+	lcd_clock_r = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_clock_r);
+	lv_obj_set_scrollable(lcd_clock_r, false);
+	lv_obj_set_clickable(lcd_clock_r, false);
+	lv_obj_set_hidden(lcd_clock_r, true);
+	lv_obj_add_event_cb(lcd_clock_r, lcd_clock_paint, LV_EVENT_DRAW_MAIN, NULL);
+
+	// The dots' host spans the page's width so the dots need no offset of
+	// their own; the seek slider stands over them with transparent parts,
+	// the band being the thing looked at and the reach the thing touched.
+	lcd_dots = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_dots);
+	lv_obj_set_scrollable(lcd_dots, false);
+	lv_obj_set_clickable(lcd_dots, false);
+	lv_obj_set_hidden(lcd_dots, true);
+	lv_obj_add_event_cb(lcd_dots, lcd_dots_paint, LV_EVENT_DRAW_MAIN, NULL);
+
+	lcd_rule = lv_obj_create(player_screen);
+	lv_obj_remove_style_all(lcd_rule);
+	lv_obj_set_scrollable(lcd_rule, false);
+	lv_obj_set_clickable(lcd_rule, false);
+	lv_obj_set_hidden(lcd_rule, true);
+	lv_obj_add_event_cb(lcd_rule, lcd_rule_paint, LV_EVENT_DRAW_MAIN, NULL);
+
+	lcd_next_tag = lv_label_create(player_screen);
+	lv_label_set_text(lcd_next_tag, "NEXT");
+	lv_obj_set_style_text_font(lcd_next_tag, &font_ui_14, 0);
+	lv_obj_set_clickable(lcd_next_tag, false);
+	lv_obj_set_hidden(lcd_next_tag, true);
+
+	lcd_next = lv_label_create(player_screen);
+	scrolltext_apply(lcd_next);
+	lv_obj_set_style_text_font(lcd_next, &font_ui_14, 0);
+	lv_obj_set_clickable(lcd_next, false);
+	lv_obj_set_hidden(lcd_next, true);
+
+	lcd_album = lv_label_create(player_screen);
+	scrolltext_apply(lcd_album);
+	lv_obj_set_style_text_font(lcd_album, &font_ui_16, 0);
+	lv_obj_set_clickable(lcd_album, false);
+	lv_obj_set_hidden(lcd_album, true);
+}
+
+// The page's own colouring: the hairline's mix, the sleeve's line, and the
+// ink the borrowed labels stand in. The drawn pieces re-read the theme in
+// their own draw callbacks; these are the properties a style carries.
+static void lcd_paint(void) {
+	if (!lcd_up) {
+		return;
+	}
+	// Paper and Night paint their own page: without this the ink is drawn on
+	// the theme's screen background, and dark-on-dark was the "paper" the
+	// device showed. Theme mode keeps the theme's own ground and glass.
+	if (lcd_ground_obj) {
+		bool own = lcd_colors != PLAYER_LCD_COLORS_THEME;
+		lv_obj_set_style_bg_color(lcd_ground_obj, lcd_ground(), 0);
+		lv_obj_set_style_bg_opa(lcd_ground_obj, LV_OPA_COVER, 0);
+		lv_obj_set_hidden(lcd_ground_obj, !own);
+		if (own) {
+			lv_obj_move_background(lcd_ground_obj);
+		}
+	}
+	if (lcd_bar_rule) {
+		lv_obj_set_style_bg_color(lcd_bar_rule, lcd_hairline(), 0);
+		lv_obj_set_style_bg_opa(lcd_bar_rule, LV_OPA_COVER, 0);
+	}
+	if (cover_art_group) {
+		lv_obj_set_style_border_width(cover_art_group, 1, 0);
+		lv_obj_set_style_border_color(cover_art_group, lv_color_mix(lcd_ink(), lcd_ground(), LCD_SLEEVE_LINE_OPA), 0);
+		lv_obj_set_style_border_opa(cover_art_group, LV_OPA_COVER, 0);
+		lv_obj_set_style_radius(cover_art_group, 0, 0);
+		lv_obj_set_style_clip_corner(cover_art_group, false, 0);
+		// The empty square is a frame of the palette in force, not the
+		// theme's cover colour (which the paper and night palettes displace).
+		lv_obj_set_style_bg_color(cover_art_group, lv_color_mix(lcd_ink(), lcd_ground(), LCD_EMPTY_SLEEVE_OPA), 0);
+	}
+	lv_obj_t *const inked[] = {lcd_next_tag, lcd_next, lcd_album, song_title_label, song_artist_label, format_label};
+	for (size_t i = 0; i < sizeof(inked) / sizeof(inked[0]); i++) {
+		if (inked[i]) {
+			lv_obj_set_style_text_color(inked[i], lcd_ink(), 0);
+		}
+	}
+	if (lcd_clock_l) lv_obj_invalidate(lcd_clock_l);
+	if (lcd_clock_r) lv_obj_invalidate(lcd_clock_r);
+	if (lcd_dots) lv_obj_invalidate(lcd_dots);
+	if (lcd_rule) lv_obj_invalidate(lcd_rule);
+}
+
+// The two clocks: the deck's own labels have just been written by
+// set_progress_label, and the segments redraw the same words. A clock whose
+// pair is wider than the row is drawn shorter, centred in its band, rather
+// than squeezing the other clock or running past the margin.
+static void lcd_clock_update(void) {
+	if (!lcd_clock_l || !lcd_clock_r || !player_screen) {
+		return;
+	}
+	const char *left = elapsed_label ? lv_label_get_text(elapsed_label) : "0:00";
+	const char *right = remaining_label ? lv_label_get_text(remaining_label) : "0:00";
+	lcd_box_t b = lcd_box();
+	int screen_w = (int)lv_obj_get_width(player_screen);
+	int avail = screen_w - 2 * LCD_MARGIN;
+	int h = lcd_clock_fit(avail, left, right, LCD_CLOCK_MIN, b.clock_h, LCD_CLOCK_GAP_MIN);
+	if (h < 1) {
+		h = 1;
+	}
+	int dy = (b.clock_h - h) / 2;
+
+	bool changed = strcmp(lcd_clock_text[0], left) != 0 || strcmp(lcd_clock_text[1], right) != 0 ||
+		       lcd_clock_h[0] != h || lcd_clock_h[1] != h;
+	if (!changed) {
+		return;
+	}
+	snprintf(lcd_clock_text[0], sizeof(lcd_clock_text[0]), "%s", left);
+	snprintf(lcd_clock_text[1], sizeof(lcd_clock_text[1]), "%s", right);
+	lcd_clock_h[0] = h;
+	lcd_clock_h[1] = h;
+
+	int lw = lcd_seg_width(h, left);
+	int rw = lcd_seg_width(h, right);
+	lv_obj_set_size(lcd_clock_l, lw, h);
+	lv_obj_set_pos(lcd_clock_l, LCD_MARGIN, b.clock_y + dy);
+	lv_obj_set_size(lcd_clock_r, rw, h);
+	lv_obj_set_pos(lcd_clock_r, screen_w - LCD_MARGIN - rw, b.clock_y + dy);
+	lv_obj_invalidate(lcd_clock_l);
+	lv_obj_invalidate(lcd_clock_r);
+}
+
+// The playhead, in dots. Idempotent: the poll asks on every tick.
+static void lcd_progress_apply(int value) {
+	if (!lcd_dots) {
+		return;
+	}
+	int filled = LCD_DOTS * value / 1000;
+	if (filled < 0) {
+		filled = 0;
+	}
+	if (filled > LCD_DOTS) {
+		filled = LCD_DOTS;
+	}
+	if (filled == lcd_dots_filled) {
+		return;
+	}
+	lcd_dots_filled = filled;
+	lv_obj_invalidate(lcd_dots);
+}
+
+// Where the pieces stand: the hairline, the clocks, the dots, the rule, the
+// three names and the foot. Called from the geometry, so it runs before the
+// widgets have been moved here on the way in and after they have been put
+// back on the way out.
+static void lcd_place(void) {
+	if (!lcd_bar_rule || !player_screen) {
+		return;
+	}
+	lcd_box_t b = lcd_box();
+	int screen_w = (int)lv_obj_get_width(player_screen);
+
+	lv_obj_set_size(lcd_bar_rule, screen_w, LCD_HAIRLINE_H);
+	lv_obj_set_pos(lcd_bar_rule, 0, 0);
+	// The dots' host is the band plus a thumb's room on each side (the way to
+	// an object is through its parent, see aam_place); the band itself is
+	// drawn down the middle of it, and the slider fills it whole.
+	lv_obj_set_size(lcd_dots, screen_w, LCD_DOT + 2 * LCD_DOTS_REACH);
+	lv_obj_set_pos(lcd_dots, 0, b.dots_y - LCD_DOTS_REACH);
+	lv_obj_set_size(lcd_rule, screen_w - 2 * LCD_MARGIN, 1);
+	lv_obj_set_pos(lcd_rule, LCD_MARGIN, b.rule_y);
+
+	// The three names, standing on cap tops: the fonts are the arrangement's
+	// own, so their metrics are read off the labels themselves.
+	if (song_title_label && lv_obj_get_parent(song_title_label) == player_screen) {
+		const lv_font_t *font = lv_obj_get_style_text_font(song_title_label, 0);
+		lv_obj_set_width(song_title_label, screen_w - b.text_x - LCD_MARGIN);
+		lv_obj_set_style_max_width(song_title_label, screen_w - b.text_x - LCD_MARGIN, 0);
+		lv_obj_set_pos(song_title_label, b.text_x, b.title_y - lcd_cap_top(font));
+	}
+	if (song_artist_label && lv_obj_get_parent(song_artist_label) == player_screen) {
+		const lv_font_t *font = lv_obj_get_style_text_font(song_artist_label, 0);
+		lv_obj_set_width(song_artist_label, screen_w - b.text_x - LCD_MARGIN);
+		lv_obj_set_style_max_width(song_artist_label, screen_w - b.text_x - LCD_MARGIN, 0);
+		lv_obj_set_pos(song_artist_label, b.text_x, b.artist_y - lcd_cap_top(font));
+	}
+	if (lcd_album) {
+		const lv_font_t *font = lv_obj_get_style_text_font(lcd_album, 0);
+		lv_obj_set_width(lcd_album, screen_w - b.text_x - LCD_MARGIN);
+		lv_obj_set_style_max_width(lcd_album, screen_w - b.text_x - LCD_MARGIN, 0);
+		lv_obj_set_pos(lcd_album, b.text_x, b.album_y - lcd_cap_top(font));
+	}
+	lcd_foot_fit();
+}
+
+// The foot: NEXT in its fixed column, the next track beside it, and the
+// format line against the right margin, all on one cap top. The name gets
+// what the format line does not take -- measured from the words themselves,
+// because a long "16/44.1 FLAC" is room the name loses, not a constant.
+static void lcd_foot_fit(void) {
+	if (!lcd_next_tag || !lcd_next || !player_screen || !layout_lcd_now) {
+		return;
+	}
+	lcd_box_t b = lcd_box();
+	int screen_w = (int)lv_obj_get_width(player_screen);
+	int right = screen_w - LCD_MARGIN;
+
+	const lv_font_t *small = lv_obj_get_style_text_font(lcd_next_tag, 0);
+	int cap_dy = -lcd_cap_top(small);
+	lv_obj_set_pos(lcd_next_tag, LCD_MARGIN, b.foot_y + cap_dy);
+
+	int format_w = aam_text_width(format_label);
+	int name_right = format_w > 0 ? right - format_w - 8 : right;
+	int name_w = name_right - b.next_x;
+	if (name_w < 40) {
+		name_w = 40; // too narrow to read: scroll, as the names beside the sleeve do
+	}
+	lv_obj_set_width(lcd_next, name_w);
+	lv_obj_set_style_max_width(lcd_next, name_w, 0);
+	lv_obj_set_pos(lcd_next, b.next_x, b.foot_y + cap_dy);
+
+	if (format_label && lv_obj_get_parent(format_label) == player_screen) {
+		lv_obj_set_width(format_label, LV_SIZE_CONTENT);
+		lv_obj_set_style_max_width(format_label, LV_COORD_MAX, 0);
+		int w = aam_text_width(format_label);
+		lv_obj_set_pos(format_label, right - w, b.foot_y + cap_dy);
+	}
+}
+
+// The next track's name. The queue is asked, not remembered: the mode, the
+// queue's own edits and the track just finished all change the answer, and
+// every one of them ends here. A station has no next; the row goes away.
+static void lcd_next_sync(void) {
+	if (!lcd_next) {
+		return;
+	}
+	if (!layout_lcd_now || live_mode) {
+		scrolltext_set(lcd_next, "");
+		return;
+	}
+	char next[512];
+	char title[300];
+	title[0] = '\0';
+	if (playlist_peek_auto(next, sizeof(next))) {
+		if (!library_track_title(next, title, sizeof(title)) || !title[0]) {
+			const char *slash = strrchr(next, '/');
+			snprintf(title, sizeof(title), "%s", slash ? slash + 1 : next);
+		}
+	}
+	scrolltext_set(lcd_next, title);
+}
+
+// The album line, the third name -- the same value the sticker's album line
+// shows, arrived at the same way. A track with no album leaves the line out:
+// the format line already stands at the foot, and repeating it under the
+// artist would say the same thing twice.
+static void lcd_album_sync(const device_state_t *state) {
+	if (!lcd_album) {
+		return;
+	}
+	if (!layout_lcd_now) {
+		return;
+	}
+	const char *album = state->metadata.album;
+	if (state->live && (!album || !album[0])) {
+		album = state->metadata.genre;
+	}
+	char value[300];
+	if (!library_track_album_value(state->current_file, value, sizeof(value))) {
+		snprintf(value, sizeof(value), "%s", album ? album : "");
+	}
+	if (!album || !album[0]) {
+		scrolltext_set(lcd_album, "");
+		return;
+	}
+	char shown[sizeof(state->metadata.album) + sizeof(EXPLICIT_MARK)];
+	explicit_decorate(shown, sizeof(shown), album, library_album_explicit(value));
+	scrolltext_set(lcd_album, shown);
+}
+
+// Puts the arrangement up. Reparenting and not rebuilding, as everywhere else
+// on this page: the names carry their scrolling, the slider carries the
+// seeking, and the pieces carry nothing that has to be re-made.
+static void lcd_put(void) {
+	if (!lcd_bar_rule || !player_screen) {
+		return;
+	}
+	lcd_up = true;
+
+	// The deck is this page's ground, not a panel: nothing of the deck's own
+	// look -- the theme's panel wash, or the blurred copy of the sleeve it
+	// wears behind its rows -- may show behind the drawn bands. The deck
+	// spans exactly the clock row down, so its wash was the band behind the
+	// dots. The page's own ground (lcd_paint) shows through instead, and the
+	// two properties are given back on the way out.
+	if (player_menu) {
+		lv_obj_set_style_bg_opa(player_menu, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_bg_image_opa(player_menu, LV_OPA_TRANSP, 0);
+	}
+
+	// The names: the arrangement's own faces, cap-aligned in their column.
+	if (song_title_label) {
+		lv_obj_set_parent(song_title_label, player_screen);
+		lv_obj_set_ignore_layout(song_title_label, true);
+		lv_obj_set_style_text_font(song_title_label, &font_ui_20, 0);
+	}
+	if (song_artist_label) {
+		lv_obj_set_parent(song_artist_label, player_screen);
+		lv_obj_set_ignore_layout(song_artist_label, true);
+		lv_obj_set_style_text_font(song_artist_label, &font_ui_16, 0);
+	}
+	if (format_label) {
+		lv_obj_set_parent(format_label, player_screen);
+		lv_obj_set_ignore_layout(format_label, true);
+		lv_obj_set_style_text_font(format_label, &font_ui_14, 0);
+		lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_RIGHT, 0);
+		lv_obj_set_hidden(format_label, false);
+	}
+
+	// What the deck used to carry and this arrangement does not.
+	lv_obj_t *const gone[] = {song_info_obj, song_side_obj, song_text_obj, wave_box, below_slider_obj, controls_row};
+	for (size_t i = 0; i < sizeof(gone) / sizeof(gone[0]); i++) {
+		if (gone[i]) {
+			lv_obj_set_hidden(gone[i], true);
+		}
+	}
+
+	// The bar: over the dots, its own parts transparent -- the dots are the
+	// thing looked at, the reach is the thing touched.
+	if (progress_slider && player_menu) {
+		if (lv_obj_get_parent(progress_slider) == player_menu) {
+			lcd_slider_index = lv_obj_get_index(progress_slider);
+		}
+		lv_obj_set_parent(progress_slider, lcd_dots);
+		lv_obj_set_ignore_layout(progress_slider, true);
+		// The slider is the host whole: the band to look at, the reach around
+		// it to touch. Its own parts draw nothing -- the dots are the bar.
+		lv_obj_set_size(progress_slider, (int)lv_obj_get_width(player_screen) - 2 * LCD_MARGIN,
+				LCD_DOT + 2 * LCD_DOTS_REACH);
+		lv_obj_set_pos(progress_slider, LCD_MARGIN, 0);
+		lv_obj_set_style_radius(progress_slider, 0, LV_PART_MAIN);
+		lv_obj_set_style_radius(progress_slider, 0, LV_PART_INDICATOR);
+		lv_obj_set_style_radius(progress_slider, 0, LV_PART_KNOB);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_MAIN);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_KNOB);
+		lv_obj_set_style_border_width(progress_slider, 0, LV_PART_KNOB);
+		lv_obj_set_style_pad_all(progress_slider, 0, LV_PART_KNOB);
+		lv_obj_set_style_shadow_width(progress_slider, 0, LV_PART_KNOB);
+		lv_obj_set_style_shadow_width(progress_slider, 0, LV_PART_MAIN);
+		lv_obj_set_ext_click_area(progress_slider, 8);
+		lv_slider_set_orientation(progress_slider, LV_SLIDER_ORIENTATION_HORIZONTAL);
+	}
+
+	// The A-B ticks travel with the bar: they are drawn at positions worked
+	// out against their own parent, so they go where the bar goes.
+	lv_obj_t *const with_bar[] = {ab_marker_a_line, ab_marker_a_label, ab_marker_b_line, ab_marker_b_label};
+	for (size_t i = 0; i < sizeof(with_bar) / sizeof(with_bar[0]); i++) {
+		if (with_bar[i] && lv_obj_get_parent(with_bar[i]) == player_menu) {
+			lv_obj_set_parent(with_bar[i], lcd_dots);
+		}
+	}
+
+	if (lcd_next_tag) lv_obj_set_hidden(lcd_next_tag, false);
+	if (lcd_next) lv_obj_set_hidden(lcd_next, false);
+	if (lcd_album) lv_obj_set_hidden(lcd_album, false);
+	if (lcd_clock_l) lv_obj_set_hidden(lcd_clock_l, false);
+	if (lcd_clock_r) lv_obj_set_hidden(lcd_clock_r, false);
+	if (lcd_dots) lv_obj_set_hidden(lcd_dots, false);
+	if (lcd_rule) lv_obj_set_hidden(lcd_rule, false);
+	if (lcd_bar_rule) lv_obj_set_hidden(lcd_bar_rule, false);
+
+	lcd_dots_filled = -1; // the poll, or the drag, paints it where playback is
+	lcd_paint();
+	lcd_clock_update();
+	lcd_place();
+	lcd_next_sync();
+	cover_show(current_cover.pixels != NULL);
+	lyrics_layout(); // the words' page is measured against this one
+}
+
+// Gives everything back: the labels to the deck, the bar to its own row and
+// its own shape, the pieces hidden. Returns true when it was the arrangement
+// in force, which is what the geometry has to be told -- the sleeve is not
+// the page's size any more, and the geometry's own answer only changes when
+// the deck does.
+static bool lcd_take_back(void) {
+	if (!lcd_up) {
+		return false;
+	}
+	lcd_up = false;
+
+	// The deck's own look comes back: the theme's panel, and the blurred
+	// sleeve behind its rows where the arrangement on show wants it.
+	if (player_menu) {
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_OPA, 0);
+		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
+	}
+	if (lcd_ground_obj) {
+		lv_obj_set_hidden(lcd_ground_obj, true);
+	}
+
+	if (song_title_label) {
+		lv_obj_set_ignore_layout(song_title_label, false);
+		lv_obj_remove_local_style_prop(song_title_label, LV_STYLE_TEXT_FONT, 0);
+		lv_obj_set_style_max_width(song_title_label, LV_COORD_MAX, 0);
+	}
+	if (song_artist_label) {
+		lv_obj_set_ignore_layout(song_artist_label, false);
+		lv_obj_remove_local_style_prop(song_artist_label, LV_STYLE_TEXT_FONT, 0);
+		lv_obj_set_style_max_width(song_artist_label, LV_COORD_MAX, 0);
+	}
+	if (format_label) {
+		lv_obj_set_ignore_layout(format_label, false);
+		lv_obj_remove_local_style_prop(format_label, LV_STYLE_TEXT_FONT, 0);
+	}
+	if (lcd_album) {
+		scrolltext_set(lcd_album, "");
+	}
+	if (lcd_next) {
+		scrolltext_set(lcd_next, "");
+	}
+
+	// The bar, back into the deck where it was built, with the shape the
+	// other arrangements draw it in.
+	if (progress_slider && player_menu) {
+		lv_obj_set_parent(progress_slider, player_menu);
+		lv_obj_set_ignore_layout(progress_slider, false);
+		lv_obj_move_to_index(progress_slider, lcd_slider_index);
+		lv_obj_set_size(progress_slider, compact_progress_width > 0 ? compact_progress_width : lv_pct(100),
+				PROGRESS_TRACK_HEIGHT);
+		lv_obj_set_ext_click_area(progress_slider, 0);
+		aam_slider_style(false);
+	}
+	// The A-B ticks back to the deck with the bar, and back to the ink they
+	// were built in.
+	lv_obj_t *const with_bar[] = {ab_marker_a_line, ab_marker_a_label, ab_marker_b_line, ab_marker_b_label};
+	for (size_t i = 0; i < sizeof(with_bar) / sizeof(with_bar[0]); i++) {
+		if (with_bar[i] && lv_obj_get_parent(with_bar[i]) == lcd_dots) {
+			lv_obj_set_parent(with_bar[i], player_menu);
+		}
+	}
+	if (ab_marker_a_line) lv_obj_set_style_bg_color(ab_marker_a_line, chrome_accent(), 0);
+	if (ab_marker_b_line) lv_obj_set_style_bg_color(ab_marker_b_line, chrome_accent(), 0);
+	if (ab_marker_a_label) lv_obj_set_style_text_color(ab_marker_a_label, chrome_accent(), 0);
+	if (ab_marker_b_label) lv_obj_set_style_text_color(ab_marker_b_label, chrome_accent(), 0);
+	if (song_info_obj) lv_obj_set_hidden(song_info_obj, false);
+	if (song_side_obj) lv_obj_set_hidden(song_side_obj, false);
+	if (song_text_obj) lv_obj_set_hidden(song_text_obj, false);
+	if (below_slider_obj) lv_obj_set_hidden(below_slider_obj, live_mode && !live_custom_nav);
+	if (controls_row) lv_obj_set_hidden(controls_row, false);
+	if (wave_box) lv_obj_set_hidden(wave_box, true);
+	if (lcd_clock_l) lv_obj_set_hidden(lcd_clock_l, true);
+	if (lcd_clock_r) lv_obj_set_hidden(lcd_clock_r, true);
+	if (lcd_dots) lv_obj_set_hidden(lcd_dots, true);
+	if (lcd_rule) lv_obj_set_hidden(lcd_rule, true);
+	if (lcd_next_tag) lv_obj_set_hidden(lcd_next_tag, true);
+	if (lcd_next) lv_obj_set_hidden(lcd_next, true);
+	if (lcd_album) lv_obj_set_hidden(lcd_album, true);
+	if (lcd_bar_rule) lv_obj_set_hidden(lcd_bar_rule, true);
+	if (cover_art_group) {
+		lv_obj_set_style_border_width(cover_art_group, 0, 0);
+		// The empty square is the theme's cover colour again, as init and the
+		// theme's repaint last wrote it.
+		lv_obj_set_style_bg_color(cover_art_group, theme()->cover_bg, 0);
+	}
+	// The ink the page put on the borrowed labels goes with it:
+	// set_over_cover() re-runs the deck's own colour scheme, whatever it was.
+	set_over_cover(chrome_over_cover);
+	cover_show(current_cover.pixels != NULL);
+	return true;
+}
+
+// A new face or text size: the segments answer to neither, but the labels
+// stand on cap tops measured from the face in force, so the page is placed
+// again and the clocks drawn at the pair the new metrics give.
+static void lcd_refit(void) {
+	if (!layout_lcd_now || !lcd_up) {
+		return;
+	}
+	lcd_clock_text[0][0] = '\0';
+	lcd_clock_text[1][0] = '\0';
+	lcd_clock_h[0] = 0;
+	lcd_clock_h[1] = 0;
+	lcd_clock_update();
+	lcd_place();
+}
+
 static int compact_sleeve_top(void) {
 	if (layout_sticker_now) return sticker_box().art_y;
 	return layout_vinyl_now ? VINYL_TOP : layout_alt_now ? COMPACT_SLEEVE_TOP
@@ -8492,6 +9417,12 @@ static void placeholder_place(void) {
 		// The frame IS the picture here -- the panel is placed at the sleeve's
 		// own box -- so the panel's middle is the sleeve's middle.
 		dy = 0;
+	} else if (layout_lcd_now) {
+		// The sleeve is the 88 px square at the page's left margin, inside a
+		// panel that spans the page: the mark centres in that square, where
+		// the picture will be.
+		lcd_box_t b = lcd_box();
+		dy = b.sleeve_y + cover_art_h / 2 - cover_box_h / 2;
 	} else if (bp_is_tempotec_v1()) {
 		dy = compact_sleeve_top() + cover_art_h / 2 - cover_box_h / 2;
 	}
@@ -8539,6 +9470,39 @@ static void player_apply_geometry(bool force) {
 		placeholder_rescale();
 		placeholder_place();
 		aam_place();
+		immersive_blur_apply();
+		return;
+	}
+
+	// LCD is not a split of the screen either: the sleeve is its own 88 px
+	// square at the left margin, and everything from the clock row down --
+	// clocks, dot bar, rule, foot -- is the deck, on the theme's own flat
+	// ground. Its numbers come from lcd_box(), so this is not a case of the
+	// usual geometry with other constants; the page is flat, so the split
+	// between the panel and the deck is an accounting one rather than a
+	// visible one.
+	if (layout_lcd_now) {
+		lcd_box_t b = lcd_box();
+		int screen_w = (int)lv_obj_get_width(player_screen);
+		int screen_h = (int)lv_obj_get_height(player_screen);
+		menu_height = screen_h - b.clock_y;
+		cover_box_w = screen_w;
+		cover_box_h = b.clock_y;
+		cover_art_w = b.sleeve_side;
+		cover_art_h = b.sleeve_side;
+		backdrop_h = menu_height;
+
+		lv_obj_set_size(player_menu, cover_box_w, menu_height);
+		lv_obj_set_size(cover_panel, cover_box_w, cover_box_h);
+		lv_obj_set_pos(cover_panel, 0, 0);
+		// The sleeve stands at the page's left margin, not in the middle: the
+		// frame is aligned to the top-left corner, and every other arrangement
+		// re-establishes its own alignment when it lays the sleeve out again.
+		lv_obj_set_size(cover_art_group, cover_art_w, cover_art_h);
+		lv_obj_align(cover_art_group, LV_ALIGN_TOP_LEFT, b.sleeve_x, b.sleeve_y);
+		placeholder_rescale();
+		placeholder_place();
+		lcd_place();
 		immersive_blur_apply();
 		return;
 	}
@@ -8619,6 +9583,11 @@ void player_init(gui_config_t *cfg) {
 	// Match the existing theme default until the user chooses an explicit value.
 	player_aam_blur = bp_is_tempotec_v1() &&
 		config_get_bool("screen", "player_aam_blur", !theme_is_oled());
+	// The LCD page follows the theme until the concept's paper or night is
+	// chosen for it.
+	int lcd_saved_colors = (int)config_get_int("screen", "player_lcd_colors", PLAYER_LCD_COLORS_THEME);
+	lcd_colors = lcd_saved_colors >= PLAYER_LCD_COLORS_THEME && lcd_saved_colors <= PLAYER_LCD_COLORS_NIGHT
+			     ? lcd_saved_colors : PLAYER_LCD_COLORS_THEME;
 
 	// Geometry first, because everything else hangs off it. The V1 gets a
 	// deck exactly as tall as its four rows need (compact_deck_height()), a
@@ -9457,6 +10426,10 @@ void player_init(gui_config_t *cfg) {
 	aam_status_h = compact ? cfg->top_bar_height : 0;
 	aam_build();
 	sticker_view_build(&sticker_view, player_screen, cover_panel, play_btn);
+	// LCD's pieces: the hairline, the two segment clocks, the dot bar, the
+	// rule and the foot's labels. Built in every arrangement and hidden in all
+	// but one, so apply_layout() can move into it like into the others.
+	lcd_build();
 
 	// Last, so it is above the artwork: an invisible strip exactly where the
 	// status bar would be, owning the pull-down that brings the sheet in.
@@ -9498,7 +10471,8 @@ void player_init(gui_config_t *cfg) {
 						: (saved == (int)PLAYER_LAYOUT_ALBUM_ART_MAX) ? PLAYER_LAYOUT_ALBUM_ART_MAX
 						: (saved == (int)PLAYER_LAYOUT_VINYL) ? PLAYER_LAYOUT_VINYL
 						: (saved == (int)PLAYER_LAYOUT_STICKER) ? PLAYER_LAYOUT_STICKER
-																  : PLAYER_LAYOUT_STANDARD;
+						: (saved == (int)PLAYER_LAYOUT_LCD) ? PLAYER_LAYOUT_LCD
+														  : PLAYER_LAYOUT_STANDARD;
 	// apply_layout() below puts the standard one up first: none of the others
 	// is in force until it says so.
 	layout_alt_now = false;
@@ -9508,9 +10482,11 @@ void player_init(gui_config_t *cfg) {
 	layout_aam_now = false;
 	layout_vinyl_now = false;
 	layout_sticker_now = false;
+	layout_lcd_now = false;
 	apply_layout();
 
 	fonts_register_change(vinyl_hires_fit);
+	fonts_register_change(lcd_refit);
 	theme_register_refresh(player_refresh_theme);
 }
 

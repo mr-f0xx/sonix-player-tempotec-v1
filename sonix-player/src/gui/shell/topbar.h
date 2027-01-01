@@ -66,6 +66,12 @@ void topbar_set_player_ground(bool enabled, lv_color_t color);
 // `accent` independently of the global theme.
 void topbar_set_player_palette(bool enabled, lv_color_t accent);
 
+// Optional fixed player-layout ink for the bar (LCD's paper and night
+// palettes): both the words and the glyphs take the given colours, whatever
+// the theme -- a light ground under dark ink is the reading neither the
+// ground luminance nor the white-text palette can express.
+void topbar_set_player_ink(bool enabled, lv_color_t fg, lv_color_t accent);
+
 // Tint the player status icons using a cover colour; disabling restores their
 // normal status and theme colours without changing the background.
 void topbar_set_player_color(bool enabled, lv_color_t color);

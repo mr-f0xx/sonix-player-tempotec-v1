@@ -41,17 +41,19 @@ int main(void) {
 	for (size_t i = 0; i < sizeof(pixels) / sizeof(pixels[0]); i++) pixels[i] = 0xf800;
 	// Standard and Waveform follow the theme; Studio and Immersive keep their
 	// blur even in OLED. Album Art Max has an independent toggle, while Poster,
-	// Vinyl and Sticker use their solid grounds. A not-yet-loaded or mismatched
-	// image is not used.
-	assert(statusbarlayout_uses_blur(false, false, false, false, false, false, true, false));
-	assert(!statusbarlayout_uses_blur(false, false, false, false, false, true, true, false));
-	assert(statusbarlayout_uses_blur(false, false, false, true, false, true, true, false));
-	assert(statusbarlayout_uses_blur(false, false, false, false, true, true, false, true));
-	assert(!statusbarlayout_uses_blur(false, false, false, false, true, false, true, false));
-	assert(!statusbarlayout_uses_blur(true, false, false, false, false, false, true, true));
-	assert(!statusbarlayout_uses_blur(false, true, false, false, false, false, true, true));
-	assert(!statusbarlayout_uses_blur(false, false, true, false, false, false, true, true));
-	assert(!statusbarlayout_uses_blur(false, false, false, false, false, false, false, false));
+	// Vinyl and Sticker use their solid grounds, and LCD stands on the theme's
+	// own ground with nothing blurred behind it. A not-yet-loaded or
+	// mismatched image is not used.
+	assert(statusbarlayout_uses_blur(false, false, false, false, false, false, true, false, false));
+	assert(!statusbarlayout_uses_blur(false, false, false, false, false, true, true, false, false));
+	assert(statusbarlayout_uses_blur(false, false, false, true, false, true, true, false, false));
+	assert(statusbarlayout_uses_blur(false, false, false, false, true, true, false, true, false));
+	assert(!statusbarlayout_uses_blur(false, false, false, false, true, false, true, false, false));
+	assert(!statusbarlayout_uses_blur(true, false, false, false, false, false, true, true, false));
+	assert(!statusbarlayout_uses_blur(false, true, false, false, false, false, true, true, false));
+	assert(!statusbarlayout_uses_blur(false, false, true, false, false, false, true, true, false));
+	assert(!statusbarlayout_uses_blur(false, false, false, false, false, false, false, false, false));
+	assert(!statusbarlayout_uses_blur(false, false, false, false, false, false, true, false, true));
 	assert(statusbarlayout_aam_uses_blur(true, true)); // explicitly enabled, even on OLED
 	assert(!statusbarlayout_aam_uses_blur(false, true)); // explicitly disabled on any theme
 	assert(!statusbarlayout_aam_uses_blur(true, false)); // no full-size matching backdrop
