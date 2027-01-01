@@ -5592,3 +5592,155 @@ build of the suite. **Hardware validation pending**: a file the stock player
 wrote with a fixed eqmid, then the patched player set to LDAC Auto, needs a
 real link to confirm the correction reaches the encoder -- the log line above
 is the check, and the listening test is whether the noise follows the mode.
+
+## The eighth arrangement: LCD, the mono readout (V1)
+
+The mono/LCD concept — the one the approved previews in `docs/previews/` were
+mocked up from — is now the **eighth arrangement** of the now-playing page:
+`PLAYER_LAYOUT_LCD`, offered only on the 240 × 320 V1 panel like Album Art Max,
+with its pill (`musicsettings_layout_lcd`, "LCD" in every language — the name
+is the concept's own) gated to the V1 in Music → Display options beside Vinyl,
+Sticker and AAM.
+
+The page is one set of margins and one rhythm: the shell's status bar, a
+hairline under it, the sleeve as an 88 px square at the left margin with the
+track's three names pitched evenly down its right edge, two 7-segment clocks
+flush to the two margins, a bar of 24 progress dots, a dotted rule, and a foot
+carrying `NEXT` with the next track's name and the format line against the
+right margin. The bands and the segment proportions live in a new plain-C
+module, `src/gui/nowplaying/lcdlayout.{c,h}`, on the model of `aamlayout`: no
+LVGL, the caller passes the cap heights it measured, and the arithmetic is
+unit-tested. The approved grid's rows come out of it exactly — on the 240 × 296
+page under the shell's own 24 px bar the sleeve lands at y = 24, the clock row
+solves to 50 px (`stroke` ⅟₁₀ of the height, cell ½, cell gap ⅟₁₂.₅, the minus
+⅗ of a cell), the dots spread on a fractional pitch snapped so the first starts
+on the left margin and the last ends on the right one, and the air between
+bands is equal and capped at 24 px, with whatever the panel has left collecting
+at the foot.
+
+**The bar is the shell's, not the mock's private one.** The mock drew its own
+24 px row (queue `1 / 3`, speaker −12 dB, centred clock, battery). The V1's own
+status bar is already exactly that band and already shows the clock, the
+volume, the battery and — the one thing a page without transport genuinely
+needs — the play/pause mark, which is what says which way the hardware key
+will go, as AAM's note puts it. So LCD keeps the bar the way AAM does:
+`topbar_set_hidden()` learns `layout_lcd_now` at all three sites, the bar's
+ground is the theme's own `screen_bg` through `player_status_background_apply()`
+(so it reads as part of the page), and `player_content_top()` returns the bar's
+height under LCD so the page stacks below it. The queue pill is the one datum
+that goes; the drawn greys are the mock's own — unlit segments a 17 % mix of
+the ink into the ground, hairlines 45 %, the sleeve's line 35 % — on whatever
+palette is in force.
+
+**The deck is drawn, not built.** The clocks, the dot bar and the rule are one
+`lv_obj` each repainting itself in its own `LV_EVENT_DRAW_MAIN` pass — the
+screensaver's tape deck draws its plate the same way — because the segments
+relight on every tick of the clock and a hundred child rectangles would be
+laid out again each time. Every digit draws all seven cells, lit and unlit;
+the clock pair is re-fit at run time (`lcd_clock_fit`) so a pair longer than
+the mm:ss the band was measured for — hours on an audiobook — draws shorter
+inside its band instead of squeezing the other clock or running past the
+margin. The dot bar is the seek bar: the real `progress_slider` stands over it
+with transparent parts, so scrubbing works as everywhere else, the poll and
+the drag callback both drive `lcd_progress_apply()` (the drag previews in
+dots, since there is no knob to look at), and the A-B markers ride the bar's
+own rect as they always have.
+
+**The words.** The names are the deck's own labels, reparented in and out like
+AAM's strip does, in the arrangement's own faces (`font_ui_20` title,
+`font_ui_16` artist, `font_ui_14` for the foot — the nearest real sizes to the
+mock's 19/16/10; there is no 12 or 10), standing on cap tops measured from the
+face in force so a change of face or text size cannot float them off their
+band; `fonts_register_change(lcd_refit)` re-places the page when the type
+moves. The third name is the album, arrived at the same way the sticker's
+album line is (`library_track_album_value`, the explicit mark, a station's
+genre) — and left out when the file has none, since the format line already
+stands at the foot. The foot's next-track name comes from
+`playlist_peek_auto()` and `library_track_title()` (basename as fallback), is
+cleared for a station, and scrolls when long like every other name on the
+page; it takes what the format line does not, measured from the words
+themselves, with `NEXT` in a fixed 46 px column so every name starts on the
+same x. The format line itself is right-aligned at the foot — every writer of
+it now ends in `format_label_synced()`, which feeds the sticker's pills and
+re-fits the LCD foot — and the recording-year option covers LCD like the other
+custom layouts.
+
+**Everything the other arrangements hand back is handed back.** The sleeve
+square keeps square corners (apply_art_shape's edge set) and a 1 px hairline
+inset in its own box; the transport, the info rows and the badge pill row are
+hidden, the hi-res badge has no corner on this page (its card is hidden in the
+settings, like AAM's and Sticker's), the page stands on the theme's flat
+ground with no blur (`statusbarlayout_uses_blur()` grew its `lcd` answer, the
+unit test a case for it), the artwork is asked for at 88 px one pixel to one
+(`cover_request_size`, `cover_shape_lcd` in the re-request compare), and a
+double tap on the sleeve's halves steps prev/next through AAM's own handler,
+now shared with LCD. `player_apply_geometry()` takes an LCD branch — the deck
+is the band from the clock row down, on ground that is the page's own, so the
+split is accounting rather than visible — and `lcd_put()`/`lcd_take_back()`
+mirror the AAM pair.
+
+The language keys are `musicsettings_layout_lcd` in all thirteen files.
+`make -C sonix-player/tests lcdlayout` gains the band/segment/fit/dot tests;
+`statusbar-ui` grew the no-blur-on-LCD case. **No firmware build was possible
+where this was written** — no SDL2, FreeType or LVGL toolchain — so what ran
+is the plain-C module's suite, a host syntax pass of `player.c` and
+`musicsettings.c` against LVGL 9.6 headers, and the layout arithmetic above
+checked against the approved mock's own numbers. On-device smoke: pick the
+pill, check the bar's ground follows the theme, scrub by the dots, run a
+station (no next track, no clocks), and switch faces.
+
+## LCD: the concept's own colours — paper, night, or the theme — plus the bar and the double tap (V1)
+
+Four follow-ups to the LCD arrangement, from the same review:
+
+**The palette is a choice.** The page followed the theme; now Music → Display
+options gains a "LCD colours" row — shown only while LCD is the chosen
+arrangement, on the same terms as Leftie's row — with three pills: **Theme**
+(the answer it always gave: the theme's own ground and ink), **Paper** (the
+concept's light readout: ground `#cbcbcb`, ink `#101010`, the mock's own grey)
+and **Dark** (the same contrast the other way round: `#141414` under
+`#ebebeb`). The setting is `"screen"/"player_lcd_colors"`, defaulting to
+Theme, and the page reads it through one colour answer each (`lcd_ink()`,
+`lcd_ground()`, `lcd_accent()`), so every grey on the page — unlit segments at
+17 %, hairlines at 45 %, the sleeve's line at 35 % — stays a mix of the pair
+in force and nothing else on the page needed teaching. The played dots take
+the ink itself on paper and night (the mock drew them in one colour) and the
+theme's accent under Theme; the empty sleeve is tinted a frame of the palette;
+and the **status bar goes with it**: the bar's ground is the palette's, and on
+paper and night the bar's words and glyphs take the palette's ink through a
+new `topbar_set_player_ink()` — the reading neither the ground's luminance nor
+the white-text palette can express. The volume readout, which
+`topbar_refresh_volume()` used to whiten unconditionally, takes the ink too.
+Switching palettes repaints the page in place; the bar follows through its own
+ground and ink.
+
+**The dot bar is the seek bar in fact, not only in looks.** The slider stood
+over the band already, but a press is looked for among a parent's children
+only while it lands inside the parent's own box (see `aam_place()`'s note), so
+a thumb on the band's 7 px was the whole target. The band's host now stands
+`LCD_DOTS_REACH` (12 px) taller than the band on each side — the same block
+AAM builds around its rail — and the slider fills that block with transparent
+parts: scrub from the thumb's room around the dots, and the dots themselves
+are still drawn down the middle. The A-B ticks travel with the bar into the
+host and are drawn there from the layout's own numbers, in the page's ink.
+
+**A double tap on the sleeve is play/pause.** LCD shared AAM's sleeve gesture
+(prev | nothing | next by thirds); on a readout the useful press is the one
+that needs no aim, so on this page a double tap anywhere on the cover art
+toggles playback — literally the play button's own answer, a radio's
+stop/reconnect included — and AAM keeps its thirds.
+
+**Quality badges are off on this page**, as asked: the hi-res badge never
+shows under LCD (`update_hires_badge()` answers no, and its settings card is
+hidden with AAM's and Sticker's), and the drawn page has no other badge on the
+sleeve.
+
+The five keys `musicsettings_lcd_colors{,_theme,_paper,_night,_note}` are in
+all thirteen language files. `make -C sonix-player/tests lcdlayout` is
+unchanged (the palette and the reach live on the page, not in the module).
+**No firmware build was possible where this was written**; what ran is a host
+syntax pass of `player.c`, `musicsettings.c` and `topbar.c` against LVGL 9.6
+headers. On-device smoke: pick Paper on a dark theme and check the bar (words,
+volume, battery) go dark-ink on grey; scrub by touching beside the dots;
+double-tap the sleeve to pause and resume; run a station and confirm the
+double tap stops and reconnects it.

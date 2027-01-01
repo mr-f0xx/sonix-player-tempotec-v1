@@ -97,6 +97,9 @@ static bool player_ground_enabled;
 static bool player_ground_dark;
 static bool player_palette_enabled;
 static lv_color_t player_palette_accent;
+static bool player_ink_enabled;
+static lv_color_t player_ink_fg;
+static lv_color_t player_ink_accent;
 static void topbar_apply_player_ink(void);
 
 // The update dot: a small accent circle beside the radio glyphs, shown while
@@ -155,12 +158,19 @@ static int last_usb_compat_state = -1;
 static void topbar_apply_player_ink(void) {
 	bool dark_ground_on_light = player_ground_enabled && player_ground_dark && !theme()->dark;
 	bool light_text = player_palette_enabled || dark_ground_on_light;
-	lv_color_t fg = (player_ground_enabled && player_ground_dark) ? lv_color_white() : theme()->text_primary;
+	bool ink_text = player_ink_enabled;
+	lv_color_t fg = player_ink_enabled ? player_ink_fg
+					: (player_ground_enabled && player_ground_dark) ? lv_color_white()
+											: theme()->text_primary;
 
 	bool tint_icons = false;
 	bool tint_fill = false;
 	lv_color_t ink = lv_color_white();
-	if (player_palette_enabled) {
+	if (player_ink_enabled) {
+		tint_icons = true;
+		tint_fill = true;
+		ink = player_ink_accent;
+	} else if (player_palette_enabled) {
 		tint_icons = true;
 		tint_fill = true;
 		ink = player_palette_accent;
@@ -178,19 +188,27 @@ static void topbar_apply_player_ink(void) {
 		statusbarstyle_icon(icons[i], tint_icons, ink);
 	statusbarstyle_fill(bat_fill, tint_fill, ink);
 
-	lv_obj_t *labels[] = {clock_label, bat_label};
+	lv_obj_t *labels[] = {clock_label, bat_label, vol_label};
 	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
 		if (!labels[i]) continue;
-		if (light_text)
+		if (ink_text)
+			lv_obj_set_style_text_color(labels[i], player_ink_fg, LV_STATE_USER_1);
+		else if (light_text)
 			lv_obj_set_style_text_color(labels[i], lv_color_white(), LV_STATE_USER_1);
-		lv_obj_set_state(labels[i], LV_STATE_USER_1, light_text);
+		lv_obj_set_state(labels[i], LV_STATE_USER_1, light_text || ink_text);
 	}
-	statusbarstyle_icon(hp_icon, light_text && (last_usb_audio_state || last_jack_state != JACK_BALANCED),
-						player_palette_enabled ? player_palette_accent : lv_color_white());
-	statusbarstyle_icon(library_icon, light_text,
-						player_palette_enabled ? player_palette_accent : lv_color_white());
-	statusbarstyle_icon(sonixlink_icon, light_text,
-						player_palette_enabled ? player_palette_accent : lv_color_white());
+	statusbarstyle_icon(hp_icon, (light_text || ink_text) && (last_usb_audio_state || last_jack_state != JACK_BALANCED),
+						player_ink_enabled ? player_ink_accent
+						: player_palette_enabled ? player_palette_accent
+								 : lv_color_white());
+	statusbarstyle_icon(library_icon, light_text || ink_text,
+						player_ink_enabled ? player_ink_accent
+						: player_palette_enabled ? player_palette_accent
+								 : lv_color_white());
+	statusbarstyle_icon(sonixlink_icon, light_text || ink_text,
+						player_ink_enabled ? player_ink_accent
+						: player_palette_enabled ? player_palette_accent
+								 : lv_color_white());
 }
 
 // The last battery reading painted. Kept here rather than inside the poll so a
@@ -418,8 +436,10 @@ void topbar_refresh_volume(int percent) {
 	volumereadout_text(percent, text, sizeof(text));
 	lv_label_set_text(vol_label, text);
 
-	// Keep the main-screen volume number white at every level.
-	lv_obj_set_style_text_color(vol_label, lv_color_white(), 0);
+	// Keep the main-screen volume number white at every level -- or in the
+	// ink a player layout has put over the bar (topbar_apply_player_ink,
+	// which also sets it; this keeps the refresh from whitening it back).
+	lv_obj_set_style_text_color(vol_label, player_ink_enabled ? player_ink_fg : lv_color_white(), 0);
 
 	const lv_image_dsc_t *icon = &icon_volume_high;
 	if (percent < VOLUME_LOW_PERCENT) {
@@ -1548,6 +1568,14 @@ void topbar_set_player_ground(bool enabled, lv_color_t color) {
 void topbar_set_player_palette(bool enabled, lv_color_t accent) {
 	player_palette_enabled = enabled;
 	player_palette_accent = accent;
+	if (!top_bar) return;
+	topbar_apply_player_ink();
+}
+
+void topbar_set_player_ink(bool enabled, lv_color_t fg, lv_color_t accent) {
+	player_ink_enabled = enabled;
+	player_ink_fg = fg;
+	player_ink_accent = accent;
 	if (!top_bar) return;
 	topbar_apply_player_ink();
 }
