@@ -1988,7 +1988,7 @@ static void *input_thread_func(void *arg) {
 
 	int held = -1;			   // key currently down, or -1
 	uint32_t held_since = 0;   // when it went down
-	uint32_t next_repeat = 0;  // when the next volume step is due
+	uint32_t next_repeat = 0;  // when the next repeat step is due
 	bool long_press_done = false;
 	// A power press on a dark screen starts waking on key-down. Remember that
 	// here so the matching release does not toggle the screen straight back off.
@@ -2015,7 +2015,8 @@ static void *input_thread_func(void *arg) {
 	bool dbl_first = false;
 	int dbl_code = -1;
 	uint32_t dbl_until = 0;
-	// The held key has already repeated its action: its release is not a click.
+	// The held key has already fired its hold action (a repeat step or the
+	// Play hold): its release is not a click. It does not stop further repeats.
 	bool held_repeated = false;
 
 	for (;;) {
@@ -2103,7 +2104,9 @@ static void *input_thread_func(void *arg) {
 				held_repeated = true;
 			}
 			// The wait may have ended for another deadline than the held key's.
-			if (!held_repeated && key_repeats_held(held, info->headset)) {
+			// held_repeated only marks the press as a hold for the release;
+			// repeating continues for as long as the key stays down.
+			if (key_repeats_held(held, info->headset)) {
 				if ((int32_t)(now - next_repeat) < 0) {
 					continue;
 				}

@@ -5796,3 +5796,29 @@ LVGL 9.6 headers and the `lcdlayout` suite. On-device check: Paper renders
 white end to end (page, greys, bar); Dark shows a flat field behind the dots;
 no chevron on the sleeve; no Hi-Res badge; every other arrangement unchanged
 (deck wash and blur back on the way out).
+
+## Held volume and seek keys stopping after one step (issue #632)
+
+Sonix 1.8.1 reduced both held-key gestures to a single step: holding volume up
+or down changed the level once (a press plus one repeat), and holding next or
+previous jumped 5 seconds and stopped. Both had worked continuously in 1.8.0.
+
+The regression came from the 1.8.1 Play hold ("hold Play opens Now Playing").
+Its deadline shared `held_repeated` with the repeat loop, and the loop's guard
+was changed to `if (!held_repeated && key_repeats_held(...))`. That flag is set
+after the first hold action so the matching key-up is not read as a click; with
+the extra guard it also ended the repeat sequence after that first step. The
+guard is gone now: `held_repeated` still suppresses the release click (and the
+one-shot Play hold still fires once), while `key_repeats_held()` keeps the
+deadline armed every 70 ms for volume and every 250 ms for seeking, after the
+400 ms / 500 ms initial hold. Remapped actions, skip-lock and key-lock
+combinations still go through the same checks on every repeat.
+
+`make -C sonix-player/tests input-hold` compiles the production input thread
+against a virtual clock and steps it through the deadlines: 24 volume steps at
+the 70 ms period in both directions, 7 seek steps at the 250 ms period with one
+scrub commit on release, a short press still skipping once, a remapped skip key
+repeating volume down, the headset remote repeating, and Play hold still
+opening Now Playing exactly once. On-device check: hold either volume key and
+watch the readout climb or fall continuously; hold next/previous and watch the
+position run forward or back until the key is let go.
