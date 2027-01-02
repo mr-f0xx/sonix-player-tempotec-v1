@@ -477,11 +477,19 @@ int get_dac_nos(void) { return current_nos < 0 ? 0 : current_nos; }
 // ---------------------------------------------------------------------------
 // DoP
 //
-// "DOP_EN" belongs to the sound card rather than the codec: its handler in
-// x1600_hiby_r3proii_sound_card.ko (dop_en_put) calls cs43198_set_dsd_en()
-// straight through. With it on the DAC stops reading the stream as PCM and
-// starts looking for the DoP marker in the top byte of every word; with it
-// off, a DoP stream is white noise at full level.
+// "DOP_EN" belongs to the sound card rather than the codec, and its handler
+// in x1600_hiby_r3proii_sound_card.ko (dop_en_put) only stores the value: the
+// card reads that stored flag at hw_params (codec_board_i2s_hw_params --
+// rate >= 176.4 kHz with dop_en set puts the HBC3000 in its DoP clock mode
+// and calls cs43198_set_dsd_en(1); unset, it calls it with 0 and PCM clocks),
+// and the codec's dai_prepare loads the DSD or PCM register set from
+// cs43198's own dsd_en. A DOP_EN write after a stream's hw_params therefore
+// changes nothing until the next open -- which is why the USB DAC path,
+// having opened its output as PCM before it could see a first packet's
+// markers, played DoP as faint static (issue #634) until it learned to peek
+// at that packet and set this first (usbdac.c). With it applied the DAC stops
+// reading the stream as PCM and starts looking for the DoP marker in the top
+// byte of every word; without it, a DoP stream is white noise at full level.
 //
 // So it goes on before the stream is opened and off again the moment the track
 // ends. Never left on: the next track is ordinary PCM and the DAC would sit

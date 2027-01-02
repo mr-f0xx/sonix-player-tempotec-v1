@@ -23,7 +23,9 @@
 // not _IOR-encoded):
 //
 //   ioctl(fd, 0, &state)   0 = the host is not streaming, 1 = it is
-//   ioctl(fd, 1, &format)  three words: format, sample rate, flags
+//   ioctl(fd, 1, &format)  three words: format (1 = PCM, 2 = native DSD),
+//                          sample rate, bits (always 32: every stream is
+//                          handed over as 32-bit stereo, DoP included)
 //   ioctl(fd, 2, &cap)     1 = this build also does capture (ignored here: the
 //                          gadget is declared OUT-only, and the stock player
 //                          only starts its recording thread when the function
@@ -38,8 +40,9 @@
 //
 // Frame size: the stock player allocates `rate * 8 / 100` bytes, which is ten
 // milliseconds at eight bytes per frame -- stereo, 32 bits per sample. So the
-// samples come off the node as 32-bit stereo whatever the host sends, except
-// in DSD, where the flags word is 1 and the payload is one bit per sample.
+// samples come off the node as 32-bit stereo whatever the host sends, native
+// DSD included: the ioctl's format word (2 there, 1 for PCM) is the only sign
+// of the kind, and DoP is ordinary format-1 PCM until its markers are read.
 
 typedef struct {
 	bool starting;	 // being switched on: slow work in progress on a worker

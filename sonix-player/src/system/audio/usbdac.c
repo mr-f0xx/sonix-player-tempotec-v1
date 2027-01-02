@@ -62,9 +62,9 @@
 #define UAC_IOCTL_CAPTURE 2 // int: 1 if this build can also record
 
 struct uac_format {
-	int format; // 2 = DSD in the stock player's own comparison
+	int format; // 1 = PCM, 2 = native DSD -- the comparison the stock player makes
 	int rate;	// what the host asked for
-	int flags;	// 1 = one bit per sample (DSD), otherwise 32-bit PCM
+	int flags;	// 32bit; the driver always hands over 32-bit words, whatever the host sent
 };
 
 // The node appears only once the function is bound and the host has looked at
@@ -605,6 +605,18 @@ static void usb_dac_dop_left_align(int32_t *frames, int frame_count) {
 	}
 }
 
+// Native DSD is the one stream kind the format ioctl itself announces: format
+// 2, as the stock player compares it. Its third word is 32 like every other
+// stream's -- the word carries the width the samples are handed over in, not
+// the kind -- so a flags==1 test never fires on this driver and a native
+// stream would be opened, and equalised, as PCM. The flags arm stays for a
+// driver build that does report the one-bit kind there. DoP is not native and
+// is not covered here: it arrives as format 1 at a carrier rate and is found
+// by its markers in the samples themselves.
+static bool usb_dac_native_dsd(const struct uac_format *fmt) {
+	return fmt && (fmt->format == 2 || fmt->flags == 1);
+}
+
 // The USB host supplies PCM, so it needs the same software equaliser as a
 // decoded track. Native DSD and marker-confirmed DoP are bitstreams, not PCM:
 // passing those words through the filters would corrupt them, so they remain
@@ -732,10 +744,12 @@ static void *audio_main(void *arg) {
 			continue;
 		}
 
-		// The host decides. flags == 1 means one bit per sample, which is DSD;
-		// everything else arrives as 32-bit stereo.
-		int bits = (fmt.flags == 1) ? 1 : 32;
-		bool dsd = (bits == 1);
+		// The host decides. Native DSD is format 2 (see usb_dac_native_dsd());
+		// everything else arrives as 32-bit stereo -- including DoP, which is
+		// only told apart from PCM by the markers in its first packet, below.
+		bool native_dsd = usb_dac_native_dsd(&fmt);
+		int bits = native_dsd ? 1 : 32;
+		bool dsd = native_dsd;
 
 		if (fmt.rate <= 0) {
 			usleep(IDLE_POLL_US);
@@ -754,9 +768,46 @@ static void *audio_main(void *arg) {
 			buffer_size = want;
 		}
 
+		ssize_t got = 0;
+		bool have_packet = false;
+
 		if (!output_open || fmt.rate != open_rate || bits != open_bits || requested_buffer_ms != open_buffer_ms) {
 			dop_latched = false;
 			dop_marker_shift = 0;
+
+			// Read the first packet before opening anything, and let it say
+			// whether this stream is DoP. That order is the whole fix for
+			// issue #634: the sound card applies DOP_EN at hw_params, not
+			// when the control is written -- the machine driver's hw_params
+			// reads the dop_en its put stored, and with it still 0 it calls
+			// cs43198_set_dsd_en(0) and puts the HBC3000 in PCM clock mode,
+			// so dai_prepare loads the PCM register set ("cs43198_dai_prepare
+			// pcm" in that reporter's log) and a later DOP_EN write changes
+			// nothing until the next open. A DoP stream flagged only after
+			// the open therefore reaches a codec still reading PCM: faint
+			// audio under static, at any volume. The local playback path
+			// has always set DOP_EN before opening a DSD track; the first
+			// packet has to be in hand before the open here for the same
+			// reason, and it is held in buffer and written first below, so
+			// probing it costs no audio.
+			got = read(node_fd, buffer, (size_t)buffer_size);
+			if (got <= 0) {
+				// Nothing queued yet: the driver answers 0 until a whole
+				// packet is buffered. Nothing was consumed and nothing is
+				// open yet, so asking again is the whole remedy.
+				usleep(GAP_POLL_US);
+				continue;
+			}
+			have_packet = true;
+			if (!dsd && dop_carrier_rate(fmt.rate)) {
+				dop_marker_shift = usb_dac_dop_marker_shift((const int32_t *)buffer, (int)(got / 8));
+				if (dop_marker_shift) {
+					dop_latched = true;
+					fprintf(stderr, "usbdac: DoP markers detected at %d Hz (marker shift %d); preserving DSD frames\n",
+						fmt.rate, dop_marker_shift);
+				}
+			}
+			dsd = dsd || dop_latched;
 			// Run PCM teardown and open at normal priority so we do not preempt
 			// the kernel's aic_work kworker (stop_work / start_work) or the UI
 			// while switching buffers live on a single core.
@@ -773,6 +824,13 @@ static void *audio_main(void *arg) {
 				output_open = false;
 			}
 
+			if (dsd) {
+				// Before the open, for the reason above: this write is what
+				// the open's hw_params will read.
+				set_dac_dop(1);
+				dop_enabled = true;
+			}
+
 			// DSD is handed to the DAC as it comes; the chip does the rest.
 			// A live change of the latency switch reopens the PCM on this next
 			// input block, rather than waiting for the host to start a new stream.
@@ -781,6 +839,15 @@ static void *audio_main(void *arg) {
 			output_open = open_output_pcm(fmt.rate, bits, dsd, low_latency, requested_buffer_ms, &active_buffer_ms,
 										  &low_latency_fallback);
 			if (!output_open) {
+				// The DOP_EN written above was for this open's hw_params
+				// only. Left set after a refused open, it would put the
+				// next stream at a carrier rate or above into the DSD
+				// clock mode whether it is DoP or PCM, so it comes off
+				// again with the failure.
+				if (dop_enabled) {
+					set_dac_dop(0);
+					dop_enabled = false;
+				}
 				// Say so, but keep reading: the gadget's OUT endpoint has to
 				// go on being drained or the host sees a device that stopped
 				// consuming and aborts the stream. Throwing the samples away
@@ -819,12 +886,14 @@ static void *audio_main(void *arg) {
 			realtime_priority = true;
 		}
 
-		ssize_t got = read(node_fd, buffer, (size_t)buffer_size);
-		if (got <= 0) {
-			// End of a stream, or the host paused between tracks: back to the
-			// state poll rather than treating it as a failure.
-			usleep(2000);
-			continue;
+		if (!have_packet) {
+			got = read(node_fd, buffer, (size_t)buffer_size);
+			if (got <= 0) {
+				// End of a stream, or the host paused between tracks: back to
+				// the state poll rather than treating it as a failure.
+				usleep(2000);
+				continue;
+			}
 		}
 
 		// Eight bytes to a frame, and audio_external_write() counts frames.
@@ -846,14 +915,48 @@ static void *audio_main(void *arg) {
 					// packet before it reaches either volume/DSP or ALSA.
 					usb_dac_dop_left_align((int32_t *)buffer, frame_count);
 				}
-				if ((dsd || dop_latched) && !dop_enabled) {
-					// USB DAC streams use the same hardware DOP_EN gate as the
-					// internal playback path. Without it, the codec treats these
-					// marker-bearing PCM words as ordinary PCM rather than DSD.
+				dsd = dsd || dop_latched;
+				if (dsd && !dop_enabled) {
+					// DoP that only showed up after this output was already
+					// opened as PCM -- a PCM track handing over to a DSD one
+					// at the same carrier rate leaves no format change to
+					// reopen on, so the markers are its only sign. Writing
+					// DOP_EN now would change nothing (the card reads it at
+					// hw_params, and this stream's are already done), so
+					// close and reopen at the same format with the flag set
+					// first, then write this packet. A stream detected in
+					// the peek above never reaches here: it was flagged
+					// before its open.
+					if (realtime_priority) {
+						audio_thread_priority(false);
+						realtime_priority = false;
+					}
+					audio_external_end();
+					output_open = false;
 					set_dac_dop(1);
 					dop_enabled = true;
+					int active_buffer_ms = requested_buffer_ms;
+					bool low_latency_fallback = false;
+					output_open = open_output_pcm(fmt.rate, bits, dsd, low_latency, requested_buffer_ms,
+						&active_buffer_ms, &low_latency_fallback);
+					open_rate = fmt.rate;
+					open_bits = bits;
+					open_buffer_ms = requested_buffer_ms;
+					if (!output_open) {
+						// As in the reopen above: the flag was for this
+						// open, and a refused open must not leave it set
+						// for the next PCM stream's hw_params to read.
+						set_dac_dop(0);
+						dop_enabled = false;
+						set_error(tr("usbdac_rate_refused"), fmt.rate);
+					} else {
+						pthread_mutex_lock(&lock);
+						state.low_latency_fallback = low_latency_fallback;
+						state.error[0] = '\0';
+						touch();
+						pthread_mutex_unlock(&lock);
+					}
 				}
-				dsd = dsd || dop_latched;
 				pthread_mutex_lock(&lock);
 				if (state.dsd != dsd) {
 					state.dsd = dsd;

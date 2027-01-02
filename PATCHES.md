@@ -5822,3 +5822,50 @@ repeating volume down, the headset remote repeating, and Play hold still
 opening Now Playing exactly once. On-device check: hold either volume key and
 watch the readout climb or fall continuously; hold next/previous and watch the
 position run forward or back until the key is let go.
+
+## USB DAC DoP silent under static: DOP_EN was set after the open (issue #634)
+
+A DSD/DFF file played from foobar2000 (foo_input_dsd) into USB DAC mode on
+1.8.1 came out mostly silent, audible only as a faint signal under static with
+the volume wound right up — while ordinary PCM at any rate, and stock 1.4 with
+the same host settings, played normally. The attached log contains the whole
+story in three lines: the output opened as 176.4 kHz PCM at 18:46:18, the DoP
+markers were detected and "set dac DoP to 1" followed at 18:46:18, and the
+kernel then logged `cs43198_dai_prepare pcm`. PCM, not `…dsd` — the codec
+prepared for the wrong stream kind despite the flag having been set before a
+single sample was written.
+
+The flag is applied at hw_params, not when its control is written. The sound
+card's `dop_en_put` only stores the value; `codec_board_i2s_hw_params` reads
+that stored `dop_en` when a stream is opened, and with it still 0 calls
+`cs43198_set_dsd_en(0)` and puts the HBC3000 in PCM clock mode, which
+`cs43198_dai_prepare` then turns into the PCM register set. The USB DAC worker
+opened its output first and only learned the stream was DoP from the first
+packet it read afterwards, so its `set_dac_dop(1)` arrived one hw_params too
+late and nothing re-prepared the codec: DoP frames reached a DAC still reading
+PCM, which is exactly the faint, noisy sound reported. (The "cs43198" in the
+log line is not a wrong-DAC symptom either: that is the codec driver's own
+prepare print, and on the V1 it drives the board's CS43131 pair.)
+
+`usbdac.c` now reads and probes the first packet before opening the output —
+the packet is held and written first, so probing it costs no audio — and sets
+DOP_EN before the open when the markers (or a native-DSD format word) say DSD,
+exactly as the local playback path has always set it before opening a DSD
+track. A DoP stream that only appears mid-stream, with no format change to
+reopen on, closes and reopens at the same format with the flag set first
+rather than writing a control nothing will read. A refused open clears the
+flag again, so it cannot leak into the next PCM stream's hw_params. Two
+neighbours were wrong in passing: the native-DSD test used the ioctl's third
+word (`flags == 1`), which this driver always reports as 32, so native DSD
+would have opened — and been equalised — as PCM; it now uses the format word
+(2), the stock player's own comparison, with the flags test kept as a legacy
+arm. And the DOP_EN note in `alsa-controls.c` claimed the handler calls
+`cs43198_set_dsd_en()` straight through; it now records the hw_params
+semantics that caused this.
+
+`make -C sonix-player/tests usbdac-eq usbdac-latency usbdac-gadget` passes;
+the eq suite now also pins the format-2 native test (the reporter's own
+`format=1 flags=32` line must read as PCM carrying DoP, not native). Still to
+measure on hardware: the same foobar2000 DSD/DFF playback should be full-level
+and clean, and the log's kernel line at stream start should now read
+`cs43198_dai_prepare dsd`.
