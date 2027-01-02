@@ -89,6 +89,17 @@ int main(void) {
 	}
 	assert(dop_carrier_rate(176400) && dop_carrier_rate(352800));
 	assert(!dop_carrier_rate(96000) && !dop_carrier_rate(705600));
+	// Native DSD is announced by the format word (2), the comparison the
+	// stock player makes; the third word is 32 on this driver whatever the
+	// kind, so the #634 stream (format=1 flags=32, DoP inside it) must not
+	// read as native, and a flags==1 build is still taken as DSD.
+	struct uac_format dop_pcm = {1, 176400, 32};
+	struct uac_format native = {2, 176400, 32};
+	struct uac_format native_flags = {1, 176400, 1};
+	assert(!usb_dac_native_dsd(&dop_pcm));
+	assert(usb_dac_native_dsd(&native));
+	assert(usb_dac_native_dsd(&native_flags));
+	assert(!usb_dac_native_dsd(NULL));
 	assert(usb_dac_dop_marker_shift(dop, 64) == 24);
 	assert(usb_dac_dop_marker_shift(dop, 31) == 0);
 	int32_t bad_dop[64 * 2];
