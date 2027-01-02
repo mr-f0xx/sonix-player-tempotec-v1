@@ -46,6 +46,7 @@ make -C sonix-player/tests tagdate
 make -C sonix-player/tests genius
 make -C sonix-player/tests mostplayed
 make -C sonix-player/tests playback-state
+make -C sonix-player/tests input-hold
 make -C sonix-player/tests podcastplayed
 make -C sonix-player/tests podcastdir
 make -C sonix-player/tests podcastrss
@@ -1103,3 +1104,16 @@ backend linked. It opens them from the grid and list, edits each protocol's
 profile, and checks that Connect, Start Hosting, and Join Stream stay disabled.
 These tests do not substitute for the hardware checklist in
 [`docs/network-folders.md`](../../docs/network-folders.md).
+
+## Held hardware buttons (issue #632)
+
+`make -C sonix-player/tests input-hold` includes the production `system.c` input
+thread with a virtual clock (`clock_gettime()` and `poll()` wrapped at link
+time) and recording stubs for the rest of the player, so no LVGL, ALSA or real
+waiting is needed. It drives a held key one deadline at a time and checks the
+exact repeat intervals: 24 volume steps (400 ms initial delay, then 70 ms) in
+both directions, 7 seek steps (500 ms initial delay, then 250 ms) with one
+scrub commit on release, a short press skipping once without seeking, a skip
+key remapped to volume repeating as volume, the headset remote repeating, and
+the 1.8.1 Play hold still opening Now Playing exactly once. It fails on the
+1.8.1 regression, where the repeat loop stopped after its first step.

@@ -2441,3 +2441,16 @@ browser-grid-ui: $(BUILD)/test_browser_grid
 $(BUILD)/test_browser_grid: $(BROWSER_GRID_UI_OBJ)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 -include $(BROWSER_GRID_UI_OBJ:.o=.d)
+
+# Held hardware keys (issue #632): the production input thread on a virtual
+# clock, so volume and seek repeats are stepped deterministically without real
+# waits. clock_gettime() and poll() are wrapped; the rest of the player is a
+# recording stub so the test needs neither LVGL nor ALSA.
+.PHONY: input-hold
+input-hold: $(BUILD)/test_input_hold
+	$(BUILD)/test_input_hold
+
+$(BUILD)/test_input_hold: test_input_hold.c $(ROOT)/src/system/device/system.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) -I$(ROOT)/tests/stubs $(CFLAGS) -DHOST_BUILD \
+		-o $@ $< $(LDFLAGS) -Wl,--wrap=clock_gettime,--wrap=poll $(LDLIBS)
